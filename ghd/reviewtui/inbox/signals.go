@@ -1,0 +1,245 @@
+// Package inbox decides which pull requests need you to act again, how urgent
+// each one is, and whether you have already read what changed.
+package inbox
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Kind is a reason to act on a PR. Kinds are declared most urgent first.
+type Kind int
+
+const (
+	Requested Kind = iota
+	PushedSinceReview
+	Reply
+	Mention
+	ChangesRequested
+	Approved
+	Commented
+	ReadyToMerge
+	ChecksFailing
+	Conflict
+	BotReview
+)
+
+var kindNames = [...]string{
+	"review requested", "pushed since your review", "reply", "mention",
+	"changes requested", "approved", "commented",
+	"ready to merge", "checks failing", "merge conflict", "bot review",
+}
+
+func (k Kind) String() string { return kindNames[k] }
+
+func (k Kind) MarshalJSON() ([]byte, error) { return json.Marshal(k.String()) }
+
+// Tier groups kinds: 1 review asked of you, 2 conversation with you,
+// 3 colleague review on your PR, 4 your PR can move, 5 bot review on your PR.
+func (k Kind) Tier() int {
+	switch {
+	case k <= PushedSinceReview:
+		return 1
+	case k <= Mention:
+		return 2
+	case k <= Commented:
+		return 3
+	case k <= Conflict:
+		return 4
+	}
+	return 5
+}
+
+// Signal is one reason to act, from Who at At. Conflicts have no time. Count
+// says how many threads one person replied in, and is zero for a single one.
+type Signal struct {
+	Kind  Kind      `json:"kind"`
+	Who   string    `json:"who,omitempty"`
+	At    time.Time `json:"at,omitzero"`
+	URL   string    `json:"url,omitempty"`
+	Count int       `json:"count,omitempty"`
+}
+
+type Actor struct {
+	Login string `json:"login"`
+	Type  string `json:"__typename"`
+}
+
+func (a Actor) IsBot() bool { return a.Type == "Bot" }
+
+type Review struct {
+	Author      Actor     `json:"author"`
+	State       string    `json:"state"`
+	SubmittedAt time.Time `json:"submittedAt"`
+}
+
+type Comment struct {
+	Author    Actor     `json:"author"`
+	CreatedAt time.Time `json:"createdAt"`
+	URL       string    `json:"url"`
+}
+
+type Thread struct {
+	IsResolved bool
+	Comments   []Comment
+}
+
+// ReviewRequest names a user login, or "team:<slug>" for a team.
+type ReviewRequest struct {
+	Reviewer string
+	At       time.Time
+}
+
+type Check struct {
+	Failed bool
+	At     time.Time
+}
+
+// PR holds what the inbox needs to know about one open pull request.
+type PR struct {
+	Repo            string
+	Number          int
+	Title           string
+	URL             string
+	Body            string
+	Branch          string
+	Author          Actor
+	IsDraft         bool
+	CreatedAt       time.Time
+	Mergeable       string
+	MergeState      string
+	HeadCommittedAt time.Time
+	ChecksFailed    bool
+	Checks          []Check
+	Reviews         []Review
+	Threads         []Thread
+	ReviewRequests  []ReviewRequest
+}
+
+// Signals lists what asks viewer to act on pr, most urgent first. requested
+// says a search found the review requested of viewer or one of their teams;
+// mentioned is when a notification last mentioned them, zero if never.
+func Signals(pr PR, viewer string, requested bool, mentioned time.Time) []Signal {
+	var signals []Signal
+	add := func(kind Kind, who string, at time.Time, url string) {
+		signals = append(signals, Signal{Kind: kind, Who: who, At: at, URL: url})
+	}
+	latest := latestReviews(pr.Reviews)
+	if pr.Author.Login == viewer {
+		var approvedAt time.Time
+		for _, r := range latest {
+			if r.Author.Login == viewer {
+				continue
+			}
+			if r.Author.IsBot() {
+				add(BotReview, r.Author.Login, r.SubmittedAt, "")
+				continue
+			}
+			kind, ok := map[string]Kind{"CHANGES_REQUESTED": ChangesRequested, "APPROVED": Approved, "COMMENTED": Commented}[r.State]
+			if !ok {
+				continue
+			}
+			add(kind, r.Author.Login, r.SubmittedAt, "")
+			if kind == Approved && r.SubmittedAt.After(approvedAt) {
+				approvedAt = r.SubmittedAt
+			}
+		}
+		if !approvedAt.IsZero() && pr.MergeState == "CLEAN" && !pr.IsDraft {
+			add(ReadyToMerge, "", approvedAt, "")
+		}
+		if pr.ChecksFailed {
+			add(ChecksFailing, "", lastFailure(pr), "")
+		}
+		if pr.Mergeable == "CONFLICTING" {
+			add(Conflict, "", time.Time{}, "")
+		}
+	} else if requested {
+		add(Requested, pr.Author.Login, requestedAt(pr, viewer), "")
+	} else if mine, ok := latestBy(latest, viewer); ok && mine.State != "APPROVED" && pr.HeadCommittedAt.After(mine.SubmittedAt) {
+		add(PushedSinceReview, pr.Author.Login, pr.HeadCommittedAt, "")
+	}
+	replies := map[string]int{}
+	for _, t := range pr.Threads {
+		c, ok := reply(t, viewer)
+		if !ok {
+			continue
+		}
+		i, seen := replies[c.Author.Login]
+		if !seen {
+			replies[c.Author.Login] = len(signals)
+			add(Reply, c.Author.Login, c.CreatedAt, c.URL)
+			continue
+		}
+		s := &signals[i]
+		s.Count = max(s.Count, 1) + 1
+		if c.CreatedAt.After(s.At) {
+			s.At, s.URL = c.CreatedAt, c.URL
+		}
+	}
+	if !mentioned.IsZero() {
+		add(Mention, "", mentioned, "")
+	}
+	slices.SortStableFunc(signals, func(a, b Signal) int {
+		if a.Kind != b.Kind {
+			return int(a.Kind - b.Kind)
+		}
+		return a.At.Compare(b.At)
+	})
+	return signals
+}
+
+// latestReviews keeps each reviewer's last submitted review.
+func latestReviews(reviews []Review) []Review {
+	var latest []Review
+	for _, r := range reviews {
+		if r.State == "PENDING" || r.State == "DISMISSED" {
+			continue
+		}
+		if i := slices.IndexFunc(latest, func(l Review) bool { return l.Author.Login == r.Author.Login }); i >= 0 {
+			latest = slices.Delete(latest, i, i+1)
+		}
+		latest = append(latest, r)
+	}
+	return latest
+}
+
+func latestBy(reviews []Review, login string) (Review, bool) {
+	i := slices.IndexFunc(reviews, func(r Review) bool { return r.Author.Login == login })
+	if i < 0 {
+		return Review{}, false
+	}
+	return reviews[i], true
+}
+
+func requestedAt(pr PR, viewer string) time.Time {
+	at := pr.CreatedAt
+	for _, r := range pr.ReviewRequests {
+		if (r.Reviewer == viewer || strings.HasPrefix(r.Reviewer, "team:")) && r.At.After(at) {
+			at = r.At
+		}
+	}
+	return at
+}
+
+func lastFailure(pr PR) time.Time {
+	at := pr.HeadCommittedAt
+	for _, c := range pr.Checks {
+		if c.Failed && c.At.After(at) {
+			at = c.At
+		}
+	}
+	return at
+}
+
+// reply is the last comment of an open thread viewer took part in, when a
+// colleague wrote it.
+func reply(t Thread, viewer string) (Comment, bool) {
+	if t.IsResolved || len(t.Comments) == 0 {
+		return Comment{}, false
+	}
+	last := t.Comments[len(t.Comments)-1]
+	joined := slices.ContainsFunc(t.Comments, func(c Comment) bool { return c.Author.Login == viewer })
+	return last, joined && last.Author.Login != viewer && !last.Author.IsBot()
+}

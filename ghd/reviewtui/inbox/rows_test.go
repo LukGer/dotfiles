@@ -1,0 +1,61 @@
+package inbox
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestUnread(t *testing.T) {
+	requested := PR{Repo: "o/r", Number: 1, Author: ada, CreatedAt: at(5)}
+	for _, tc := range []struct {
+		name   string
+		thread Notification
+		mark   Mark
+		unread bool
+	}{
+		{"never read", Notification{}, Mark{}, true},
+		{"read on GitHub after the signal", Notification{LastReadAt: at(6)}, Mark{}, false},
+		{"read on GitHub before the signal", Notification{LastReadAt: at(4)}, Mark{}, true},
+		{"read in ghd without a GitHub thread", Notification{}, Mark{Read: at(6)}, false},
+		{"marked unread in ghd after reading", Notification{LastReadAt: at(6)}, Mark{Unread: at(7)}, true},
+		{"read on GitHub after marking unread", Notification{LastReadAt: at(8)}, Mark{Unread: at(7)}, false},
+		{"a mention after reading", Notification{Reason: "mention", UpdatedAt: at(9), LastReadAt: at(6)}, Mark{}, true},
+		{"activity that is no mention does not count", Notification{Reason: "subscribed", UpdatedAt: at(9), LastReadAt: at(6)}, Mark{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := Build([]PR{requested}, map[string]bool{"o/r#1": true},
+				map[string]Notification{"o/r#1": tc.thread}, map[string]Mark{"o/r#1": tc.mark}, "me")
+			if len(rows) != 1 || rows[0].Unread != tc.unread {
+				t.Fatalf("rows %+v, want unread %v", rows, tc.unread)
+			}
+		})
+	}
+}
+
+func TestBuildOrdersUnreadThenUrgencyThenRecency(t *testing.T) {
+	pr := func(number int, author Actor, change func(*PR)) PR {
+		p := PR{Repo: "o/r", Number: number, Author: author, CreatedAt: at(0), HeadCommittedAt: at(0)}
+		change(&p)
+		return p
+	}
+	prs := []PR{
+		pr(1, me, func(p *PR) { p.Reviews = []Review{review(rabbit, "COMMENTED", 9)} }),
+		pr(2, ada, func(p *PR) {}),
+		pr(3, me, func(p *PR) { p.Reviews = []Review{review(ada, "APPROVED", 3)} }),
+		pr(4, me, func(p *PR) { p.Reviews = []Review{review(bob, "CHANGES_REQUESTED", 2)} }),
+		pr(5, bob, func(p *PR) { p.CreatedAt = at(4) }),
+		pr(6, ada, func(p *PR) { p.CreatedAt = at(1) }),
+		pr(7, ada, func(p *PR) {}),
+	}
+	requested := map[string]bool{"o/r#5": true, "o/r#6": true}
+	read := map[string]Notification{"o/r#6": {LastReadAt: at(2)}}
+	rows := Build(prs, requested, read, nil, "me")
+
+	var got []int
+	for _, r := range rows {
+		got = append(got, r.PR.Number)
+	}
+	if want := []int{5, 4, 3, 1, 6}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+}
