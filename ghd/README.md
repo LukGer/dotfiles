@@ -91,8 +91,10 @@ already reviewed; then the dialog closes and the review runs in a hidden tmux
 window of the inbox's session. The row's dot turns into a spinner while it
 runs, `✓` once it is ready and `!` if it failed, and the pane says which model
 is on it. Enter on the row switches to its window: the live review while it
-runs, then the findings. `q` there closes the window and returns to the inbox,
-so a finished review keeps its worktree (and `c`) until you have read it. The
+runs, then the findings. `esc` returns to the inbox and leaves the review
+running or open (while it runs, `q` does too); `q` on the findings closes the
+window, so a finished review keeps its worktree (and `c`) until you have read
+it. `ctrl+c` while it runs cancels it. The
 window reports `@ghd_state` (working, done, error) through the same alerts as
 the sound. `ghd review <owner/repo> <pr> --start opencode <model>` starts one
 from a shell inside the session; outside tmux it runs in place. The menu is `ghd tui menu`, part of the review screen.

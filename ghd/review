@@ -57,7 +57,7 @@ start_review() {
   fi
   local review=($lib/review $repo $pr opencode $model --instructions "$instructions" --again)
   local window=$(tmux new-window -d -P -F '#{window_id}' -n "#$pr" -e "PATH=$PATH" \
-    -e "TERM_PROGRAM=$TERM_PROGRAM" "${(j: :)${(@qq)review}}")
+    -e "TERM_PROGRAM=$TERM_PROGRAM" -e GHD_BACKGROUND=1 "${(j: :)${(@qq)review}}")
   local option value
   for option value in @ghd_review "$repo#$pr" @ghd_model $model @ghd_started $(date +%s); do
     tmux set-option -w -t $window $option $value
@@ -110,16 +110,30 @@ notify() {
   fi
 }
 
+# In a background window, esc returns to the inbox (a binding in tmux.conf)
+# until the review screen starts and handles esc itself.
+starting() {
+  [[ -n $GHD_BACKGROUND && -n $TMUX_PANE ]] || return 0
+  if [[ $1 == on ]]; then
+    tmux set-option -p -t $TMUX_PANE @ghd_starting 1
+  else
+    tmux set-option -p -u -t $TMUX_PANE @ghd_starting
+  fi
+}
+
 fail() {
+  starting off
   notify error "Review failed for $repo#$pr"
   [[ -n $out && ! -s $out.md ]] && rm -f $out.json $out.findings $out.packet.md $out.progress
   print -u2 "$1"; print -u2 'Press any key...'; read -k 1; exit 1
 }
 
+starting on
 notify working "Reviewing $repo#$pr"
 load_pr
 [[ -n $head ]] || fail "Could not load $repo#$pr."
 printf '\n  \033[1;36m%s review\033[0m  %s#%s\n  %s  \033[2m(%s)\033[0m\n\n' "$tool $model" $repo $pr "$title" $author
+[[ -n $GHD_BACKGROUND ]] && print '  esc returns to the inbox; the review keeps running.\n'
 
 mkdir -p $store
 saved=$(saved_review $head)
@@ -224,6 +238,7 @@ Instructions from the human who requested this review:
 $instructions"
 
 print '  Reviewing… scroll up for earlier output; q returns to live output. Ctrl+C cancels.'
+starting off
 SECONDS=0
 export GHD_PROGRESS=$out.progress
 export GHD_REVIEW=$out

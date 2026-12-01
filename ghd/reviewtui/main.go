@@ -15,6 +15,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -64,6 +65,9 @@ func main() {
 		os.Exit(1)
 	}
 	m.dry = slices.Contains(os.Args[2:], "--dry")
+	if os.Getenv("GHD_BACKGROUND") != "" {
+		m.back = func() error { return exec.Command("tmux", "last-window").Run() }
+	}
 	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

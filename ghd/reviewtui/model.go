@@ -107,8 +107,22 @@ type model struct {
 	width      int
 	height     int
 	exitCode   int
-	dragging   bool
-	dragGrab   int
+	// back returns to the inbox from a review in a background tmux window,
+	// leaving the review open; nil elsewhere.
+	back     func() error
+	dragging bool
+	dragGrab int
+}
+
+func (m *model) goBack() tea.Cmd {
+	if m.back == nil {
+		return nil
+	}
+	back := m.back
+	return func() tea.Msg {
+		back()
+		return nil
+	}
 }
 
 func newModel(out, lib string, command []string) (*model, error) {
@@ -273,6 +287,8 @@ func (m *model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.mode {
 	case running:
 		switch k {
+		case "esc", "q":
+			return m, m.goBack()
 		case "ctrl+c":
 			if m.cmd != nil && m.cmd.Process != nil {
 				m.cmd.Process.Kill()
@@ -337,7 +353,12 @@ func (m *model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case reviewing:
 		switch k {
-		case "q", "esc", "ctrl+c":
+		case "esc":
+			if m.back != nil {
+				return m, m.goBack()
+			}
+			return m, tea.Quit
+		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "j", "down":
 			m.move(1)
@@ -637,6 +658,9 @@ func (m *model) runView(header string) string {
 	left := lipgloss.NewStyle().Width(m.sideWidth()).MaxWidth(m.sideWidth()).Height(m.log.Height).MaxHeight(m.log.Height).Render(strings.Join(side, "\n"))
 	right := paneView(m.log)
 	footer := dim.Render("↑/↓ scroll · G follow · ctrl+c cancel")
+	if m.back != nil {
+		footer = dim.Render("↑/↓ scroll · G follow · esc inbox · ctrl+c cancel")
+	}
 	return m.frame(header, info, lipgloss.JoinHorizontal(lipgloss.Top, left, right), footer)
 }
 
@@ -697,6 +721,9 @@ func (m *model) reviewView(header string) string {
 	left := lipgloss.NewStyle().Width(m.listWidth()).Height(m.detail.Height).Render(strings.Join(rows, "\n"))
 	right := paneView(m.detail)
 	keys := "q close · pgup/dn scroll · space select · a/n all/none · e edit · p post · c continue · tab review/finding"
+	if m.back != nil {
+		keys = "esc inbox · " + keys
+	}
 	footer := dim.Render(keys)
 	if m.status != "" {
 		footer = warn.Render(m.status) + "  " + footer

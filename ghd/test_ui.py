@@ -264,6 +264,7 @@ def test_review_brief_points_at_the_previous_review_of_the_same_pr(cli, tmp_path
 def background_review(calls):
     window = next(args for name, *args in calls if name == "tmux" and args[0] == "new-window")
     assert "-d" in window
+    assert "GHD_BACKGROUND=1" in window, "esc in the review would not know it can go back to the inbox"
     options = {args[-2]: args[-1] for name, *args in calls if name == "tmux" and args[:3] == ["set-option", "-w", "-t"] and args[3] == "@7"}
     return shlex.split(window[-1]), options
 
@@ -329,6 +330,26 @@ def test_review_again_skips_the_saved_review_question(cli, tmp_path):
     result, calls = cli("review", "owner/repo", "42", "opencode", "--again", input_text="q")
     assert result.returncode == 0, result.stderr
     assert any(name == "opencode" for name, *_ in calls)
+
+
+@pytest.mark.parametrize("background", ["", "1"])
+def test_background_review_lets_escape_return_to_the_inbox_until_its_screen_starts(cli, background):
+    result, calls = cli("review", "owner/repo", "42", "opencode", TMUX_PANE="%3", GHD_BACKGROUND=background)
+    assert result.returncode == 0, result.stderr
+    names = [name for name, *_ in calls]
+    flags = [(i, args) for i, (name, *args) in enumerate(calls) if name == "tmux" and "@ghd_starting" in args]
+    if not background:
+        assert not flags
+        return
+    (set_at, set_args), (unset_at, unset_args) = flags
+    assert set_args == ["set-option", "-p", "-t", "%3", "@ghd_starting", "1"]
+    assert unset_args == ["set-option", "-p", "-u", "-t", "%3", "@ghd_starting"]
+    assert set_at < unset_at < names.index("opencode")
+
+
+def test_escape_is_bound_only_for_starting_reviews():
+    conf = (ROOT / "ghd/tmux.conf").read_text()
+    assert "bind -n Escape if -F '#{@ghd_starting}' 'last-window' 'send-keys Escape'" in conf
 
 
 @pytest.mark.parametrize("fail, states", [("", ["working", "done"]), ("1", ["working", "error"])])

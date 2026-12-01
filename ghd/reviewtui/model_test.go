@@ -400,3 +400,43 @@ func TestReviewViewFitsTerminal(t *testing.T) {
 		})
 	}
 }
+
+func TestBackgroundReviewGoesBackToTheInbox(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		running    bool
+		background bool
+		key        tea.KeyMsg
+		back, quit bool
+	}{
+		{"esc while running", true, true, tea.KeyMsg{Type: tea.KeyEsc}, true, false},
+		{"q while running", true, true, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}, true, false},
+		{"esc on the findings", false, true, tea.KeyMsg{Type: tea.KeyEsc}, true, false},
+		{"q on the findings closes", false, true, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}, false, true},
+		{"esc in the foreground still closes", false, false, tea.KeyMsg{Type: tea.KeyEsc}, false, true},
+		{"esc while running in the foreground does nothing", true, false, tea.KeyMsg{Type: tea.KeyEsc}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := savedReview(t, Meta{}, nil)
+			back := false
+			if tc.background {
+				m.back = func() error { back = true; return nil }
+			}
+			if tc.running {
+				m.mode = running
+				m.layout()
+			}
+			_, cmd := m.Update(tc.key)
+			quit := false
+			if cmd != nil {
+				_, quit = cmd().(tea.QuitMsg)
+			}
+			if back != tc.back || quit != tc.quit {
+				t.Fatalf("back %v quit %v", back, quit)
+			}
+			if tc.background && !strings.Contains(ansi.Strip(m.View()), "esc inbox") {
+				t.Fatalf("footer does not offer the way back:\n%s", ansi.Strip(m.View()))
+			}
+		})
+	}
+}
