@@ -15,7 +15,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"ghd/reviewtui/inbox"
@@ -102,6 +101,7 @@ type inboxModel struct {
 	rows       []inbox.Row
 	cursor     int
 	unreadOnly bool
+	layout     inboxLayout
 	loading    bool
 	ticking    bool
 	err        error
@@ -119,6 +119,7 @@ func newInbox(load func() ([]inbox.Row, error), cachePath string) *inboxModel {
 	m := &inboxModel{
 		load: load, shell: runShell, gh: inbox.RunGh, marksPath: inbox.MarksPath(), notify: "notify",
 		approval: approval, cachePath: cachePath, now: time.Now,
+		layout: parseLayout(os.Getenv("GHD_INBOX_LAYOUT")),
 	}
 	if data, err := os.ReadFile(cachePath); err == nil && json.Unmarshal(data, &m.rows) != nil {
 		m.rows = nil
@@ -147,7 +148,7 @@ func (m *inboxModel) visible() []int {
 			shown = append(shown, i)
 		}
 	}
-	return shown
+	return m.order(shown)
 }
 
 func (m *inboxModel) selected() *inbox.Row {
@@ -180,14 +181,11 @@ func (m *inboxModel) save() {
 	}
 }
 
-func (m *inboxModel) listWidth() int { return m.width * 11 / 20 }
-
 func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.detail = viewport.New(max(m.width-m.listWidth()-3, 1), max(m.height-3, 1))
-		m.preview()
+		m.resize()
 	case inboxRowsMsg:
 		m.loading, m.err = false, msg.err
 		var cmds []tea.Cmd
@@ -235,6 +233,10 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.reload()
 		case "u":
 			m.unreadOnly = !m.unreadOnly
+			m.show(m.rows)
+		case "L":
+			m.layout = (m.layout + 1) % inboxLayout(len(layoutNames))
+			m.resize()
 			m.show(m.rows)
 		case "enter":
 			if row != nil {
@@ -457,7 +459,7 @@ func (m *inboxModel) View() string {
 			unread++
 		}
 	}
-	title := fmt.Sprintf("Inbox · %d unread", unread)
+	title := fmt.Sprintf("Inbox · %d unread · %s", unread, layoutNames[m.layout])
 	if m.unreadOnly {
 		title += " · unread only"
 	}
@@ -476,35 +478,8 @@ func (m *inboxModel) View() string {
 		status = ""
 	}
 
-	shown := m.visible()
-	height, width := m.detail.Height, m.listWidth()
-	var lines []string
-	start := max(0, m.cursor-height/2+1)
-	for i := start; i < len(shown) && len(lines)+2 <= height; i++ {
-		r := m.rows[shown[i]]
-		dot, style := "  ", dim
-		if r.Unread {
-			dot, style = accent.Render("● "), lipgloss.NewStyle()
-		}
-		first := dot + style.Render(m.signalLine(r.Signals[0]))
-		if more := len(r.Signals) - 1; more > 0 {
-			first += dim.Render(fmt.Sprintf(" +%d", more))
-		}
-		second := dim.Render(fmt.Sprintf("  %s#%d %s", repoName(r.PR.Repo), r.PR.Number, r.PR.Title))
-		for _, line := range []string{first, second} {
-			line = ansi.Truncate(line, width-1, "…")
-			if i == m.cursor {
-				line = cursorS.Render(ansi.Strip(line) + strings.Repeat(" ", max(0, width-1-ansi.StringWidth(line))))
-			}
-			lines = append(lines, line)
-		}
-	}
-	if len(shown) == 0 {
-		lines = []string{dim.Render("  Nothing needs you.")}
-	}
-	left := lipgloss.NewStyle().Width(width).Height(height).MaxHeight(height).Render(strings.Join(lines, "\n"))
-	body := lipgloss.JoinHorizontal(lipgloss.Top, left, paneView(m.detail))
-	footer := "enter open · m read/unread · M all read · v approve · f review · c chat · D diff · i info · O deploy · o browser · u unread only · r refresh · q quit"
+	body := m.bodyView()
+	footer := "enter open · m read/unread · M all read · v approve · f review · c chat · D diff · i info · O deploy · o browser · u unread only · L layout · r refresh · q quit"
 	if m.approval.Focused() {
 		footer = "enter approve · esc cancel"
 	}

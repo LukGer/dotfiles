@@ -93,7 +93,7 @@ func TestInboxShowsRowsAndTheSelectedPR(t *testing.T) {
 	m := newTestInbox(t, sampleRows, nil)
 	m.Update(m.Init()())
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"Inbox · 2 unread", "● ada asked for your review", "2h", "Title B", "bob replied in 3 threads", "Merge conflict", "Body of the PR.", "o/web#1 · ada · feat/x"} {
+	for _, want := range []string{"Inbox · 2 unread · split", "● ada asked for your review", "2h", "Title B", "bob replied in 3 threads", "Merge conflict", "Body of the PR.", "o/web#1 · ada · feat/x"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
@@ -308,5 +308,47 @@ func TestInboxAlertsOnlyAfterTheFirstRefresh(t *testing.T) {
 	settle(m, inboxRowsMsg{rows: append([]inbox.Row{fresh}, sampleRows...)})
 	if len(r.calls) != 1 || !strings.Contains(r.calls[0], "notify done 'bob asked for your review'") {
 		t.Fatalf("calls %q", r.calls)
+	}
+}
+
+func TestInboxLayoutsShowTheSelectedPR(t *testing.T) {
+	for layout, name := range layoutNames {
+		t.Run(name, func(t *testing.T) {
+			m := newTestInbox(t, sampleRows, nil)
+			for range layout {
+				keys(m, "L")
+			}
+			m.Update(m.Init()())
+			keys(m, "down")
+			view := ansi.Strip(m.View())
+			for _, want := range []string{"bob replied in 3 threads", "Merge conflict", "o/web#2 · ada", "unread · " + name} {
+				if !strings.Contains(view, want) {
+					t.Errorf("lacks %q:\n%s", want, view)
+				}
+			}
+			if lines := strings.Count(view, "\n") + 1; lines != 30 {
+				t.Errorf("%d lines, want the window's 30:\n%s", lines, view)
+			}
+		})
+	}
+}
+
+func TestInboxSectionsGroupRowsByTier(t *testing.T) {
+	t.Setenv("GHD_INBOX_LAYOUT", "sections")
+	rows := []inbox.Row{sampleRows[1], sampleRows[0], sampleRows[2]}
+	m := newTestInbox(t, rows, nil)
+	m.Update(m.Init()())
+	view := ansi.Strip(m.View())
+	order := []string{"REVIEW REQUESTS", "ada asked", "CONVERSATIONS", "bob replied", "YOUR PRS", "Merge conflict"}
+	at := 0
+	for _, want := range order {
+		next := strings.Index(view[at:], want)
+		if next < 0 {
+			t.Fatalf("%q missing or out of order:\n%s", want, view)
+		}
+		at += next
+	}
+	if got := m.selected().PR.Number; got != 1 {
+		t.Fatalf("cursor starts on #%d, want the first listed", got)
 	}
 }

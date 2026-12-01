@@ -329,6 +329,7 @@ saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
 | `o` | Open the PR on GitHub |
 | `pgup` / `pgdn` | Scroll the pane |
 | `u` | Show unread rows only, or all again |
+| `L` | Next layout: `split`, `table`, `sections` (grouped by urgency) or `stacked` (pane below); `GHD_INBOX_LAYOUT` picks the first |
 | `r` | Refresh now |
 | `q` / `esc` | Quit |
 
