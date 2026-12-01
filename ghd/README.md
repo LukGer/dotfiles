@@ -322,10 +322,18 @@ saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
 | Key | Action |
 | --- | --- |
 | `↑` / `↓`, `j` / `k` | Choose a PR |
+| `enter` | Act on the most urgent signal and mark the PR read: a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
+| `m` / `M` | Toggle read on this PR / mark every PR read |
+| `v` | Approve with a message |
+| `f`, `ctrl+g`, `ctrl+t`, `c`, `E`, `ctrl+o`, `D`, `i`, `O` | The dashboard's review, chat, history, post, diff, description and deployment keys, from `reviewtui/keys.json` |
+| `o` | Open the PR on GitHub |
 | `pgup` / `pgdn` | Scroll the pane |
 | `u` | Show unread rows only, or all again |
 | `r` | Refresh now |
 | `q` / `esc` | Quit |
+
+When a refresh finds a new review request, reply, mention or colleague review,
+the inbox plays the same Done alert as a finished review (see below).
 
 ## Files
 

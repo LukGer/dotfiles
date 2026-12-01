@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,153 @@ func TestInboxReloadsOnRefreshKeyAndTimer(t *testing.T) {
 	}
 	if loads != 3 {
 		t.Fatalf("loaded %d times", loads)
+	}
+}
+
+type recorder struct{ calls []string }
+
+func (r *recorder) run(command string) error { r.calls = append(r.calls, command); return nil }
+
+func newActingInbox(t *testing.T, rows []inbox.Row) (*inboxModel, *recorder) {
+	t.Helper()
+	m := newTestInbox(t, rows, nil)
+	r := &recorder{}
+	m.shell = r.run
+	m.gh = func(args ...string) ([]byte, error) {
+		r.calls = append(r.calls, "gh "+strings.Join(args, " "))
+		return nil, nil
+	}
+	m.marksPath = filepath.Join(t.TempDir(), "marks.json")
+	m.Update(m.Init()())
+	return m, r
+}
+
+// settle runs the command an update returned, feeding its message back.
+func settle(m *inboxModel, msg tea.Msg) {
+	_, cmd := m.Update(msg)
+	for cmd != nil {
+		next := cmd()
+		if _, ok := next.(inboxTickMsg); ok || next == nil {
+			return
+		}
+		_, cmd = m.Update(next)
+	}
+}
+
+func TestInboxKeysRunTheirCommandsForTheSelectedPR(t *testing.T) {
+	for _, tc := range []struct {
+		key  tea.KeyMsg
+		want string
+	}{
+		{runes("f"), "tmux run-shell -b 'ghd review o/web 1'"},
+		{runes("c"), "ghd open popup ghd chat o/web 1"},
+		{runes("D"), "ghd open tab ghd diff o/web 1"},
+		{runes("O"), "ghd open popup ghd deployment o/web 1"},
+		{tea.KeyMsg{Type: tea.KeyCtrlG}, "ghd open floating ghd review o/web 1 opencode claude-agent/opus#high"},
+		{tea.KeyMsg{Type: tea.KeyCtrlO}, "ghd open popup ghd post o/web 1"},
+	} {
+		t.Run(tc.key.String(), func(t *testing.T) {
+			m, r := newActingInbox(t, sampleRows)
+			settle(m, tc.key)
+			if !slices.Equal(r.calls, []string{tc.want}) {
+				t.Fatalf("calls %q", r.calls)
+			}
+		})
+	}
+}
+
+func TestInboxEnterActsOnTheTopSignalAndMarksRead(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		row  inbox.Row
+		want string
+	}{
+		{"review request opens the review menu", inboxRow(1, true, inbox.Signal{Kind: inbox.Requested, Who: "ada", At: inboxNow}),
+			"tmux run-shell -b 'ghd review o/web 1'"},
+		{"push since review opens the review menu", inboxRow(1, true, inbox.Signal{Kind: inbox.PushedSinceReview, Who: "ada", At: inboxNow}),
+			"tmux run-shell -b 'ghd review o/web 1'"},
+		{"reply opens its thread", inboxRow(1, true, inbox.Signal{Kind: inbox.Reply, Who: "bob", At: inboxNow, URL: "https://github.com/o/web/pull/1#discussion_r9"}),
+			"open 'https://github.com/o/web/pull/1#discussion_r9'"},
+		{"review on my PR opens the PR", func() inbox.Row {
+			r := inboxRow(1, true, inbox.Signal{Kind: inbox.ChangesRequested, Who: "ada", At: inboxNow})
+			r.PR.URL = "https://github.com/o/web/pull/1"
+			return r
+		}(), "open https://github.com/o/web/pull/1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.row.ThreadID = "77"
+			m, r := newActingInbox(t, []inbox.Row{tc.row})
+			settle(m, tea.KeyMsg{Type: tea.KeyEnter})
+			if want := []string{tc.want, "gh api -X PATCH notifications/threads/77"}; !slices.Equal(r.calls, want) {
+				t.Fatalf("calls %q", r.calls)
+			}
+			if m.selected().Unread {
+				t.Fatal("still unread")
+			}
+		})
+	}
+}
+
+func TestInboxMarkKeys(t *testing.T) {
+	m, _ := newActingInbox(t, sampleRows)
+	settle(m, runes("m"))
+	if m.rows[0].Unread {
+		t.Fatal("m left the row unread")
+	}
+	settle(m, runes("m"))
+	if !m.rows[0].Unread {
+		t.Fatal("second m left the row read")
+	}
+	settle(m, runes("M"))
+	for _, r := range m.rows {
+		if r.Unread {
+			t.Fatalf("M left %d unread", r.PR.Number)
+		}
+	}
+	marks, _ := inbox.LoadMarks(m.marksPath)
+	if len(marks) != 2 || marks["o/web#3"] != (inbox.Mark{}) {
+		t.Fatalf("marks %v", marks)
+	}
+}
+
+func TestInboxApproveWithAMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		keys  []tea.KeyMsg
+		calls []string
+	}{
+		{"approve", []tea.KeyMsg{runes("v"), runes("Ship it"), {Type: tea.KeyEnter}}, []string{"gh pr review 1 -R o/web --approve --body Ship it"}},
+		{"cancel", []tea.KeyMsg{runes("v"), runes("no"), {Type: tea.KeyEsc}, runes("q")}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, r := newActingInbox(t, sampleRows)
+			for _, key := range tc.keys {
+				settle(m, key)
+			}
+			if !slices.Equal(r.calls, tc.calls) {
+				t.Fatalf("calls %q", r.calls)
+			}
+		})
+	}
+}
+
+func TestInboxTypingInTheApprovalBoxRunsNoShortcut(t *testing.T) {
+	m, r := newActingInbox(t, sampleRows)
+	settle(m, runes("v"))
+	settle(m, runes("f"))
+	if len(r.calls) != 0 || !strings.Contains(ansi.Strip(m.View()), "Approve o/web#1") {
+		t.Fatalf("calls %q\n%s", r.calls, ansi.Strip(m.View()))
+	}
+}
+
+func TestInboxAlertsOnlyAfterTheFirstRefresh(t *testing.T) {
+	m, r := newActingInbox(t, sampleRows)
+	if len(r.calls) != 0 {
+		t.Fatalf("first load alerted: %q", r.calls)
+	}
+	fresh := inboxRow(9, true, inbox.Signal{Kind: inbox.Requested, Who: "bob", At: inboxNow})
+	settle(m, inboxRowsMsg{rows: append([]inbox.Row{fresh}, sampleRows...)})
+	if len(r.calls) != 1 || !strings.Contains(r.calls[0], "notify done 'bob asked for your review'") {
+		t.Fatalf("calls %q", r.calls)
 	}
 }

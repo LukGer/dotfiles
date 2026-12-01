@@ -89,9 +89,8 @@ elif name == 'opencode':
 
 
 def key_command(key):
-    lines = (ROOT / "config/gh-dash/config.yml").read_text().splitlines()
-    start = lines.index(f"    - key: {key}")
-    return shlex.split(next(line.split("command: ", 1)[1] for line in lines[start:] if "command: " in line))
+    keys = json.loads((ROOT / "ghd/reviewtui/keys.json").read_text())
+    return shlex.split(next(k["command"] for k in keys if k["key"] == key))
 
 
 def floating_command(calls):

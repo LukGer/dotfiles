@@ -1,13 +1,18 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -25,10 +30,73 @@ type inboxRowsMsg struct {
 
 type inboxTickMsg struct{}
 
+// inboxDoneMsg reports a finished action; status replaces the header's.
+type inboxDoneMsg struct {
+	status string
+	err    error
+	reload bool
+}
+
+// inboxKey binds a key to a shell command for the selected PR, with
+// {{.RepoName}} and {{.PrNumber}} filled in. They live in keys.json, which the
+// tests read too.
+type inboxKey struct {
+	Key     string `json:"key"`
+	Name    string `json:"name"`
+	Command string `json:"command"`
+}
+
+//go:embed keys.json
+var keysJSON []byte
+
+var inboxKeys = func() []inboxKey {
+	var keys []inboxKey
+	if err := json.Unmarshal(keysJSON, &keys); err != nil {
+		panic(err)
+	}
+	return keys
+}()
+
+func (k inboxKey) command(r inbox.Row) string {
+	return strings.NewReplacer("{{.RepoName}}", r.PR.Repo, "{{.PrNumber}}", strconv.Itoa(r.PR.Number)).Replace(k.Command)
+}
+
+func keyCommand(name string, r inbox.Row) string {
+	for _, k := range inboxKeys {
+		if k.Key == name {
+			return k.command(r)
+		}
+	}
+	panic("no key " + name)
+}
+
+var shellSafe = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
+
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func runShell(command string) error {
+	out, err := exec.Command("sh", "-c", command).CombinedOutput()
+	if err != nil && len(out) > 0 {
+		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
+	}
+	return err
+}
+
 // inboxModel is ghd's home screen: the PRs that need you, with what changed
 // on the selected one beside them.
 type inboxModel struct {
 	load       func() ([]inbox.Row, error)
+	shell      func(command string) error
+	gh         inbox.Gh
+	marksPath  string
+	notify     string
+	approval   textinput.Model
+	status     string
 	cachePath  string
 	now        func() time.Time
 	rows       []inbox.Row
@@ -46,7 +114,12 @@ type inboxModel struct {
 // newInbox starts from the rows cached at cachePath, if any, so the screen is
 // never empty while GitHub answers.
 func newInbox(load func() ([]inbox.Row, error), cachePath string) *inboxModel {
-	m := &inboxModel{load: load, cachePath: cachePath, now: time.Now}
+	approval := textinput.New()
+	approval.Prompt = ""
+	m := &inboxModel{
+		load: load, shell: runShell, gh: inbox.RunGh, marksPath: inbox.MarksPath(), notify: "notify",
+		approval: approval, cachePath: cachePath, now: time.Now,
+	}
 	if data, err := os.ReadFile(cachePath); err == nil {
 		json.Unmarshal(data, &m.rows)
 	}
@@ -117,19 +190,44 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.preview()
 	case inboxRowsMsg:
 		m.loading, m.err = false, msg.err
+		var cmds []tea.Cmd
 		if msg.err == nil {
+			if !m.updated.IsZero() {
+				cmds = append(cmds, m.alert(inbox.Alerts(m.rows, msg.rows)))
+			}
 			m.updated = m.now()
 			m.show(msg.rows)
 			m.save()
 		}
 		if !m.ticking {
 			m.ticking = true
-			return m, tea.Tick(inboxRefresh, func(time.Time) tea.Msg { return inboxTickMsg{} })
+			cmds = append(cmds, tea.Tick(inboxRefresh, func(time.Time) tea.Msg { return inboxTickMsg{} }))
 		}
+		return m, tea.Batch(cmds...)
 	case inboxTickMsg:
 		m.ticking = false
 		return m, m.reload()
+	case inboxDoneMsg:
+		m.status = msg.status
+		if msg.err != nil {
+			m.status = bad.Render(msg.err.Error())
+		}
+		if msg.reload {
+			return m, m.reload()
+		}
 	case tea.KeyMsg:
+		if m.approval.Focused() {
+			return m, m.approvalKey(msg)
+		}
+		m.status = ""
+		row := m.selected()
+		if row != nil {
+			for _, k := range inboxKeys {
+				if k.Key == msg.String() {
+					return m, m.run(k.command(*row), "")
+				}
+			}
+		}
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
@@ -138,6 +236,39 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "u":
 			m.unreadOnly = !m.unreadOnly
 			m.show(m.rows)
+		case "enter":
+			if row != nil {
+				return m, m.open(row)
+			}
+		case "o":
+			if row != nil {
+				return m, m.run("open "+shellQuote(row.PR.URL), "")
+			}
+		case "m":
+			if row != nil {
+				return m, m.toggleRead(row)
+			}
+		case "M":
+			var reads []tea.Cmd
+			for i := range m.rows {
+				if m.rows[i].Unread {
+					reads = append(reads, m.markRead(&m.rows[i]))
+				}
+			}
+			m.show(m.rows)
+			return m, func() tea.Msg {
+				for _, read := range reads {
+					if msg := read(); msg != nil {
+						return msg
+					}
+				}
+				return nil
+			}
+		case "v":
+			if row != nil {
+				m.approval.SetValue("")
+				return m, m.approval.Focus()
+			}
 		case "up", "k", "down", "j":
 			if n := len(m.visible()); n > 0 {
 				delta := 1
@@ -154,6 +285,91 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.detail, _ = m.detail.Update(msg)
 	}
 	return m, nil
+}
+
+// run runs a shell command in the background, then shows status.
+func (m *inboxModel) run(command, status string) tea.Cmd {
+	shell := m.shell
+	return func() tea.Msg { return inboxDoneMsg{status: status, err: shell(command)} }
+}
+
+// open acts on the row's most urgent signal: a review asked of you opens the
+// review menu, anything else its page on GitHub. Either way it is now read.
+func (m *inboxModel) open(row *inbox.Row) tea.Cmd {
+	top := row.Signals[0]
+	command := "open " + shellQuote(row.PR.URL)
+	switch {
+	case top.Kind.Tier() == 1:
+		command = keyCommand("f", *row)
+	case top.URL != "":
+		command = "open " + shellQuote(top.URL)
+	}
+	readOnGitHub, shell := m.markRead(row), m.shell
+	return func() tea.Msg {
+		if err := shell(command); err != nil {
+			return inboxDoneMsg{err: err}
+		}
+		return readOnGitHub()
+	}
+}
+
+// markRead marks row read here at once and returns the command that marks
+// it read on GitHub.
+func (m *inboxModel) markRead(row *inbox.Row) tea.Cmd {
+	if err := inbox.MarkRead(m.marksPath, row, m.now()); err != nil {
+		m.status = bad.Render(err.Error())
+	}
+	m.preview()
+	gh, read := m.gh, *row
+	return func() tea.Msg {
+		if err := inbox.ReadOnGitHub(gh, read); err != nil {
+			return inboxDoneMsg{err: err}
+		}
+		return nil
+	}
+}
+
+func (m *inboxModel) toggleRead(row *inbox.Row) tea.Cmd {
+	if row.Unread {
+		return m.markRead(row)
+	}
+	if err := inbox.MarkUnread(m.marksPath, row, m.now()); err != nil {
+		m.status = bad.Render(err.Error())
+	}
+	m.preview()
+	return nil
+}
+
+func (m *inboxModel) approvalKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		m.approval.Blur()
+		return nil
+	case "enter":
+		m.approval.Blur()
+		row, body, gh := *m.selected(), m.approval.Value(), m.gh
+		return func() tea.Msg {
+			_, err := gh("pr", "review", strconv.Itoa(row.PR.Number), "-R", row.PR.Repo, "--approve", "--body", body)
+			return inboxDoneMsg{status: fmt.Sprintf("Approved %s#%d.", row.PR.Repo, row.PR.Number), err: err, reload: true}
+		}
+	case "ctrl+c":
+		return tea.Quit
+	}
+	var cmd tea.Cmd
+	m.approval, cmd = m.approval.Update(msg)
+	return cmd
+}
+
+// alert sounds once for rows that newly need you, through ghd's notify.
+func (m *inboxModel) alert(rows []inbox.Row) tea.Cmd {
+	if len(rows) == 0 {
+		return nil
+	}
+	text := describe(rows[0].Signals[0])
+	if len(rows) > 1 {
+		text = fmt.Sprintf("%d PRs need you", len(rows))
+	}
+	return m.run(shellQuote(m.notify)+" done "+shellQuote(text), "")
 }
 
 func describe(s inbox.Signal) string {
@@ -247,6 +463,11 @@ func (m *inboxModel) View() string {
 	}
 	status := dim.Render("updated " + age(m.updated, m.now()))
 	switch {
+	case m.approval.Focused():
+		r := m.selected()
+		status = accent.Render(fmt.Sprintf("Approve %s#%d with: ", r.PR.Repo, r.PR.Number)) + m.approval.View()
+	case m.status != "":
+		status = m.status
 	case m.err != nil:
 		status = bad.Render(m.err.Error())
 	case m.loading:
@@ -283,7 +504,10 @@ func (m *inboxModel) View() string {
 	}
 	left := lipgloss.NewStyle().Width(width).Height(height).MaxHeight(height).Render(strings.Join(lines, "\n"))
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, paneView(m.detail))
-	footer := "↑/↓ choose · pgup/pgdn scroll · u unread only · r refresh · q quit"
+	footer := "enter open · m read/unread · M all read · v approve · f review · c chat · D diff · i info · O deploy · o browser · u unread only · r refresh · q quit"
+	if m.approval.Focused() {
+		footer = "enter approve · esc cancel"
+	}
 	header := ansi.Truncate(bold.Render(title)+"  "+status, m.width, "…")
 	return strings.Join([]string{header, body, dim.Render(ansi.Truncate(footer, m.width, "…"))}, "\n")
 }
@@ -306,6 +530,7 @@ func inboxCachePath() string {
 
 func runInbox() error {
 	m := newInbox(func() ([]inbox.Row, error) { return loadInbox(inbox.RunGh, inbox.MarksPath()) }, inboxCachePath())
+	m.notify = filepath.Join(os.Getenv("GHD_LIB"), "notify")
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }

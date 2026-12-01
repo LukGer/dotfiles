@@ -1,0 +1,11 @@
+[
+  {"key": "f", "name": "review menu", "command": "tmux run-shell -b 'ghd review {{.RepoName}} {{.PrNumber}}'"},
+  {"key": "ctrl+g", "name": "Opus (Claude Code) review", "command": "ghd open floating ghd review {{.RepoName}} {{.PrNumber}} opencode claude-agent/opus#high"},
+  {"key": "ctrl+t", "name": "GPT-6.2 Sol high review", "command": "ghd open floating ghd review {{.RepoName}} {{.PrNumber}} opencode openai/gpt-6.2-sol#high"},
+  {"key": "c", "name": "chat", "command": "ghd open popup ghd chat {{.RepoName}} {{.PrNumber}}"},
+  {"key": "E", "name": "past reviews", "command": "ghd open popup ghd history"},
+  {"key": "ctrl+o", "name": "post review", "command": "ghd open popup ghd post {{.RepoName}} {{.PrNumber}}"},
+  {"key": "D", "name": "diff", "command": "ghd open tab ghd diff {{.RepoName}} {{.PrNumber}}"},
+  {"key": "i", "name": "description", "command": "ghd open tab ghd info {{.RepoName}} {{.PrNumber}}"},
+  {"key": "O", "name": "deployment", "command": "ghd open popup ghd deployment {{.RepoName}} {{.PrNumber}}"}
+]
