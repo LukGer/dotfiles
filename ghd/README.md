@@ -44,7 +44,9 @@ notification unread, so ghd remembers that itself in
 `$XDG_STATE_HOME/ghd/inbox-marks.json` until you read the PR again anywhere.
 
 The list groups rows under those five headings (review requests,
-conversations, reviews on your PRs, your PRs, bots), unread first within each.
+conversations, reviews on your PRs, your PRs, bots), unread first within each. Each row
+says who and, where a heading holds several kinds, what they did; the pane
+spells it out.
 Read rows stay, dimmed, until the PR is merged or closed. The pane beside the list shows what is new since you last read the
 selected PR, then its description. The screen starts from the rows it last
 saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
@@ -67,6 +69,7 @@ saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
 | `o` | Open the PR on GitHub |
 | `pgup` / `pgdn` | Scroll the pane |
 | `u` | Show unread rows only, or all again |
+| `?` | List every key in the pane, or show the PR again |
 | `r` | Refresh now |
 | `q` / `esc` | Quit |
 

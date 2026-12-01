@@ -93,7 +93,7 @@ func TestInboxShowsRowsAndTheSelectedPR(t *testing.T) {
 	m := newTestInbox(t, sampleRows, nil)
 	m.Update(m.Init()())
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"Inbox · 2 unread", "REVIEW REQUESTS", "ada asked for your review", "2h", "Title B", "bob replied in 3 threads", "Merge conflict", "Body of the PR.", "o/web#1 · ada · feat/x"} {
+	for _, want := range []string{"Inbox · 2 unread", "REVIEW REQUESTS", "ada asked for your review", "2h", "Title B", "bob replied ×3", "conflict", "Body of the PR.", "o/web#1 · ada · feat/x"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
@@ -108,11 +108,11 @@ func TestInboxUnreadOnlyToggle(t *testing.T) {
 	m := newTestInbox(t, sampleRows, nil)
 	m.Update(m.Init()())
 	keys(m, "u")
-	if view := ansi.Strip(m.View()); strings.Contains(view, "Merge conflict") || !strings.Contains(view, "unread only") {
+	if view := ansi.Strip(m.View()); strings.Contains(view, "#3 ") || !strings.Contains(view, "unread · unread only") {
 		t.Fatalf("read row still shown:\n%s", view)
 	}
 	keys(m, "u")
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Merge conflict") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "#3 ") {
 		t.Fatalf("read row hidden after toggling back:\n%s", view)
 	}
 }
@@ -316,7 +316,7 @@ func TestInboxSectionsGroupRowsByTier(t *testing.T) {
 	m := newTestInbox(t, rows, nil)
 	m.Update(m.Init()())
 	view := ansi.Strip(m.View())
-	order := []string{"REVIEW REQUESTS", "ada asked", "CONVERSATIONS", "bob replied", "YOUR PRS", "Merge conflict"}
+	order := []string{"REVIEW REQUESTS", "#1 ", "CONVERSATIONS", "#2 ", "YOUR PRS", "#3 "}
 	at := 0
 	for _, want := range order {
 		next := strings.Index(view[at:], want)
@@ -327,5 +327,41 @@ func TestInboxSectionsGroupRowsByTier(t *testing.T) {
 	}
 	if got := m.selected().PR.Number; got != 1 {
 		t.Fatalf("cursor starts on #%d, want the first listed", got)
+	}
+}
+
+func TestInboxRowsUseShortLabels(t *testing.T) {
+	for _, tc := range []struct {
+		signal inbox.Signal
+		want   string
+	}{
+		{inbox.Signal{Kind: inbox.Requested, Who: "ada"}, "ada"},
+		{inbox.Signal{Kind: inbox.PushedSinceReview, Who: "ada"}, "ada pushed"},
+		{inbox.Signal{Kind: inbox.Reply, Who: "bob"}, "bob replied"},
+		{inbox.Signal{Kind: inbox.Reply, Who: "bob", Count: 3}, "bob replied ×3"},
+		{inbox.Signal{Kind: inbox.Mention}, "mentioned"},
+		{inbox.Signal{Kind: inbox.ChangesRequested, Who: "ada"}, "ada: changes"},
+		{inbox.Signal{Kind: inbox.Approved, Who: "ada"}, "ada: approved"},
+		{inbox.Signal{Kind: inbox.Commented, Who: "ada"}, "ada: commented"},
+		{inbox.Signal{Kind: inbox.ReadyToMerge}, "ready to merge"},
+		{inbox.Signal{Kind: inbox.ChecksFailing}, "checks failing"},
+		{inbox.Signal{Kind: inbox.Conflict}, "conflict"},
+		{inbox.Signal{Kind: inbox.BotReview, Who: "coderabbitai"}, "coderabbitai"},
+	} {
+		if got := label(tc.signal); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.signal.Kind, got, tc.want)
+		}
+	}
+}
+
+func TestInboxFooterShowsAllKeysOnQuestionMark(t *testing.T) {
+	m := newTestInbox(t, sampleRows, nil)
+	m.Update(m.Init()())
+	if view := ansi.Strip(m.View()); strings.Contains(view, "diff side by side") || !strings.Contains(view, "? keys") {
+		t.Fatalf("short footer:\n%s", view)
+	}
+	keys(m, "?")
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "diff side by side") || !strings.Contains(view, "active deployment") {
+		t.Fatalf("all keys:\n%s", view)
 	}
 }

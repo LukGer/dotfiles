@@ -101,6 +101,7 @@ type inboxModel struct {
 	rows       []inbox.Row
 	cursor     int
 	unreadOnly bool
+	help       bool
 	loading    bool
 	ticking    bool
 	err        error
@@ -229,6 +230,9 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "r":
 			return m, m.reload()
+		case "?":
+			m.help = !m.help
+			m.preview()
 		case "u":
 			m.unreadOnly = !m.unreadOnly
 			m.show(m.rows)
@@ -419,9 +423,32 @@ func (m *inboxModel) signalLine(s inbox.Signal) string {
 
 // preview fills the pane: what is new since you last read the PR, then the
 // PR itself.
+const inboxHelp = `enter    act on the top signal and mark read
+m / M    toggle read / mark every PR read
+v        approve with a message
+f        review menu
+ctrl+g   Opus review
+ctrl+t   GPT-6.2 Sol review
+c        chat about the PR
+E        past reviews
+ctrl+o   post findings
+D        diff side by side in a new tab
+i        description in a new tab
+O        open the active deployment
+o        open on GitHub
+u        unread only
+r        refresh
+?        back to the PR
+q        quit`
+
 func (m *inboxModel) preview() {
 	r := m.selected()
 	if m.detail.Width == 0 {
+		return
+	}
+	if m.help {
+		m.detail.SetContent(inboxHelp)
+		m.detail.GotoTop()
 		return
 	}
 	if r == nil {
@@ -473,7 +500,7 @@ func (m *inboxModel) View() string {
 	}
 
 	body := m.bodyView()
-	footer := "enter open · m read/unread · M all read · v approve · f review · c chat · D diff · i info · O deploy · o browser · u unread only · r refresh · q quit"
+	footer := "enter open · m read/unread · v approve · f review · u unread only · ? keys · q quit"
 	if m.approval.Focused() {
 		footer = "enter approve · esc cancel"
 	}

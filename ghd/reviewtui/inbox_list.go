@@ -41,7 +41,11 @@ func (m *inboxModel) order(shown []int) []int {
 
 func (m *inboxModel) entries(width int) []listEntry {
 	var entries []listEntry
-	tier := 0
+	tier, labelWidth := 0, 0
+	for _, at := range m.visible() {
+		labelWidth = max(labelWidth, ansi.StringWidth(rowLabel(m.rows[at])))
+	}
+	labelWidth = min(labelWidth, width/3)
 	for i, at := range m.visible() {
 		r := m.rows[at]
 		if r.Signals[0].Kind.Tier() != tier {
@@ -51,26 +55,51 @@ func (m *inboxModel) entries(width int) []listEntry {
 			}
 			entries = append(entries, listEntry{accent.Render(strings.ToUpper(sectionTitles[tier])), -1})
 		}
-		entries = append(entries, listEntry{m.oneLine(r, width), i})
+		entries = append(entries, listEntry{m.oneLine(r, labelWidth), i})
 	}
 	return entries
 }
 
+// label is a signal in a row's few words; the section heading says the rest.
+func label(s inbox.Signal) string {
+	switch s.Kind {
+	case inbox.Requested, inbox.BotReview:
+		return s.Who
+	case inbox.PushedSinceReview:
+		return s.Who + " pushed"
+	case inbox.Reply:
+		if s.Count > 1 {
+			return fmt.Sprintf("%s replied ×%d", s.Who, s.Count)
+		}
+		return s.Who + " replied"
+	case inbox.Mention:
+		return "mentioned"
+	case inbox.ChangesRequested:
+		return s.Who + ": changes"
+	case inbox.Approved, inbox.Commented:
+		return s.Who + ": " + s.Kind.String()
+	case inbox.Conflict:
+		return "conflict"
+	}
+	return s.Kind.String()
+}
+
+func rowLabel(r inbox.Row) string {
+	if more := len(r.Signals) - 1; more > 0 {
+		return fmt.Sprintf("%s +%d", label(r.Signals[0]), more)
+	}
+	return label(r.Signals[0])
+}
+
 // oneLine is a row as columns: number, what happened, when, then the title.
-func (m *inboxModel) oneLine(r inbox.Row, width int) string {
+func (m *inboxModel) oneLine(r inbox.Row, labelWidth int) string {
 	dot, style := "  ", dim
 	if r.Unread {
 		dot, style = accent.Render("● "), lipgloss.NewStyle()
 	}
-	signal := describe(r.Signals[0])
-	if more := len(r.Signals) - 1; more > 0 {
-		signal += fmt.Sprintf(" +%d", more)
-	}
-	signalWidth := min(34, max(width/3, 16))
-	number := fmt.Sprintf("#%-6d", r.PR.Number)
-	return dot + dim.Render(number) + " " +
-		style.Render(pad(ansi.Truncate(signal, signalWidth, "…"), signalWidth)) + " " +
-		dim.Render(fmt.Sprintf("%4s", age(r.Signals[0].At, m.now()))) + "  " +
+	return dot + dim.Render(fmt.Sprintf("#%-6d", r.PR.Number)) + " " +
+		style.Render(pad(ansi.Truncate(rowLabel(r), labelWidth, "…"), labelWidth)) + " " +
+		dim.Render(fmt.Sprintf("%3s", age(r.Signals[0].At, m.now()))) + "  " +
 		style.Render(r.PR.Title)
 }
 
