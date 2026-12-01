@@ -101,7 +101,6 @@ type inboxModel struct {
 	rows       []inbox.Row
 	cursor     int
 	unreadOnly bool
-	layout     inboxLayout
 	loading    bool
 	ticking    bool
 	err        error
@@ -119,7 +118,6 @@ func newInbox(load func() ([]inbox.Row, error), cachePath string) *inboxModel {
 	m := &inboxModel{
 		load: load, shell: runShell, gh: inbox.RunGh, marksPath: inbox.MarksPath(), notify: "notify",
 		approval: approval, cachePath: cachePath, now: time.Now,
-		layout: parseLayout(os.Getenv("GHD_INBOX_LAYOUT")),
 	}
 	if data, err := os.ReadFile(cachePath); err == nil && json.Unmarshal(data, &m.rows) != nil {
 		m.rows = nil
@@ -233,10 +231,6 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.reload()
 		case "u":
 			m.unreadOnly = !m.unreadOnly
-			m.show(m.rows)
-		case "L":
-			m.layout = (m.layout + 1) % inboxLayout(len(layoutNames))
-			m.resize()
 			m.show(m.rows)
 		case "enter":
 			if row != nil {
@@ -459,7 +453,7 @@ func (m *inboxModel) View() string {
 			unread++
 		}
 	}
-	title := fmt.Sprintf("Inbox · %d unread · %s", unread, layoutNames[m.layout])
+	title := fmt.Sprintf("Inbox · %d unread", unread)
 	if m.unreadOnly {
 		title += " · unread only"
 	}
@@ -479,7 +473,7 @@ func (m *inboxModel) View() string {
 	}
 
 	body := m.bodyView()
-	footer := "enter open · m read/unread · M all read · v approve · f review · c chat · D diff · i info · O deploy · o browser · u unread only · L layout · r refresh · q quit"
+	footer := "enter open · m read/unread · M all read · v approve · f review · c chat · D diff · i info · O deploy · o browser · u unread only · r refresh · q quit"
 	if m.approval.Focused() {
 		footer = "enter approve · esc cancel"
 	}

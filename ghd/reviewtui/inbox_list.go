@@ -13,28 +13,11 @@ import (
 	"ghd/reviewtui/inbox"
 )
 
-// inboxLayout is one way to arrange the list and the pane. `L` cycles them
-// and GHD_INBOX_LAYOUT picks the first.
-type inboxLayout int
-
-const (
-	splitLayout inboxLayout = iota
-	tableLayout
-	sectionsLayout
-	stackedLayout
-)
-
-var layoutNames = []string{"split", "table", "sections", "stacked"}
-
-func parseLayout(name string) inboxLayout {
-	return inboxLayout(max(0, slices.Index(layoutNames, name)))
-}
-
 var sectionTitles = map[int]string{
 	1: "Review requests", 2: "Conversations", 3: "Reviews on your PRs", 4: "Your PRs", 5: "Bots",
 }
 
-// listEntry is one line of the list; row is the index into visible(), or -1
+// listEntry is one line of the list, grouped in sections by tier; row is the index into visible(), or -1
 // for a section heading.
 type listEntry struct {
 	line string
@@ -42,38 +25,17 @@ type listEntry struct {
 }
 
 func (m *inboxModel) resize() {
-	width, height := max(m.width-m.listWidth()-3, 1), max(m.height-2, 1)
-	if m.layout == stackedLayout {
-		width, height = max(m.width-3, 1), max((m.height-2)*2/5, 1)
-	}
-	m.detail = viewport.New(width, height)
+	m.detail = viewport.New(max(m.width-m.listWidth()-3, 1), max(m.height-2, 1))
 	m.preview()
 }
 
-func (m *inboxModel) listWidth() int {
-	switch m.layout {
-	case stackedLayout:
-		return m.width
-	case tableLayout, sectionsLayout:
-		return m.width * 3 / 5
-	}
-	return m.width * 11 / 20
-}
+func (m *inboxModel) listWidth() int { return m.width * 3 / 5 }
 
-func (m *inboxModel) listHeight() int {
-	if m.layout == stackedLayout {
-		return max(m.height-2-m.detail.Height-1, 1)
-	}
-	return m.detail.Height
-}
-
-// order is how a layout lists rows: sections group them by tier.
+// order lists rows by section, keeping unread first within each.
 func (m *inboxModel) order(shown []int) []int {
-	if m.layout == sectionsLayout {
-		slices.SortStableFunc(shown, func(a, b int) int {
-			return cmp.Compare(m.rows[a].Signals[0].Kind.Tier(), m.rows[b].Signals[0].Kind.Tier())
-		})
-	}
+	slices.SortStableFunc(shown, func(a, b int) int {
+		return cmp.Compare(m.rows[a].Signals[0].Kind.Tier(), m.rows[b].Signals[0].Kind.Tier())
+	})
 	return shown
 }
 
@@ -82,33 +44,16 @@ func (m *inboxModel) entries(width int) []listEntry {
 	tier := 0
 	for i, at := range m.visible() {
 		r := m.rows[at]
-		if m.layout == sectionsLayout && r.Signals[0].Kind.Tier() != tier {
+		if r.Signals[0].Kind.Tier() != tier {
 			tier = r.Signals[0].Kind.Tier()
 			if len(entries) > 0 {
 				entries = append(entries, listEntry{"", -1})
 			}
 			entries = append(entries, listEntry{accent.Render(strings.ToUpper(sectionTitles[tier])), -1})
 		}
-		if m.layout == splitLayout {
-			first, second := m.twoLines(r)
-			entries = append(entries, listEntry{first, i}, listEntry{second, i})
-		} else {
-			entries = append(entries, listEntry{m.oneLine(r, width), i})
-		}
+		entries = append(entries, listEntry{m.oneLine(r, width), i})
 	}
 	return entries
-}
-
-func (m *inboxModel) twoLines(r inbox.Row) (string, string) {
-	dot, style := "  ", dim
-	if r.Unread {
-		dot, style = accent.Render("● "), lipgloss.NewStyle()
-	}
-	first := dot + style.Render(m.signalLine(r.Signals[0]))
-	if more := len(r.Signals) - 1; more > 0 {
-		first += dim.Render(fmt.Sprintf(" +%d", more))
-	}
-	return first, dim.Render(fmt.Sprintf("  %s#%d %s", repoName(r.PR.Repo), r.PR.Number, r.PR.Title))
 }
 
 // oneLine is a row as columns: number, what happened, when, then the title.
@@ -134,7 +79,7 @@ func pad(text string, width int) string {
 }
 
 func (m *inboxModel) listView() string {
-	width, height := m.listWidth(), m.listHeight()
+	width, height := m.listWidth(), m.detail.Height
 	entries := m.entries(width)
 	first := slices.IndexFunc(entries, func(e listEntry) bool { return e.row == m.cursor })
 	start := max(0, first-height/2)
@@ -154,9 +99,5 @@ func (m *inboxModel) listView() string {
 }
 
 func (m *inboxModel) bodyView() string {
-	if m.layout == stackedLayout {
-		rule := dim.Render(strings.Repeat("─", m.width))
-		return lipgloss.JoinVertical(lipgloss.Left, m.listView(), rule, paneView(m.detail))
-	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, m.listView(), paneView(m.detail))
 }
