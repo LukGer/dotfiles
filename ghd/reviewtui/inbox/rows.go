@@ -24,10 +24,11 @@ type Mark struct {
 
 // Row is one PR in the inbox.
 type Row struct {
-	PR       PR       `json:"pr"`
-	Signals  []Signal `json:"signals"`
-	Unread   bool     `json:"unread"`
-	ThreadID string   `json:"thread_id,omitempty"`
+	PR       PR        `json:"pr"`
+	Signals  []Signal  `json:"signals"`
+	Unread   bool      `json:"unread"`
+	LastRead time.Time `json:"last_read,omitzero"`
+	ThreadID string    `json:"thread_id,omitempty"`
 }
 
 // Key names a PR across repositories, as "owner/repo#number".
@@ -54,6 +55,7 @@ func Build(prs []PR, requested map[string]bool, threads map[string]Notification,
 			PR:       pr,
 			Signals:  signals,
 			Unread:   newest(signals).After(lastRead) || mark.Unread.After(lastRead),
+			LastRead: lastRead,
 			ThreadID: thread.ThreadID,
 		})
 	}

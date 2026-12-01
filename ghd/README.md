@@ -299,8 +299,8 @@ the 1-based finding positions that were posted or skipped as duplicates.
 
 ## Inbox
 
-`ghd inbox --json` lists the open PRs that need you to act again, most urgent
-first:
+`ghd inbox` shows the open PRs that need you to act again, most urgent first,
+and `ghd inbox --json` prints them:
 
 1. your review is requested, or the author pushed after you commented or requested changes
 2. a colleague replied in a review thread you took part in, or you were mentioned
@@ -313,6 +313,19 @@ when its newest signal is later than both the PR's GitHub notification
 `last_read_at` and the time you read it in ghd. GitHub's API cannot mark a
 notification unread, so ghd remembers that itself in
 `$XDG_STATE_HOME/ghd/inbox-marks.json` until you read the PR again anywhere.
+
+Unread rows come first. Read rows stay, dimmed, until the PR is merged or
+closed. The pane beside the list shows what is new since you last read the
+selected PR, then its description. The screen starts from the rows it last
+saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
+
+| Key | Action |
+| --- | --- |
+| `↑` / `↓`, `j` / `k` | Choose a PR |
+| `pgup` / `pgdn` | Scroll the pane |
+| `u` | Show unread rows only, or all again |
+| `r` | Refresh now |
+| `q` / `esc` | Quit |
 
 ## Files
 
@@ -331,7 +344,7 @@ notification unread, so ghd remembers that itself in
 | `opencode-plugin.ts`, `opencode.test.ts` | validated review persistence and read-only guards for OpenCode |
 | `opencode.py`, `test_opencode.py` | render V2 events and verify the plugin |
 | `tui`, `reviewtui/` | menus, pickers, message and review screens: cached Go build, Bubble Tea program with its own `go test` suite |
-| `inbox`, `reviewtui/inbox/` | the PR inbox: which open PRs need you to act, how urgently, and whether you have read what changed; `ghd inbox --json` prints it |
+| `inbox`, `reviewtui/inbox/` | the PR inbox: which open PRs need you to act, how urgently, and whether you have read what changed; `ghd inbox` shows it and `--json` prints it |
 | `noninteractive.py` | run OpenCode with stdin closed, suppress typing and restore terminal input |
 | `progress.py`, `progress-plugin.ts` | progress events (`<review>.progress`) from the OpenCode plugin and the live progress pane; covered by `test_progress.py` |
 | `view` | open a saved review in the review screen, or print it off a terminal |

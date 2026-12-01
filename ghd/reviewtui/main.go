@@ -5,7 +5,7 @@
 //	ghd tui <review prefix> -- <command>    run the reviewer, then read its review
 //	ghd tui menu <result file>              choose a reviewer and its instructions
 //	ghd tui screen <request> <result>       show a picker or message from JSON
-//	ghd tui inbox --json                    print the PR inbox
+//	ghd tui inbox [--json]                  show or print the PR inbox
 //
 // The prefix is the path of a review without its extension; its .json, .findings,
 // .md, .progress and .packet.md files live next to it. GHD_LIB names the ghd
@@ -22,7 +22,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: ghd tui <review prefix> [--dry] [-- command...] | menu <result> [chat] | screen <request> <result> | inbox --json")
+		fmt.Fprintln(os.Stderr, "usage: ghd tui <review prefix> [--dry] [-- command...] | menu <result> [chat] | screen <request> <result> | inbox [--json]")
 		os.Exit(2)
 	}
 	if os.Args[1] == "menu" && (len(os.Args) == 3 || len(os.Args) == 4 && os.Args[3] == "chat") {
@@ -33,11 +33,15 @@ func main() {
 		return
 	}
 	if os.Args[1] == "inbox" {
-		if len(os.Args) != 3 || os.Args[2] != "--json" {
-			fmt.Fprintln(os.Stderr, "usage: ghd inbox --json")
+		run := runInbox
+		switch {
+		case len(os.Args) == 3 && os.Args[2] == "--json":
+			run = printInbox
+		case len(os.Args) != 2:
+			fmt.Fprintln(os.Stderr, "usage: ghd inbox [--json]")
 			os.Exit(2)
 		}
-		if err := printInbox(); err != nil {
+		if err := run(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
