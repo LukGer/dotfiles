@@ -120,8 +120,8 @@ func newInbox(load func() ([]inbox.Row, error), cachePath string) *inboxModel {
 		load: load, shell: runShell, gh: inbox.RunGh, marksPath: inbox.MarksPath(), notify: "notify",
 		approval: approval, cachePath: cachePath, now: time.Now,
 	}
-	if data, err := os.ReadFile(cachePath); err == nil {
-		json.Unmarshal(data, &m.rows)
+	if data, err := os.ReadFile(cachePath); err == nil && json.Unmarshal(data, &m.rows) != nil {
+		m.rows = nil
 	}
 	return m
 }

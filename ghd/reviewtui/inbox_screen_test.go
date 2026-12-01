@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -137,8 +138,8 @@ func TestInboxStartsFromTheCacheAndKeepsRowsOnError(t *testing.T) {
 	again := newInbox(func() ([]inbox.Row, error) { return nil, errors.New("offline") }, m.cachePath)
 	again.now = m.now
 	again.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	if len(again.rows) != 3 {
-		t.Fatalf("cache gave %d rows", len(again.rows))
+	if len(again.rows) != 3 || !reflect.DeepEqual(again.rows[1].Signals, sampleRows[1].Signals) {
+		t.Fatalf("cache gave %+v", again.rows)
 	}
 	again.Update(again.Init()())
 	if view := ansi.Strip(again.View()); !strings.Contains(view, "offline") || !strings.Contains(view, "Title B") {

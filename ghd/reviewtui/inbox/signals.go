@@ -4,6 +4,7 @@ package inbox
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +36,19 @@ var kindNames = [...]string{
 func (k Kind) String() string { return kindNames[k] }
 
 func (k Kind) MarshalJSON() ([]byte, error) { return json.Marshal(k.String()) }
+
+func (k *Kind) UnmarshalJSON(data []byte) error {
+	var name string
+	if err := json.Unmarshal(data, &name); err != nil {
+		return err
+	}
+	i := slices.Index(kindNames[:], name)
+	if i < 0 {
+		return fmt.Errorf("unknown signal %q", name)
+	}
+	*k = Kind(i)
+	return nil
+}
 
 // Tier groups kinds: 1 review asked of you, 2 conversation with you,
 // 3 colleague review on your PR, 4 your PR can move, 5 bot review on your PR.

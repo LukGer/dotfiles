@@ -25,5 +25,13 @@ func TestKindJSONName(t *testing.T) {
 		if got, _ := kind.MarshalJSON(); string(got) != name {
 			t.Errorf("%d: %s", kind, got)
 		}
+		var back Kind
+		if err := back.UnmarshalJSON([]byte(name)); err != nil || back != kind {
+			t.Errorf("%s read back as %d, %v", name, back, err)
+		}
+	}
+	var unknown Kind
+	if err := unknown.UnmarshalJSON([]byte(`"nope"`)); err == nil {
+		t.Error("unknown name accepted")
 	}
 }
