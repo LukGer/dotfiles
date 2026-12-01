@@ -140,6 +140,19 @@ elif name == 'glow':
                 if select.select([master], [], [], .05)[0]:
                     output += os.read(master, 65536)
             os.write(master, instructions.encode() + b"\r")
+            menu.communicate(timeout=5)
+            assert menu.returncode == 0, "the menu did not close once the review started"
+
+            def review_window():
+                rows = command("list-windows", "-F", "#{window_id}\t#{@ghd_review}\t#{@ghd_state}").splitlines()
+                return next((row.split("\t") for row in rows if "\towner/repo#42\t" in row), None)
+
+            deadline = time.monotonic() + 5
+            while not review_window() or review_window()[2] != "working":
+                assert time.monotonic() < deadline, f"no working review window: {review_window()}"
+                time.sleep(.05)
+            window = review_window()[0]
+            command("select-window", "-t", window)
             output = b""
             deadline = time.monotonic() + 5
             while b"REVIEW-RUNNING" not in output:
@@ -160,8 +173,12 @@ elif name == 'glow':
                     if select.select([master], [], [], .05)[0]:
                         output += os.read(master, 65536)
                 assert output.count(b"\x1b]7501;state=error:app=ghd:") == 1
+                assert review_window()[2] == "error"
                 os.write(master, b"q")
-                menu.communicate(timeout=5)
+                deadline = time.monotonic() + 5
+                while review_window():
+                    assert time.monotonic() < deadline, "the failed review's window stayed open"
+                    time.sleep(.05)
                 return
             deadline = time.monotonic() + 15
             while b"p post" not in output:
@@ -182,7 +199,7 @@ elif name == 'glow':
                         output += os.read(master, 65536)
 
             assert b"nothing selected" not in output, "queued typing chose to post"
-            assert menu.poll() is None, "posting should remain a user choice"
+            assert review_window()[2] == "done", "posting should remain a user choice"
             os.write(master, b"\t")
             expect(b"REVIEW-READY", "tab did not show the review text")
             os.write(master, b"\t")
@@ -191,8 +208,13 @@ elif name == 'glow':
             expect(response, "action required Enter after its shortcut")
             expect(b"p post", "action did not return to the review screen")
             os.write(master, b"q")
-        stdout, stderr = menu.communicate(timeout=5)
-        assert menu.returncode == 0, stderr.decode()
+            deadline = time.monotonic() + 5
+            while review_window():
+                assert time.monotonic() < deadline, "closing the review left its window open"
+                time.sleep(.05)
+        else:
+            stdout, stderr = menu.communicate(timeout=5)
+            assert menu.returncode == 0, stderr.decode()
         if tool:
             calls = [json.loads(line) for line in record.read_text().splitlines()]
             checkout = next(Path(args[-2]) for name, *args in calls if name == "git" and "add" in args)

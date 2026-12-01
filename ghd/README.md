@@ -56,11 +56,11 @@ saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
 | Key | Action |
 | --- | --- |
 | `↑` / `↓`, `j` / `k` | Choose a PR |
-| `enter` | Act on the most urgent signal and mark the PR read: a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
+| `enter` | Act on the most urgent signal and mark the PR read: a running or finished review opens its window, a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
 | `m` / `M` | Toggle read on this PR / mark every PR read |
 | `v` | Approve with a message |
-| `f` | Menu: review models (then instructions), past reviews of this PR, post, chat |
-| `ctrl+g` / `ctrl+t` | Opus (Claude Code) / GPT-6.2 Sol high review (both through OpenCode) in a floating pane |
+| `f` | Menu: review models (then instructions, then the review starts in the background), past reviews of this PR, post, chat |
+| `ctrl+g` / `ctrl+t` | Start an Opus (Claude Code) / GPT-6.2 Sol high review (both through OpenCode) in the background |
 | `c` | Chat with the PR: choose a model, then ask questions about its diff |
 | `E` | Past reviews of every PR: `enter` reads one here, `ctrl-y` copies it |
 | `ctrl+o` | Post findings: pending review, review comments, or approval |
@@ -83,7 +83,19 @@ centre of the inbox; choose with `1`–`5` or the arrow keys and enter.
 Choosing a model then asks for instructions for this review, such as files to
 focus on or skip and concerns to weigh: enter starts the review (leave it empty
 for a full review), alt+enter or ctrl+j adds a line, and escape returns to the
-models with the draft kept. The menu is `ghd tui menu`, part of the review screen.
+models with the draft kept.
+
+Reviews run in the background, so you can start several at once. Starting one
+first asks whether to open the saved review instead when the PR's head was
+already reviewed; then the dialog closes and the review runs in a hidden tmux
+window of the inbox's session. The row's dot turns into a spinner while it
+runs, `✓` once it is ready and `!` if it failed, and the pane says which model
+is on it. Enter on the row switches to its window: the live review while it
+runs, then the findings. `q` there closes the window and returns to the inbox,
+so a finished review keeps its worktree (and `c`) until you have read it. The
+window reports `@ghd_state` (working, done, error) through the same alerts as
+the sound. `ghd review <owner/repo> <pr> --start opencode <model>` starts one
+from a shell inside the session; outside tmux it runs in place. The menu is `ghd tui menu`, part of the review screen.
 The `f` key launches it through a background tmux job so the inbox keeps
 rendering behind the popup.
 On tmux 3.8 and later, the review pane stays centred and resizes with the

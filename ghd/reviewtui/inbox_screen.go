@@ -4,10 +4,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +30,41 @@ type inboxRowsMsg struct {
 }
 
 type inboxTickMsg struct{}
+
+// reviewWindow is a review running, or waiting to be read, in a hidden tmux
+// window that `ghd review --start` opened. State is empty while it starts,
+// then working, done or error.
+type reviewWindow struct {
+	ID, State, Model string
+	Started          time.Time
+}
+
+const reviewFormat = "#{window_id}\t#{@ghd_review}\t#{@ghd_state}\t#{@ghd_model}\t#{@ghd_started}"
+
+type (
+	reviewPollMsg struct{}
+	reviewsMsg    map[string]reviewWindow
+	spinMsg       struct{}
+)
+
+var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+// parseReviews reads `tmux list-windows -F reviewFormat`, keyed like
+// inbox.Key; the newest window of a PR wins.
+func parseReviews(out string) map[string]reviewWindow {
+	reviews := map[string]reviewWindow{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 5 || fields[1] == "" {
+			continue
+		}
+		started, _ := strconv.ParseInt(fields[4], 10, 64)
+		reviews[fields[1]] = reviewWindow{ID: fields[0], State: fields[2], Model: fields[3], Started: time.Unix(started, 0)}
+	}
+	return reviews
+}
+
+func (r reviewWindow) active() bool { return r.State == "" || r.State == "working" }
 
 // inboxDoneMsg reports a finished action; status replaces the header's.
 type inboxDoneMsg struct {
@@ -92,6 +129,10 @@ type inboxModel struct {
 	load       func() ([]inbox.Row, error)
 	shell      func(command string) error
 	gh         inbox.Gh
+	tmux       inbox.Gh
+	reviews    map[string]reviewWindow
+	frame      int
+	spinning   bool
 	marksPath  string
 	notify     string
 	approval   textinput.Model
@@ -126,7 +167,28 @@ func newInbox(load func() ([]inbox.Row, error), cachePath string) *inboxModel {
 	return m
 }
 
-func (m *inboxModel) Init() tea.Cmd { return m.reload() }
+func (m *inboxModel) Init() tea.Cmd {
+	if m.tmux == nil {
+		return m.reload()
+	}
+	return tea.Batch(m.reload(), m.pollReviews())
+}
+
+func (m *inboxModel) pollReviews() tea.Cmd {
+	tmux := m.tmux
+	return func() tea.Msg {
+		out, err := tmux("list-windows", "-F", reviewFormat)
+		if err != nil {
+			return reviewsMsg{}
+		}
+		return reviewsMsg(parseReviews(string(out)))
+	}
+}
+
+func (m *inboxModel) review(r *inbox.Row) (reviewWindow, bool) {
+	review, ok := m.reviews[inbox.Key(r.PR.Repo, r.PR.Number)]
+	return review, ok
+}
 
 func (m *inboxModel) reload() tea.Cmd {
 	if m.loading {
@@ -204,6 +266,27 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case inboxTickMsg:
 		m.ticking = false
 		return m, m.reload()
+	case reviewPollMsg:
+		return m, m.pollReviews()
+	case reviewsMsg:
+		m.reviews = msg
+		m.preview()
+		var cmds []tea.Cmd
+		if m.tmux != nil {
+			cmds = append(cmds, tea.Tick(time.Second, func(time.Time) tea.Msg { return reviewPollMsg{} }))
+		}
+		if !m.spinning && slices.ContainsFunc(slices.Collect(maps.Values(msg)), reviewWindow.active) {
+			m.spinning = true
+			cmds = append(cmds, spin())
+		}
+		return m, tea.Batch(cmds...)
+	case spinMsg:
+		if !slices.ContainsFunc(slices.Collect(maps.Values(m.reviews)), reviewWindow.active) {
+			m.spinning = false
+			return m, nil
+		}
+		m.frame++
+		return m, spin()
 	case inboxDoneMsg:
 		m.status = msg.status
 		if msg.err != nil {
@@ -298,7 +381,10 @@ func (m *inboxModel) run(command, status string) tea.Cmd {
 func (m *inboxModel) open(row *inbox.Row) tea.Cmd {
 	top := row.Signals[0]
 	command := "open " + shellQuote(row.PR.URL)
+	review, reviewing := m.review(row)
 	switch {
+	case reviewing:
+		command = "tmux select-window -t " + shellQuote(review.ID)
 	case top.Kind.Tier() == 1:
 		command = keyCommand("f", *row)
 	case top.URL != "":
@@ -370,6 +456,37 @@ func (m *inboxModel) alert(rows []inbox.Row) tea.Cmd {
 		text = fmt.Sprintf("%d PRs need you", len(rows))
 	}
 	return m.run(shellQuote(m.notify)+" done "+shellQuote(text), "")
+}
+
+func spin() tea.Cmd {
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+}
+
+// reviewGlyph stands in for a row's unread dot while it has a review window.
+func (m *inboxModel) reviewGlyph(r reviewWindow) string {
+	switch r.State {
+	case "done":
+		return good.Render("✓")
+	case "error":
+		return bad.Render("!")
+	}
+	return accent.Render(spinner[m.frame%len(spinner)])
+}
+
+func (m *inboxModel) reviewLine(r reviewWindow) string {
+	switch r.State {
+	case "done":
+		return good.Render("✓ Review ready · enter opens it")
+	case "error":
+		return bad.Render("! Review failed · enter shows why")
+	}
+	verb := "running"
+	if r.State == "" {
+		verb = "starting"
+	}
+	model := r.Model[strings.LastIndex(r.Model, "/")+1:]
+	model, _, _ = strings.Cut(model, "#")
+	return accent.Render(fmt.Sprintf("Review %s · %s · %s", verb, age(r.Started, m.now()), model))
 }
 
 func describe(s inbox.Signal) string {
@@ -456,6 +573,9 @@ func (m *inboxModel) preview() {
 		return
 	}
 	var b strings.Builder
+	if review, ok := m.review(r); ok {
+		b.WriteString(m.reviewLine(review) + "\n\n")
+	}
 	for _, s := range r.Signals {
 		if s.At.After(r.LastRead) {
 			b.WriteString(accent.Render("● ") + bold.Render(m.signalLine(s)) + "\n")
@@ -527,6 +647,9 @@ func inboxCachePath() string {
 func runInbox() error {
 	m := newInbox(func() ([]inbox.Row, error) { return loadInbox(inbox.RunGh, inbox.MarksPath()) }, inboxCachePath())
 	m.notify = filepath.Join(os.Getenv("GHD_LIB"), "notify")
+	if os.Getenv("TMUX") != "" {
+		m.tmux = func(args ...string) ([]byte, error) { return exec.Command("tmux", args...).Output() }
+	}
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }

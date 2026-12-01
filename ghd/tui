@@ -8,7 +8,7 @@ set -eu
 lib=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 toolchain=go@1.27.1
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/ghd
-source_hash=$(find "$lib/reviewtui" -name '*.go' -o -name go.mod -o -name go.sum | sort | xargs cat | shasum -a 256 | cut -d ' ' -f 1)
+source_hash=$(find "$lib/reviewtui" -name '*.go' -o -name '*.json' -o -name go.mod -o -name go.sum | sort | xargs cat | shasum -a 256 | cut -d ' ' -f 1)
 binary=$cache/reviewtui-$source_hash
 
 if [ ! -x "$binary" ]; then

@@ -45,6 +45,13 @@ elif name == 'tmux':
         print('new-pane (newp)')
     elif args[0] == 'display-popup' and os.environ.get('MENU_CHOICE') and ' menu ' in args[-1]:
         pathlib.Path(shlex.split(args[-1])[-1]).write_text(os.environ['MENU_CHOICE'])
+    elif args[0] == 'display-popup' and ' screen ' in args[-1]:
+        with open(os.environ['CALLS'], 'a') as f:
+            f.write(json.dumps(['screen-request', json.loads(pathlib.Path(shlex.split(args[-1])[-2]).read_text())]) + '\\n')
+        if os.environ.get('SCREEN_CHOICE'):
+            pathlib.Path(shlex.split(args[-1])[-1]).write_text(json.dumps({'index': int(os.environ['SCREEN_CHOICE'])}))
+    elif args[0] == 'new-window':
+        print('@7')
     elif args[0] == 'display-popup' and os.environ.get('RUN_POPUP'):
         sys.exit(subprocess.call(args[-1], shell=True, env=child_env))
 elif name == 'opencode':
@@ -254,16 +261,81 @@ def test_review_brief_points_at_the_previous_review_of_the_same_pr(cli, tmp_path
     assert "check: ghd check " in brief
 
 
+def background_review(calls):
+    window = next(args for name, *args in calls if name == "tmux" and args[0] == "new-window")
+    assert "-d" in window
+    options = {args[-2]: args[-1] for name, *args in calls if name == "tmux" and args[:3] == ["set-option", "-w", "-t"] and args[3] == "@7"}
+    return shlex.split(window[-1]), options
+
+
 @pytest.mark.parametrize("choice, review_args", [
-    ({"action": "review", "model": "openai/gpt-6.2-sol#high"}, ["opencode", "openai/gpt-6.2-sol#high", "--instructions", ""]),
+    ({"action": "review", "model": "openai/gpt-6.2-sol#high"}, ["opencode", "openai/gpt-6.2-sol#high", "--instructions", "", "--again"]),
     ({"action": "review", "model": "claude-agent/opus#high", "instructions": "Only src/, it's #1\nskip $HOME"},
-     ["opencode", "claude-agent/opus#high", "--instructions", "Only src/, it's #1\nskip $HOME"]),
+     ["opencode", "claude-agent/opus#high", "--instructions", "Only src/, it's #1\nskip $HOME", "--again"]),
 ])
-def test_menu_launches_review_in_a_floating_pane(cli, choice, review_args):
+def test_menu_starts_the_review_in_a_background_window(cli, choice, review_args):
     result, calls = cli("review", "owner/repo", "42", MENU_CHOICE=json.dumps(choice))
     assert result.returncode == 0, result.stderr
-    assert floating_command(calls)[-2 - len(review_args):] == ["owner/repo", "42", *review_args]
-    assert not any(name == "osascript" for name, *_ in calls)
+    command, options = background_review(calls)
+    assert command[-2 - len(review_args):] == ["owner/repo", "42", *review_args]
+    assert options["@ghd_review"] == "owner/repo#42"
+    assert options["@ghd_model"] == choice["model"]
+    assert not any(name == "tmux" and "new-pane" in args for name, *args in calls)
+
+
+def saved_review(tmp_path, sha="1234567890"):
+    store = tmp_path / "reviews"
+    store.mkdir()
+    saved = store / "20200101-000000__owner_repo__42__opencode"
+    saved.with_suffix(".json").write_text(json.dumps({
+        "repo": "owner/repo", "pr": 42, "at": "earlier", "tool": "opencode", "model": "m", "sha": sha}))
+    saved.with_suffix(".md").write_text("# saved\n")
+    saved.with_suffix(".findings").write_text('{"tldr": "x", "findings": []}')
+    return saved
+
+
+@pytest.mark.parametrize("choice, outcome", [("0", "opens"), ("1", "reviews"), ("", "cancels")])
+def test_starting_a_review_of_an_already_reviewed_head_asks_first(cli, tmp_path, choice, outcome):
+    saved = saved_review(tmp_path)
+    result, calls = cli("review", "owner/repo", "42", "--start", "opencode", "m",
+                        SCREEN_CHOICE=choice)
+    assert result.returncode == 0, result.stderr
+    request = next(args[0] for name, *args in calls if name == "screen-request")
+    assert "1234567" in request["message"]
+    started = any(name == "tmux" and args[0] == "new-window" for name, *args in calls)
+    opened = [args for name, *args in calls if name == "tmux" and "new-pane" in args and ";" in args]
+    assert started == (outcome == "reviews")
+    assert bool(opened) == (outcome == "opens")
+    if opened:
+        assert floating_command(calls)[-3:] == ["owner/repo", "42", str(saved.with_suffix(".md"))]
+
+
+def test_starting_a_review_of_a_new_head_asks_nothing(cli, tmp_path):
+    saved_review(tmp_path, sha="older")
+    result, calls = cli("review", "owner/repo", "42", "--start", "opencode", "m")
+    assert result.returncode == 0, result.stderr
+    assert not any(name == "screen-request" for name, *_ in calls)
+    background_review(calls)
+
+
+def test_starting_a_review_outside_tmux_runs_it_here(cli):
+    result, calls = cli("review", "owner/repo", "42", "--start", "opencode", "m", TMUX="")
+    assert result.returncode == 0, result.stderr
+    assert any(name == "opencode" for name, *_ in calls)
+
+
+def test_review_again_skips_the_saved_review_question(cli, tmp_path):
+    saved_review(tmp_path)
+    result, calls = cli("review", "owner/repo", "42", "opencode", "--again", input_text="q")
+    assert result.returncode == 0, result.stderr
+    assert any(name == "opencode" for name, *_ in calls)
+
+
+@pytest.mark.parametrize("fail, states", [("", ["working", "done"]), ("1", ["working", "error"])])
+def test_review_reports_its_state_on_its_window(cli, fail, states):
+    result, calls = cli("review", "owner/repo", "42", "opencode", TMUX_PANE="%3", AGENT_FAIL=fail)
+    reported = [args[-1] for name, *args in calls if name == "tmux" and args[:4] == ["set-option", "-w", "-t", "%3"]]
+    assert reported == states, calls
 
 
 @pytest.mark.parametrize("tool", ["opencode"])
@@ -279,12 +351,14 @@ def test_review_instructions_reach_the_reviewer_and_the_saved_metadata(cli, tmp_
 
 
 @pytest.mark.parametrize("key, model", [("ctrl+g", "claude-agent/opus#high"), ("ctrl+t", "openai/gpt-6.2-sol#high")])
-def test_review_shortcuts_run_in_a_floating_pane(cli, key, model):
+def test_review_shortcuts_start_in_the_background(cli, key, model):
     command = [arg.replace("{{.RepoName}}", "owner/repo").replace("{{.PrNumber}}", "42")
                for arg in key_command(key)]
+    assert "run-shell" not in command, "tmux run-shell would expand the model's #high as a format"
     result, calls = cli(*command[1:])
     assert result.returncode == 0, result.stderr
-    assert floating_command(calls)[-4:] == ["owner/repo", "42", "opencode", model]
+    review, _ = background_review(calls)
+    assert review[-7:] == ["owner/repo", "42", "opencode", model, "--instructions", "", "--again"]
     assert not any(name == "osascript" for name, *_ in calls)
 
 

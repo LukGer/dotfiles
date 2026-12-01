@@ -202,7 +202,7 @@ func TestInboxKeysRunTheirCommandsForTheSelectedPR(t *testing.T) {
 		{runes("c"), "ghd open popup ghd chat o/web 1"},
 		{runes("D"), "ghd open tab ghd diff o/web 1"},
 		{runes("O"), "ghd open popup ghd deployment o/web 1"},
-		{tea.KeyMsg{Type: tea.KeyCtrlG}, "ghd open floating ghd review o/web 1 opencode claude-agent/opus#high"},
+		{tea.KeyMsg{Type: tea.KeyCtrlG}, "ghd review o/web 1 --start opencode claude-agent/opus#high"},
 		{tea.KeyMsg{Type: tea.KeyCtrlO}, "ghd open popup ghd post o/web 1"},
 	} {
 		t.Run(tc.key.String(), func(t *testing.T) {
@@ -363,5 +363,81 @@ func TestInboxFooterShowsAllKeysOnQuestionMark(t *testing.T) {
 	keys(m, "?")
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "diff side by side") || !strings.Contains(view, "active deployment") {
 		t.Fatalf("all keys:\n%s", view)
+	}
+}
+
+func TestParseReviewWindows(t *testing.T) {
+	out := "@1\t\t\t\t\n" +
+		"@4\to/web#1\tworking\topenai/gpt-6.2-sol#high\t1764590400\n" +
+		"@5\to/web#2\t\tclaude-agent/opus#high\t1764590400\n" +
+		"@9\to/web#1\tdone\tclaude-agent/opus#high\t1764590500\n"
+	got := parseReviews(out)
+	want := map[string]reviewWindow{
+		"o/web#1": {ID: "@9", State: "done", Model: "claude-agent/opus#high", Started: time.Unix(1764590500, 0)},
+		"o/web#2": {ID: "@5", State: "", Model: "claude-agent/opus#high", Started: time.Unix(1764590400, 0)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestInboxShowsReviewsRunningInTheBackground(t *testing.T) {
+	for _, tc := range []struct {
+		state, glyph, pane string
+	}{
+		{"", "⠋", "Review starting · 4m · gpt-6.2-sol"},
+		{"working", "⠋", "Review running · 4m · gpt-6.2-sol"},
+		{"done", "✓", "Review ready · enter opens it"},
+		{"error", "!", "Review failed · enter shows why"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			m, _ := newActingInbox(t, sampleRows)
+			m.Update(reviewsMsg{"o/web#1": {ID: "@4", State: tc.state, Model: "openai/gpt-6.2-sol#high", Started: inboxNow.Add(-4 * time.Minute)}})
+			view := ansi.Strip(m.View())
+			if !strings.Contains(view, tc.glyph+" #1 ") || !strings.Contains(view, tc.pane) {
+				t.Fatalf("view:\n%s", view)
+			}
+		})
+	}
+}
+
+func TestInboxSpinnerTurnsOnlyWhileAReviewRuns(t *testing.T) {
+	m, _ := newActingInbox(t, sampleRows)
+	_, cmd := m.Update(reviewsMsg{"o/web#1": {ID: "@4", State: "working"}})
+	if cmd == nil {
+		t.Fatal("no spinner started")
+	}
+	m.Update(spinMsg{})
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "⠙ #1 ") {
+		t.Fatalf("spinner did not turn:\n%s", view)
+	}
+	m.Update(reviewsMsg{"o/web#1": {ID: "@4", State: "done"}})
+	if _, cmd := m.Update(spinMsg{}); cmd != nil {
+		t.Fatal("spinner kept turning after the review finished")
+	}
+}
+
+func TestInboxEnterOpensTheReviewWindow(t *testing.T) {
+	row := sampleRows[0]
+	row.ThreadID = "77"
+	m, r := newActingInbox(t, []inbox.Row{row})
+	m.Update(reviewsMsg{"o/web#1": {ID: "@4", State: "done"}})
+	settle(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if want := []string{"tmux select-window -t @4", "gh api -X PATCH notifications/threads/77"}; !slices.Equal(r.calls, want) {
+		t.Fatalf("calls %q", r.calls)
+	}
+}
+
+func TestInboxPollsReviewWindowsInsideTmux(t *testing.T) {
+	m, _ := newActingInbox(t, sampleRows)
+	m.tmux = func(args ...string) ([]byte, error) {
+		if strings.Join(args[:2], " ") != "list-windows -F" {
+			t.Fatalf("args %q", args)
+		}
+		return []byte("@4\to/web#2\tworking\tm\t0\n"), nil
+	}
+	settle(m, reviewPollMsg{})
+	if got := m.reviews["o/web#2"].State; got != "working" {
+		t.Fatalf("reviews %+v", m.reviews)
 	}
 }

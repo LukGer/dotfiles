@@ -97,6 +97,9 @@ func (m *inboxModel) oneLine(r inbox.Row, labelWidth int) string {
 	if r.Unread {
 		dot, style = accent.Render("● "), lipgloss.NewStyle()
 	}
+	if review, ok := m.review(&r); ok {
+		dot = m.reviewGlyph(review) + " "
+	}
 	return dot + dim.Render(fmt.Sprintf("#%-6d", r.PR.Number)) + " " +
 		style.Render(pad(ansi.Truncate(rowLabel(r), labelWidth, "…"), labelWidth)) + " " +
 		dim.Render(fmt.Sprintf("%3s", age(r.Signals[0].At, m.now()))) + "  " +
