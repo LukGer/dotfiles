@@ -1,6 +1,6 @@
 #!/bin/zsh
 #
-# PR dashboard: gh-dash in its own Ghostty window, with agent reviews you can
+# PR inbox in its own tmux session, with agent reviews you can
 # post as a pending GitHub review. See ghd/README.md.
 
 lib=${0:A:h:h}/ghd
@@ -9,5 +9,5 @@ cmd=${1:-start}
 for f in $lib/$cmd $lib/$cmd.py; do
   [[ -f $f && -x $f ]] && exec $f "$@"
 done
-print -u2 "usage: ghd [start|dash|inbox|deployment|chat|review|view|post|history|check|info|diff|open|save] ..."
+print -u2 "usage: ghd [start|inbox|deployment|chat|review|view|post|history|check|info|diff|open|save] ..."
 exit 1

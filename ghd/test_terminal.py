@@ -83,9 +83,9 @@ def open_terminal(tmp_path):
 def test_second_dashboard_opens_while_first_shows_a_review(tmp_path, terminal):
     for filename in ("start", "tmux.conf"):
         shutil.copy(LIB / filename, tmp_path)
-    dash = tmp_path / "dash"
-    dash.write_text('#!/bin/sh\nprintf "Dashboard %s\\n" "$TERM_PROGRAM"\nread -r key\nprintf "Review running\\n"\nread -r key\n')
-    dash.chmod(0o755)
+    inbox = tmp_path / "inbox"
+    inbox.write_text('#!/bin/sh\nprintf "Dashboard %s\\n" "$TERM_PROGRAM"\nread -r key\nprintf "Review running\\n"\nread -r key\n')
+    inbox.chmod(0o755)
     start, expect, send, _ = terminal
 
     with tempfile.TemporaryDirectory(prefix="ghd-", dir="/tmp") as socket_dir:

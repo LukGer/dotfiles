@@ -3,5 +3,5 @@
 cd $HOME
 lib=${0:A:h}
 exec env -u TMUX tmux -L ghd-$$ -f $lib/tmux.conf \
-  new-session -s ghd -n dashboard env "TERM_PROGRAM=$TERM_PROGRAM" $lib/dash \; \
+  new-session -s ghd -n inbox env "TERM_PROGRAM=$TERM_PROGRAM" $lib/inbox \; \
   set-option destroy-unattached on

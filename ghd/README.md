@@ -1,6 +1,6 @@
-# ghd: PR dashboard with agent reviews
+# ghd: PR inbox with agent reviews
 
-[gh-dash](https://github.com/dlvhdr/gh-dash) in your current terminal. From
+An inbox of the PRs that need you, in your current terminal. From
 any PR you can open the diff or full description in a tab, chat about its changes,
 run a GPT-6.2 Sol or Opus (Claude Code) review, and turn the findings you tick into a
 pending, commented or approved GitHub review.
@@ -16,9 +16,9 @@ popups, menus and pickers, [OpenCode V2](https://opencode.ai/v2/docs/) as the re
 ghd
 ```
 
-Each `ghd` launch opens gh-dash in its own tmux server in the current terminal.
+Each `ghd` launch opens the inbox in its own tmux server in the current terminal.
 Live reviews stay in that terminal, and saved reviews are available from every
-dashboard. Detaching closes that dashboard. Quitting returns to your existing
+inbox. Detaching closes that inbox. Quitting returns to your existing
 shell prompt, preserving your configuration and working directory.
 Needs `jq` (ships with macOS), `gh`, `tmux` 3.3+, `glow`, `delta` and
 `mise`, which `script/install` provides. Opening diffs and
@@ -26,71 +26,79 @@ descriptions in Ghostty tabs needs Ghostty 1.3+ (AppleScript); the first such
 action asks whether your shell may control Ghostty. In other terminals these
 viewers run in place.
 
+## Inbox
+
+The inbox lists the open PRs that need you to act again, most urgent first
+(`ghd inbox --json` prints them):
+
+1. your review is requested, or the author pushed after you commented or requested changes
+2. a colleague replied in a review thread you took part in, or you were mentioned
+3. a colleague reviewed your PR (changes requested, approved, commented)
+4. your PR is ready to merge, its checks fail, or it conflicts
+5. a bot reviewed your PR
+
+Pushes, other people's checks and bot comments never add a row. A row is unread
+when its newest signal is later than both the PR's GitHub notification
+`last_read_at` and the time you read it in ghd. GitHub's API cannot mark a
+notification unread, so ghd remembers that itself in
+`$XDG_STATE_HOME/ghd/inbox-marks.json` until you read the PR again anywhere.
+
+Unread rows come first. Read rows stay, dimmed, until the PR is merged or
+closed. The pane beside the list shows what is new since you last read the
+selected PR, then its description. The screen starts from the rows it last
+saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
+
 ## Keys
 
 | Key | Action |
 | --- | --- |
-| `ctrl+g` / `ctrl+t` | Opus (Claude Code) / GPT-6.2 Sol high review (both through OpenCode) in a popup in this window |
-| `c` | Chat with the PR: choose a model, then ask questions about its diff |
+| `↑` / `↓`, `j` / `k` | Choose a PR |
+| `enter` | Act on the most urgent signal and mark the PR read: a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
+| `m` / `M` | Toggle read on this PR / mark every PR read |
+| `v` | Approve with a message |
 | `f` | Menu: review models (then instructions), past reviews of this PR, post, chat |
+| `ctrl+g` / `ctrl+t` | Opus (Claude Code) / GPT-6.2 Sol high review (both through OpenCode) in a floating pane |
+| `c` | Chat with the PR: choose a model, then ask questions about its diff |
 | `E` | Past reviews of every PR: `enter` reads one here, `ctrl-y` copies it |
 | `ctrl+o` | Post findings: pending review, review comments, or approval |
-| `d` / `D` | Diff in a new tab, side by side |
-| `i` | Full PR description in a new tab |
-| `O` | Open the selected PR's active deployment; choose an environment if several exist |
-| `j` / `k` | Scroll the preview pane |
+| `D` / `i` | Diff side by side / full PR description, each in a new tab |
+| `O` | Open the PR's active deployment; choose an environment if several exist |
+| `o` | Open the PR on GitHub |
+| `pgup` / `pgdn` | Scroll the pane |
+| `u` | Show unread rows only, or all again |
+| `L` | Next layout: `split`, `table`, `sections` (grouped by urgency) or `stacked` (pane below); `GHD_INBOX_LAYOUT` picks the first |
+| `r` | Refresh now |
+| `q` / `esc` | Quit |
 
-gh-dash's own keys still work; `?` lists them. The review menu floats in the
-centre of the dashboard; choose with `1`–`5` or the arrow keys and enter.
+When a refresh finds a new review request, reply, mention or colleague review,
+the inbox plays the same Done alert as a finished review (see below). The
+shell commands behind `f`, `ctrl+g`, `ctrl+t`, `c`, `E`, `ctrl+o`, `D`, `i` and `O`
+live in `reviewtui/keys.json`.
+
+The review menu floats in the
+centre of the inbox; choose with `1`–`5` or the arrow keys and enter.
 Choosing a model then asks for instructions for this review, such as files to
 focus on or skip and concerns to weigh: enter starts the review (leave it empty
 for a full review), alt+enter or ctrl+j adds a line, and escape returns to the
 models with the draft kept. The menu is `ghd tui menu`, part of the review screen.
-The `f` key launches it through a background tmux job so gh-dash resumes
-rendering behind the popup instead of staying suspended on a blank screen.
+The `f` key launches it through a background tmux job so the inbox keeps
+rendering behind the popup.
 On tmux 3.8 and later, the review pane stays centred and resizes with the
-dashboard. Earlier versions open the review in a fixed-size popup.
+inbox. Earlier versions open the review in a fixed-size popup.
 History and posting pickers open in floating popups and close when you are done.
 Escape or `q` cancels the chooser. It uses a modal popup because
 [`tmux display-menu` returns immediately in tmux 3.8](https://github.com/tmux/tmux/blob/3.8/cmd-display-menu.c#L553),
-allowing gh-dash to repaint over an open native menu.
+allowing the inbox to repaint over an open native menu.
 To open URLs while tmux captures the mouse, use Cmd+Shift+click in Ghostty.
-
-## PR stacks
-
-PRs loaded in the same tab are grouped by their base and head branches, with
-the base PR first and dependent PRs below it. The group stays where its first
-member appeared in the search results. A `┌` / `├` / `└` marker connects the
-rows; every PR keeps its own checks, selection and actions.
-
-Grouping uses GitHub branch relationships, so it works without local clones or
-stack-tool metadata. It only groups loaded PRs: filters and pagination can hide
-other members of a stack. Branch names in different repositories or forks do
-not create a group.
 
 ## Deployments
 
-The selected PR's Overview shows its GitHub deployment environments, latest
-states and URLs, or `Deployments: none`. It reads GitHub's deployments API
-through GraphQL using your existing `gh` authentication, for any repository
-and deployment provider. The sidebar checks the latest 100 PR commits and
-the latest 100 deployments per commit, including the PR's actual or test merge
-commit when GitHub provides one.
-
 Press `O` to open the latest active deployment's environment URL. With multiple
-environments, choose one in the Bubble Tea picker; Escape returns to the dashboard. The
+environments, choose one in the Bubble Tea picker; Escape returns to the inbox. The
 command also works as `ghd deployment <owner/repo> <pr>`. It pages through
 all PR commits and identifies deployments serving an earlier commit, including
 when a newer deployment is still building. Missing URLs, inactive deployments
-and API errors stay visible until Enter returns to the dashboard.
-
-`ghd dash` builds gh-dash v4.26.2 with stack grouping and deployment details
-from `gh-dash.patch`. The first launch
-downloads that release and its Go toolchain through `mise`, then caches the
-binary under `${XDG_CACHE_HOME:-~/.cache}/ghd/`. Later launches reuse it;
-changing the patch rebuilds it. The installed `gh dash` extension is independent.
-Quit and restart `ghd` to load dashboard changes. To update the patched version,
-change the release and toolchain in `dash` and rebase `gh-dash.patch`.
+and API errors stay visible until Enter returns to the inbox.
 
 ## Chat with a PR
 
@@ -123,7 +131,7 @@ Use OpenCode **2.2.5 or newer** and Claude Code **2.1.248 or newer** for
 Claude subscription reviews. See [OpenCode setup and sources](opencode.md).
 
 `ghd review <owner/repo> <pr> [opencode [provider/model#variant]] [--instructions <text>]`
-also works from any shell. The dashboard uses OpenCode with
+also works from any shell. The inbox uses OpenCode with
 `openai/gpt-6.2-sol#high` or `claude-agent/opus#high`; `f` in the model picker
 switches GPT to `openai/gpt-6.2-sol-fast#high`, and a fast review model makes
 the middle and weak tiers fast too. Opus has no fast mode, because OpenCode's
@@ -248,7 +256,7 @@ reach every specialist verbatim, and appear in the saved metadata and review.
    `c` continues the
    conversation with the reviewer in its worktree (ask about a finding, have
    it explain a fix, or discuss its evidence), and `q` returns to
-   the dashboard. Closing the review starts worktree cleanup, so a review
+   the inbox. Closing the review starts worktree cleanup, so a review
    opened later from `E` can no longer be continued. Saved reviews from `E`
    open in the same screen.
 
@@ -297,52 +305,12 @@ copying (`ctrl+y` in history), and message screens all run in Bubble Tea.
 Python handles fetching and posting data. `--json` returns the message and
 the 1-based finding positions that were posted or skipped as duplicates.
 
-## Inbox
-
-`ghd inbox` shows the open PRs that need you to act again, most urgent first,
-and `ghd inbox --json` prints them:
-
-1. your review is requested, or the author pushed after you commented or requested changes
-2. a colleague replied in a review thread you took part in, or you were mentioned
-3. a colleague reviewed your PR (changes requested, approved, commented)
-4. your PR is ready to merge, its checks fail, or it conflicts
-5. a bot reviewed your PR
-
-Pushes, other people's checks and bot comments never add a row. A row is unread
-when its newest signal is later than both the PR's GitHub notification
-`last_read_at` and the time you read it in ghd. GitHub's API cannot mark a
-notification unread, so ghd remembers that itself in
-`$XDG_STATE_HOME/ghd/inbox-marks.json` until you read the PR again anywhere.
-
-Unread rows come first. Read rows stay, dimmed, until the PR is merged or
-closed. The pane beside the list shows what is new since you last read the
-selected PR, then its description. The screen starts from the rows it last
-saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
-
-| Key | Action |
-| --- | --- |
-| `↑` / `↓`, `j` / `k` | Choose a PR |
-| `enter` | Act on the most urgent signal and mark the PR read: a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
-| `m` / `M` | Toggle read on this PR / mark every PR read |
-| `v` | Approve with a message |
-| `f`, `ctrl+g`, `ctrl+t`, `c`, `E`, `ctrl+o`, `D`, `i`, `O` | The dashboard's review, chat, history, post, diff, description and deployment keys, from `reviewtui/keys.json` |
-| `o` | Open the PR on GitHub |
-| `pgup` / `pgdn` | Scroll the pane |
-| `u` | Show unread rows only, or all again |
-| `L` | Next layout: `split`, `table`, `sections` (grouped by urgency) or `stacked` (pane below); `GHD_INBOX_LAYOUT` picks the first |
-| `r` | Refresh now |
-| `q` / `esc` | Quit |
-
-When a refresh finds a new review request, reply, mention or colleague review,
-the inbox plays the same Done alert as a finished review (see below).
-
 ## Files
 
 | File | Role |
 | --- | --- |
 | `bin/ghd` | dispatcher: `ghd <command>` runs `ghd/<command>` |
-| `start`, `tmux.conf` | isolated dashboard session in the current terminal |
-| `dash`, `gh-dash.patch` | cached gh-dash build with PR stack grouping and deployment details |
+| `start`, `tmux.conf` | isolated inbox session in the current terminal |
 | `deployment.py`, `test_deployment.py` | open active GitHub environments, with CLI tests for selection and failures |
 | `open` | Ghostty tabs and windows via AppleScript; tmux popups |
 | `review` | menu dispatch, instructions, worktree, packet, agent launch, cleanup |
@@ -361,23 +329,10 @@ the inbox plays the same Done alert as a finished review (see below).
 | `config/opencode/agents/pr-review.md` | the OpenCode agent `review` launches |
 | `post.py` | saved-review dispatch, noninteractive posting, and pending-review GraphQL; `test_post.py` covers posting and placement |
 | `history.py`, `save.py` | past reviews with their duration; ad-hoc saves |
-| `diff`, `pager`, `info` | diff and description viewers |
-| `config/gh-dash/config.yml` | sections and keys |
+| `diff`, `info` | diff and description viewers |
 | `install.sh` | links the OpenCode agents and plugins and registers Atlassian MCP on `dot` runs |
 | `test_ui.py` | keybindings, menu actions, popup routing and automatic review completion |
 | `test_menu.py` | real tmux lifecycle: choose a reviewer, give instructions, read the result and return here |
 
 Tests: `uv run --with pytest pytest ghd` (includes the `node --test` run of the
 shared review helpers and OpenCode plugin) and `mise exec go@1.27.1 -- go test ./...` in `ghd/reviewtui`.
-
-The stack regression tests are included in `gh-dash.patch`. From the dotfiles
-root, apply it to a clean release and run gh-dash's Go tests:
-
-```sh
-dotfiles_root=$PWD
-dash_source=$(mktemp -d)
-gh api repos/dlvhdr/gh-dash/tarball/v4.26.2 | tar -xz --strip-components=1 -C "$dash_source"
-patch -s -d "$dash_source" -p1 < "$dotfiles_root/ghd/gh-dash.patch"
-(cd "$dash_source" && mise exec go@1.27.1 -- go test ./internal/...)
-rm -rf "$dash_source"
-```

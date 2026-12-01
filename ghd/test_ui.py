@@ -134,7 +134,7 @@ def test_dashboard_starts_in_its_own_tmux_even_from_another_session(cli):
     args = launches[0]
     assert args[0] == "-L"
     assert "new-session" in args and "-A" not in args
-    assert str(ROOT / "ghd/dash") in args
+    assert str(ROOT / "ghd/inbox") in args
     assert not any(name == "osascript" for name, *_ in calls)
 
 

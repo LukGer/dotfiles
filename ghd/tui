@@ -2,7 +2,7 @@
 # Usage: ghd tui <review prefix> [-- command...]
 #
 # Builds the review screen in ghd/reviewtui once per source change, caches the
-# binary under ~/.cache/ghd like `ghd dash`, and runs it.
+# binary under ~/.cache/ghd, and runs it.
 set -eu
 
 lib=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
