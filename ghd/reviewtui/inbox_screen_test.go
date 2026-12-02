@@ -184,12 +184,30 @@ func newActingInbox(t *testing.T, rows []inbox.Row) (*inboxModel, *recorder) {
 // settle runs the command an update returned, feeding its message back.
 func settle(m *inboxModel, msg tea.Msg) {
 	_, cmd := m.Update(msg)
-	for cmd != nil {
-		next := cmd()
-		if _, ok := next.(inboxTickMsg); ok || next == nil {
-			return
+	run(m, cmd)
+}
+
+// run feeds back what cmd returns, leaving timers, which take longer, unrun.
+func run(m *inboxModel, cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	var msg tea.Msg
+	select {
+	case msg = <-done:
+	case <-time.After(100 * time.Millisecond):
+		return
+	}
+	switch next := msg.(type) {
+	case nil:
+	case tea.BatchMsg:
+		for _, cmd := range next {
+			run(m, cmd)
 		}
-		_, cmd = m.Update(next)
+	default:
+		settle(m, next)
 	}
 }
 
@@ -439,5 +457,32 @@ func TestInboxPollsReviewWindowsInsideTmux(t *testing.T) {
 	settle(m, reviewPollMsg{})
 	if got := m.reviews["o/web#2"].State; got != "working" {
 		t.Fatalf("reviews %+v", m.reviews)
+	}
+}
+
+func TestInboxPreviewKeepsItsScrollUntilTheCursorMoves(t *testing.T) {
+	long := slices.Clone(sampleRows)
+	for i := range long {
+		long[i].PR.Body = strings.Repeat("A line of the PR body.\n\n", 60)
+	}
+	for _, tc := range []struct {
+		name string
+		msg  tea.Msg
+		kept bool
+	}{
+		{"review poll", reviewsMsg{"o/web#1": {ID: "@4", State: "working"}}, true},
+		{"refresh", inboxRowsMsg{rows: long}, true},
+		{"mark read", runes("m"), true},
+		{"cursor move", tea.KeyMsg{Type: tea.KeyDown}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestInbox(t, long, nil)
+			m.Update(m.Init()())
+			m.detail.SetYOffset(10)
+			m.Update(tc.msg)
+			if kept := m.detail.YOffset == 10; kept != tc.kept {
+				t.Fatalf("offset %d after %s", m.detail.YOffset, tc.name)
+			}
+		})
 	}
 }

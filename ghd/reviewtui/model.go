@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -581,7 +582,34 @@ func (m *model) renderDetail() {
 	m.detail.GotoTop()
 }
 
+type rendering struct {
+	text  string
+	width int
+}
+
+var (
+	renderedMu sync.Mutex
+	rendered   = map[rendering]string{}
+)
+
+// markdown renders text once per width; glamour takes milliseconds on a long
+// PR body, too slow to repeat on every cursor move.
 func markdown(text string, width int) string {
+	key := rendering{text, width}
+	renderedMu.Lock()
+	out, ok := rendered[key]
+	renderedMu.Unlock()
+	if ok {
+		return out
+	}
+	out = renderMarkdown(text, width)
+	renderedMu.Lock()
+	rendered[key] = out
+	renderedMu.Unlock()
+	return out
+}
+
+func renderMarkdown(text string, width int) string {
 	renderer, err := glamour.NewTermRenderer(glamour.WithAutoStyle(), glamour.WithWordWrap(max(width, 20)))
 	if err != nil {
 		return text

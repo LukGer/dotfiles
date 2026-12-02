@@ -43,6 +43,7 @@ const reviewFormat = "#{window_id}\t#{@ghd_review}\t#{@ghd_state}\t#{@ghd_model}
 
 type (
 	reviewPollMsg struct{}
+	prerenderMsg  struct{ width int }
 	reviewsMsg    map[string]reviewWindow
 	spinMsg       struct{}
 )
@@ -148,6 +149,7 @@ type inboxModel struct {
 	err        error
 	updated    time.Time
 	detail     viewport.Model
+	previewed  string
 	width      int
 	height     int
 }
@@ -247,6 +249,12 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.resize()
+		width := m.detail.Width
+		return m, tea.Tick(150*time.Millisecond, func(time.Time) tea.Msg { return prerenderMsg{width} })
+	case prerenderMsg:
+		if msg.width == m.detail.Width {
+			return m, m.prerender()
+		}
 	case inboxRowsMsg:
 		m.loading, m.err = false, msg.err
 		var cmds []tea.Cmd
@@ -257,6 +265,7 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updated = m.now()
 			m.show(msg.rows)
 			m.save()
+			cmds = append(cmds, m.prerender())
 		}
 		if !m.ticking {
 			m.ticking = true
@@ -368,6 +377,22 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.detail, _ = m.detail.Update(msg)
 	}
 	return m, nil
+}
+
+// prerender renders every PR body off the event loop, so moving the cursor
+// finds its preview ready.
+func (m *inboxModel) prerender() tea.Cmd {
+	width := m.detail.Width
+	var bodies []string
+	for _, at := range m.visible() {
+		bodies = append(bodies, m.rows[at].PR.Body)
+	}
+	return func() tea.Msg {
+		for _, body := range bodies {
+			markdown(body, width)
+		}
+		return nil
+	}
 }
 
 // run runs a shell command in the background, then shows status.
@@ -559,18 +584,29 @@ r        refresh
 q        quit`
 
 func (m *inboxModel) preview() {
-	r := m.selected()
 	if m.detail.Width == 0 {
 		return
 	}
-	if m.help {
-		m.detail.SetContent(inboxHelp)
+	content, shown := m.previewContent()
+	offset := m.detail.YOffset
+	m.detail.SetContent(content)
+	if shown == m.previewed {
+		m.detail.SetYOffset(offset)
+	} else {
 		m.detail.GotoTop()
-		return
 	}
+	m.previewed = shown
+}
+
+// previewContent is the pane's text, and which PR or page it shows so a
+// refresh of the same one keeps its scroll.
+func (m *inboxModel) previewContent() (content, shown string) {
+	if m.help {
+		return inboxHelp, "help"
+	}
+	r := m.selected()
 	if r == nil {
-		m.detail.SetContent(dim.Render("Nothing needs you."))
-		return
+		return dim.Render("Nothing needs you."), ""
 	}
 	var b strings.Builder
 	if review, ok := m.review(r); ok {
@@ -586,8 +622,7 @@ func (m *inboxModel) preview() {
 	b.WriteString("\n" + bold.Render(r.PR.Title) + "\n")
 	b.WriteString(dim.Render(fmt.Sprintf("%s#%d · %s · %s", r.PR.Repo, r.PR.Number, r.PR.Author.Login, r.PR.Branch)) + "\n")
 	b.WriteString(markdown(r.PR.Body, m.detail.Width))
-	m.detail.SetContent(ansi.Wrap(b.String(), m.detail.Width, ""))
-	m.detail.GotoTop()
+	return ansi.Wrap(b.String(), m.detail.Width, ""), inbox.Key(r.PR.Repo, r.PR.Number)
 }
 
 func (m *inboxModel) View() string {
