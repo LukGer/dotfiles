@@ -31,20 +31,21 @@ viewers run in place.
 The inbox lists the open PRs that need you to act again, most urgent first
 (`ghd inbox --json` prints them):
 
-1. your review is requested, or the author pushed after you commented or requested changes
+1. your review is requested, including a re-request after you reviewed
 2. a colleague replied in a review thread you took part in, or you were mentioned
-3. a colleague reviewed your PR (changes requested, approved, commented)
+3. someone reviewed your PR (changes requested, approved, commented), with bot
+   reviews ranked below every colleague's
 4. your PR is ready to merge, its checks fail, or it conflicts
-5. a bot reviewed your PR
 
-Pushes, other people's checks and bot comments never add a row. A row is unread
+Pushes, other people's checks and bot comments never add a row; after you
+review, a push stays quiet until the author requests your review again. A row is unread
 when its newest signal is later than both the PR's GitHub notification
 `last_read_at` and the time you read it in ghd. GitHub's API cannot mark a
 notification unread, so ghd remembers that itself in
 `$XDG_STATE_HOME/ghd/inbox-marks.json` until you read the PR again anywhere.
 
-Ready reviews appear at the top, then running reviews, then the five sections
-above. Within each section, unread rows appear first. Each row says who and,
+Ready reviews appear at the top, then running reviews, then the four sections
+above. Within each section, unread rows appear first, bot reviews always last. Each row says who and,
 where a heading holds several kinds, what they did; the pane spells it out.
 Read rows stay, dimmed, until the PR is merged or closed. The pane beside the list shows what is new since you last read the
 selected PR, then its description. The screen starts from the rows it last

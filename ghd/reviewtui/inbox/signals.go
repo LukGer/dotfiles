@@ -16,22 +16,21 @@ type Kind int
 
 const (
 	Requested Kind = iota
-	PushedSinceReview
 	Reply
 	Mention
 	ChangesRequested
 	Approved
 	Commented
+	BotReview
 	ReadyToMerge
 	ChecksFailing
 	Conflict
-	BotReview
 )
 
 var kindNames = [...]string{
-	"review requested", "pushed since your review", "reply", "mention",
-	"changes requested", "approved", "commented",
-	"ready to merge", "checks failing", "merge conflict", "bot review",
+	"review requested", "reply", "mention",
+	"changes requested", "approved", "commented", "bot review",
+	"ready to merge", "checks failing", "merge conflict",
 }
 
 func (k Kind) String() string { return kindNames[k] }
@@ -52,19 +51,17 @@ func (k *Kind) UnmarshalJSON(data []byte) error {
 }
 
 // Tier groups kinds: 1 review asked of you, 2 conversation with you,
-// 3 colleague review on your PR, 4 your PR can move, 5 bot review on your PR.
+// 3 review on your PR, colleagues' before bots', 4 your PR can move.
 func (k Kind) Tier() int {
 	switch {
-	case k <= PushedSinceReview:
+	case k == Requested:
 		return 1
 	case k <= Mention:
 		return 2
-	case k <= Commented:
+	case k <= BotReview:
 		return 3
-	case k <= Conflict:
-		return 4
 	}
-	return 5
+	return 4
 }
 
 // Signal is one reason to act, from Who at At. Conflicts have no time. Count
@@ -176,8 +173,6 @@ func Signals(pr PR, viewer string, requested bool, mentioned bool) []Signal {
 		}
 	} else if requested {
 		add(Requested, pr.Author.Login, requestedAt(pr, viewer), "")
-	} else if mine, ok := latestBy(latest, viewer); ok && mine.State != "APPROVED" && pr.HeadCommittedAt.After(mine.SubmittedAt) {
-		add(PushedSinceReview, pr.Author.Login, pr.HeadCommittedAt, "")
 	}
 	replies := map[string]int{}
 	for _, t := range pr.Threads {
@@ -222,14 +217,6 @@ func latestReviews(reviews []Review) []Review {
 		latest = append(latest, r)
 	}
 	return latest
-}
-
-func latestBy(reviews []Review, login string) (Review, bool) {
-	i := slices.IndexFunc(reviews, func(r Review) bool { return r.Author.Login == login })
-	if i < 0 {
-		return Review{}, false
-	}
-	return reviews[i], true
 }
 
 func requestedAt(pr PR, viewer string) time.Time {

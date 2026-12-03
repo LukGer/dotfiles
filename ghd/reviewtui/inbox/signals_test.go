@@ -55,22 +55,11 @@ func TestSignals(t *testing.T) {
 		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(5)}}},
 		{"request without a timeline event falls back to the PR's creation", theirs, true, false,
 			[]Signal{{Kind: Requested, Who: "ada", At: at(0)}}},
-		{"author pushed after I requested changes", with(theirs, func(p *PR) {
+		{"a push after my review waits for a re-request", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "CHANGES_REQUESTED", 2)}
 			p.HeadCommittedAt = at(3)
-		}), false, false, []Signal{{Kind: PushedSinceReview, Who: "ada", At: at(3)}}},
-		{"author pushed after I commented", with(theirs, func(p *PR) {
-			p.Reviews = []Review{review(me, "COMMENTED", 2)}
-			p.HeadCommittedAt = at(3)
-		}), false, false, []Signal{{Kind: PushedSinceReview, Who: "ada", At: at(3)}}},
-		{"author pushed after I approved", with(theirs, func(p *PR) {
-			p.Reviews = []Review{review(me, "APPROVED", 2)}
-			p.HeadCommittedAt = at(3)
 		}), false, false, nil},
-		{"no push since my review", with(theirs, func(p *PR) {
-			p.Reviews = []Review{review(me, "CHANGES_REQUESTED", 2)}
-		}), false, false, nil},
-		{"a re-request replaces the push signal", with(theirs, func(p *PR) {
+		{"a re-request after a push asks for my review again", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "CHANGES_REQUESTED", 2)}
 			p.HeadCommittedAt = at(3)
 			p.ReviewRequests = []ReviewRequest{{Reviewer: "me", At: at(4)}}
@@ -123,9 +112,10 @@ func TestSignals(t *testing.T) {
 		{"a colleague's plain comment review", with(mine, func(p *PR) {
 			p.Reviews = []Review{review(ada, "COMMENTED", 2)}
 		}), false, false, []Signal{{Kind: Commented, Who: "ada", At: at(2)}}},
-		{"bot reviews on my PR rank last", with(mine, func(p *PR) {
-			p.Reviews = []Review{review(rabbit, "COMMENTED", 2), review(stampBot, "APPROVED", 3)}
+		{"bot reviews on my PR rank below colleagues' reviews", with(mine, func(p *PR) {
+			p.Reviews = []Review{review(rabbit, "COMMENTED", 2), review(stampBot, "APPROVED", 3), review(ada, "COMMENTED", 4)}
 		}), false, false, []Signal{
+			{Kind: Commented, Who: "ada", At: at(4)},
 			{Kind: BotReview, Who: "coderabbitai", At: at(2)},
 			{Kind: BotReview, Who: "stamp", At: at(3)},
 		}},

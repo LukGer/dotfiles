@@ -20,7 +20,7 @@ const (
 
 var sectionTitles = map[int]string{
 	readyReviewSection: "Reviews ready", runningReviewSection: "Reviews running",
-	1: "Review requests", 2: "Conversations", 3: "Reviews on your PRs", 4: "Your PRs", 5: "Bots",
+	1: "Review requests", 2: "Conversations", 3: "Reviews on your PRs", 4: "Your PRs",
 }
 
 // listEntry is one line of the list, grouped in sections by tier; row is the index into visible(), or -1
@@ -95,8 +95,6 @@ func label(s inbox.Signal) string {
 	switch s.Kind {
 	case inbox.Requested, inbox.BotReview:
 		return s.Who
-	case inbox.PushedSinceReview:
-		return s.Who + " pushed"
 	case inbox.Reply:
 		if s.Count > 1 {
 			return fmt.Sprintf("%s replied ×%d", s.Who, s.Count)

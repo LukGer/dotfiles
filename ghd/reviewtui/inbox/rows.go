@@ -33,8 +33,8 @@ type Row struct {
 // Key names a PR across repositories, as "owner/repo#number".
 func Key(repo string, number int) string { return fmt.Sprintf("%s#%d", repo, number) }
 
-// Build turns open PRs into inbox rows: unread first, then the most urgent,
-// then the most recent. PRs with nothing to act on are left out. The maps are
+// Build turns open PRs into inbox rows: bot reviews last, then unread first,
+// then the most urgent, then the most recent. PRs with nothing to act on are left out. The maps are
 // keyed by Key; requested holds the PRs a search found your review requested on.
 func Build(prs []PR, requested map[string]bool, threads map[string]Notification, marks map[string]Mark, viewer string) []Row {
 	var rows []Row
@@ -55,7 +55,13 @@ func Build(prs []PR, requested map[string]bool, threads map[string]Notification,
 		})
 	}
 	slices.SortStableFunc(rows, func(a, b Row) int {
+		aBot, bBot := a.Signals[0].Kind == BotReview, b.Signals[0].Kind == BotReview
 		switch {
+		case aBot != bBot:
+			if aBot {
+				return 1
+			}
+			return -1
 		case a.Unread != b.Unread:
 			if a.Unread {
 				return -1

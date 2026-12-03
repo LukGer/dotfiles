@@ -40,8 +40,8 @@ func updateMark(path string, row *Row, change func(*Mark)) error {
 	return SaveMarks(path, marks)
 }
 
-// Alerts is the unread rows in next with something in tiers 1 to 3 that was
-// not already unread in before.
+// Alerts is the unread rows in next with something more urgent than a bot
+// review that was not already unread in before.
 func Alerts(before, next []Row) []Row {
 	seen := map[string]time.Time{}
 	for _, r := range before {
@@ -52,7 +52,7 @@ func Alerts(before, next []Row) []Row {
 	var alerts []Row
 	for _, r := range next {
 		at, known := seen[Key(r.PR.Repo, r.PR.Number)]
-		if r.Unread && r.Signals[0].Kind.Tier() <= 3 && (!known || newest(r.Signals).After(at)) {
+		if r.Unread && r.Signals[0].Kind < BotReview && (!known || newest(r.Signals).After(at)) {
 			alerts = append(alerts, r)
 		}
 	}
