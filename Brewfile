@@ -51,9 +51,6 @@ brew "gnupg"
 brew "mise"
 brew "ruby@3.1"
 
-# --- Editors and terminals ---
-cask "ghostty"
-
 # --- AI tooling ---
 # agent-browser CLI (skill lives in ai/skill-lock.json; Chromium via
 # `agent-browser install` in ai/install.sh).
@@ -61,6 +58,7 @@ brew "agent-browser"
 brew "anomalyco/tap/opencode-v2"
 cask "claude"
 cask "conductor"
+cask "cursor-cli"
 
 # --- Development ---
 cask "docker-desktop"
