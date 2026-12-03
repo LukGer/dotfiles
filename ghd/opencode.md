@@ -35,10 +35,17 @@ Anthropic endorsement of OpenCode. [Provider source](https://github.com/anomalyc
 [login source](https://github.com/anomalyco/opencode/blob/v2.2.5/packages/core/src/plugin/provider/claude-agent/integration.ts),
 [provider spec](https://github.com/anomalyco/opencode/blob/v2.2.5/specs/v2/claude-agent-provider.md)
 
-The picker uses `openai/gpt-6.2-sol#high` and `claude-agent/opus#high`. Claude's
+The picker's default favorites are `openai/gpt-6.2-sol#high` and
+`claude-agent/opus#high`; **Other model…** offers the rest. Claude's
 catalog comes from the installed Claude Code; `opus` selects its advertised
 Opus alias. Check `opencode models` before pinning a different identifier.
 [Model discovery source](https://github.com/anomalyco/opencode/blob/v2.2.5/packages/core/src/plugin/provider/claude-agent/provider.ts)
+
+`Model unavailable` means the provider is not logged in: its models are missing
+from `opencode models`, and an upgrade can drop stored logins. The background
+service listens on one port per machine, not per macOS user, so a second
+account's service makes `opencode service restart` fail with "port … already
+in use"; give one account another port with `opencode service set port <port>`.
 
 After upgrading, restart an idle background service so interactive clients and
 authentication commands use the current binary. `--standalone` can be used for

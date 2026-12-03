@@ -42,6 +42,9 @@ def test_review_menu_waits_for_selection_before_returning_to_dashboard(
 import json, os, pathlib, sys, termios, time
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
+if name == 'opencode' and args[:1] == ['models']:
+    print('openai/gpt-6.2-sol\\nopenai/gpt-6.1-terra\\nopenai/gpt-6-luna\\nclaude-agent/opus\\nclaude-agent/sonnet\\nclaude-agent/haiku')
+    sys.exit(0)
 with open(os.environ['CALLS'], 'a') as f:
     f.write(json.dumps([name, *args]) + '\\n')
 if name == 'gh':
@@ -125,7 +128,7 @@ elif name == 'glow':
         )
         output = b""
         deadline = time.monotonic() + 5
-        while not all(label in output for label in (b"GPT-6.2 Sol", b"Opus (Claude Code)", b"OpenCode", b"Past reviews", b"Post to GitHub")):
+        while not all(label in output for label in (b"openai/gpt-6.2-sol", b"claude-agent/opus", b"Other model", b"Past reviews", b"Post to GitHub")):
             assert time.monotonic() < deadline, "menu did not draw all choices"
             if select.select([master], [], [], .05)[0]:
                 output += os.read(master, 65536)

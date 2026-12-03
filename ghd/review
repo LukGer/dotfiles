@@ -147,6 +147,28 @@ if [[ -n $saved && -z $again ]]; then
     *) exec $lib/view $repo $pr ${saved%.json}.md ;;
   esac
 fi
+case $model in
+  claude-agent/*) tiers=(claude-agent/sonnet#high claude-agent/haiku) ;;
+  openai/*-fast*) tiers=(openai/gpt-6.1-terra-fast#high openai/gpt-6-luna-fast) ;;
+  openai/*) tiers=(openai/gpt-6.1-terra#high openai/gpt-6-luna) ;;
+  *) tiers=($model $model) ;;
+esac
+export GHD_MIDDLE_MODEL=${GHD_MIDDLE_MODEL:-$tiers[1]} GHD_VERIFY_MODEL=${GHD_VERIFY_MODEL:-$tiers[2]}
+
+# require_models: fail before the slow fetch when OpenCode lacks a model the
+# review needs; a provider with no models at all is not logged in.
+require_models() {
+  local available needed provider
+  available=$(opencode models --standalone 2>&1) || fail "Could not list OpenCode models: $available"
+  for needed in $model $GHD_MIDDLE_MODEL $GHD_VERIFY_MODEL; do
+    provider=${needed%%/*}
+    (( ${${(f)available}[(I)$provider/*]} )) \
+      || fail "OpenCode has no $provider models. Log in with: opencode auth login $provider"
+    (( ${${(f)available}[(Ie)${needed%%\#*}]} )) || fail "$needed is not in \`opencode models\`."
+  done
+}
+require_models
+
 review_id=$(uuidgen | tr A-Z a-z)
 session=ses_ghd${review_id//-/}
 out=$store/$(date +%Y%m%d-%H%M%S)__${repo//\//_}__${pr}__${tool}-$review_id
@@ -183,13 +205,6 @@ else
   print "  No clone of $repo in ${clone:h}, so this is a diff-only review."
   cd $(mktemp -d -t ghd-review)
 fi
-
-case $model in
-  claude-agent/*) tiers=(claude-agent/sonnet#high claude-agent/haiku) ;;
-  openai/*-fast*) tiers=(openai/gpt-6.1-terra-fast#high openai/gpt-6-luna-fast) ;;
-  *) tiers=(openai/gpt-6.1-terra#high openai/gpt-6-luna) ;;
-esac
-export GHD_MIDDLE_MODEL=${GHD_MIDDLE_MODEL:-$tiers[1]} GHD_VERIFY_MODEL=${GHD_VERIFY_MODEL:-$tiers[2]}
 
 previous=($store/*__${repo//\//_}__${pr}__*.findings(N.On))
 (( $#previous )) && prev=${previous[1]%.findings} prev_sha=$(jq -r .sha $prev.json)

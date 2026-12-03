@@ -148,12 +148,17 @@ Use OpenCode **2.2.5 or newer** and Claude Code **2.1.248 or newer** for
 Claude subscription reviews. See [OpenCode setup and sources](opencode.md).
 
 `ghd review <owner/repo> <pr> [opencode [provider/model#variant]] [--instructions <text>]`
-also works from any shell. The inbox uses OpenCode with
-`openai/gpt-6.2-sol#high` or `claude-agent/opus#high`; `f` in the model picker
-switches GPT to `openai/gpt-6.2-sol-fast#high`, and a fast review model makes
-the middle and weak tiers fast too. Opus has no fast mode, because OpenCode's
-`claude-agent` provider passes Claude Code only a model and an effort. Opus follows Claude Code's
-advertised alias; it is not pinned to a guessed model identifier. Reviews run
+also works from any shell. The review menu lists your favorite models, one
+per line in `~/.config/ghd/favorite-models` (`openai/gpt-6.2-sol#high` and
+`claude-agent/opus#high` until that file exists). **Other model…** filters
+everything `opencode models` lists; `ctrl+s` there stars or unstars a model.
+`f` switches a model to its `-fast` sibling when OpenCode lists one, and a fast
+OpenAI review model makes the middle and weak tiers fast too. Claude and OpenAI
+reviews use their provider's middle and weak tiers; any other model fills every
+tier itself. Opus follows Claude Code's advertised alias; it is not pinned to a
+guessed model identifier. Before fetching, a review checks that
+`opencode models` lists every model it needs, and names the
+`opencode auth login` to run when a provider has no models. Reviews run
 only through OpenCode. Human instructions end the brief,
 reach every specialist verbatim, and appear in the saved metadata and review.
 

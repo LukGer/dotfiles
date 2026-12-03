@@ -16,8 +16,14 @@ def cli(tmp_path):
     stub = tmp_path / "stub"
     stub.write_text("""#!/usr/bin/env python3
 import json, os, pathlib, shlex, subprocess, sys
+DEFAULT_MODELS = ["openai/gpt-6.2-sol", "openai/gpt-6.2-sol-fast", "openai/gpt-6.1-terra", "openai/gpt-6.1-terra-fast",
+                  "openai/gpt-6-luna", "openai/gpt-6-luna-fast", "claude-agent/opus", "claude-agent/sonnet", "claude-agent/haiku",
+                  "vercel/alibaba/qwen3.8-max"]
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
+if name == 'opencode' and args[:1] == ['models']:
+    print(os.environ.get('MODELS', '\\n'.join(DEFAULT_MODELS)))
+    sys.exit(0)
 with open(os.environ['CALLS'], 'a') as f:
     f.write(json.dumps([name, *args]) + '\\n')
 if name == 'osascript':
@@ -320,7 +326,7 @@ def test_starting_a_review_of_a_new_head_asks_nothing(cli, tmp_path):
 
 
 def test_starting_a_review_outside_tmux_runs_it_here(cli):
-    result, calls = cli("review", "owner/repo", "42", "--start", "opencode", "m", TMUX="")
+    result, calls = cli("review", "owner/repo", "42", "--start", "opencode", "claude-agent/opus#high", TMUX="")
     assert result.returncode == 0, result.stderr
     assert any(name == "opencode" for name, *_ in calls)
 
@@ -427,6 +433,7 @@ def test_menu_opens_the_selected_picker_in_a_larger_popup(cli, action, script):
     ("claude-agent/opus#high", {}, "claude-agent/sonnet#high", "claude-agent/haiku"),
     ("openai/gpt-6.2-sol#high", {"GHD_VERIFY_MODEL": "claude-agent/haiku", "GHD_MIDDLE_MODEL": "claude-agent/sonnet"},
      "claude-agent/sonnet", "claude-agent/haiku"),
+    ("vercel/alibaba/qwen3.8-max", {}, "vercel/alibaba/qwen3.8-max", "vercel/alibaba/qwen3.8-max"),
 ])
 def test_review_configures_middle_and_verification_models(cli, tmp_path, model, overrides, middle, weak):
     result, calls = cli("review", "owner/repo", "42", "opencode", model, **overrides)
@@ -435,6 +442,21 @@ def test_review_configures_middle_and_verification_models(cli, tmp_path, model, 
     assert f"middle_model: {middle}" in brief and f"verification_model: {weak}" in brief
     meta = json.loads(next((tmp_path / "reviews").glob("*.json")).read_text())
     assert (meta["middle_model"], meta["verification_model"]) == (middle, weak)
+
+
+@pytest.mark.parametrize("model, models, message", [
+    ("claude-agent/opus#high", "openai/gpt-6.2-sol\nopenai/gpt-6.1-terra\nopenai/gpt-6-luna",
+     "OpenCode has no claude-agent models. Log in with: opencode auth login claude-agent"),
+    ("openai/gpt-6.2-sol#high", "claude-agent/opus\nclaude-agent/sonnet\nclaude-agent/haiku",
+     "OpenCode has no openai models. Log in with: opencode auth login openai"),
+    ("openai/gpt-6.2-sol#high", "openai/gpt-6.2-sol\nopenai/gpt-6-luna",
+     "openai/gpt-6.1-terra#high is not in `opencode models`."),
+])
+def test_review_stops_before_fetching_when_opencode_lacks_a_model(cli, model, models, message):
+    result, calls = cli("review", "owner/repo", "42", "opencode", model, MODELS=models)
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert not any(name in ("git", "opencode") for name, *_ in calls), calls
 
 
 def test_review_brief_and_metadata_name_the_packet_mode(cli, tmp_path):
