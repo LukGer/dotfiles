@@ -180,7 +180,9 @@ PY
 merge_base=""
 if [[ $(git -C $clone remote get-url origin 2>/dev/null) == *[:/]$repo(.git|) ]]; then
   print '  Fetching the PR into a detached worktree...'
-  git -C $clone fetch -q origin "refs/pull/$pr/head" "+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}" \
+  base_refspec="+refs/heads/${baseRef}:refs/remotes/origin/${baseRef}"
+  git -C $clone fetch -q origin "refs/pull/$pr/head" "$base_refspec" 2>/dev/null \
+    || git -C $clone fetch -q origin "$head" "$base_refspec" \
     || fail "Could not fetch $repo#$pr into $clone."
   git -C $clone -c core.hooksPath=/dev/null worktree add -q --detach $worktree $head \
     || fail "Could not create $worktree."

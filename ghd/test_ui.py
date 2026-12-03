@@ -487,7 +487,7 @@ def test_review_of_an_already_reviewed_head_offers_the_saved_review(cli, tmp_pat
     assert (viewed == [str(saved.with_suffix(".md"))]) == opens_saved
 
 
-def checked_out_pr(tmp_path, commits: int):
+def checked_out_pr(tmp_path, commits: int, *, publish_pull_ref=True):
     origin = tmp_path / "owner/repo"
     origin.mkdir(parents=True)
 
@@ -506,9 +506,22 @@ def checked_out_pr(tmp_path, commits: int):
     git("checkout", "-qb", "feature")
     shas = [commit("line\n" * (n + 1) * 150, f"commit {n}") for n in range(commits)]
     git("checkout", "-q", "main")
-    git("update-ref", "refs/pull/42/head", shas[-1])
-    subprocess.run(["git", "clone", "-q", str(origin), str(tmp_path / "clones/repo")], check=True)
+    if publish_pull_ref:
+        git("update-ref", "refs/pull/42/head", shas[-1])
+    subprocess.run(["git", "clone", "-q", "--no-local", "--single-branch", str(origin),
+                    str(tmp_path / "clones/repo")], check=True)
     return [base, *shas]
+
+
+def test_review_checks_out_the_head_when_the_pull_ref_is_missing(cli, tmp_path):
+    base, head = checked_out_pr(tmp_path, 1, publish_pull_ref=False)
+    result, calls = cli("review", "owner/repo", "42", "opencode", input_text="\n",
+                        REAL_GIT=shutil.which("git"), PR_HEAD=head, HOME=str(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    brief = next(args for name, *args in calls if name == "opencode")[-1]
+    assert f"head: {head}\n" in brief
+    assert f"merge_base: {base}\n" in brief
 
 
 def test_reviews_of_same_pr_started_in_same_second_use_separate_files_and_worktrees(cli, tmp_path):
