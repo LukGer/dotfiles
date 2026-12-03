@@ -89,25 +89,11 @@ if [[ -z $tool ]]; then
 fi
 
 rex_activity=0
-if [[ $TERM_PROGRAM == rex || ( $TERM_PROGRAM == tmux && -n $REX_BLOCK ) ]]; then
-  rex_activity=1
-fi
+$lib/notify is-rex && rex_activity=1
 
 notify() {
-  local state=$1 message=$2 terminal alert=$'\a'
-  [[ -n $TMUX_PANE ]] && tmux set-option -w -t $TMUX_PANE @ghd_state $state 2>/dev/null
-  if (( rex_activity )); then
-    printf -v alert '\e]7501;state=%s:app=ghd:msg=%s\e\\' \
-      "$state" "$(printf '%s' "$message" | base64 | tr -d '\n')"
-  elif [[ $state == working ]]; then
-    return
-  fi
-  [[ -n $TMUX ]] && terminal=$(tmux display-message -p '#{client_tty}' 2>/dev/null)
-  if [[ -n $terminal && -w $terminal ]]; then
-    printf '%s' "$alert" > $terminal
-  elif [[ -t 1 || $alert == $'\a' ]]; then
-    printf '%s' "$alert"
-  fi
+  [[ -n $TMUX_PANE ]] && tmux set-option -w -t $TMUX_PANE @ghd_state $1 2>/dev/null
+  $lib/notify "$@"
 }
 
 # In a background window, esc returns to the inbox (a binding in tmux.conf)

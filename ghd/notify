@@ -1,0 +1,32 @@
+#!/bin/zsh
+# Usage: notify (working|done|error) <message> | notify is-rex
+#
+# Rex shows the state through its Program Status Protocol; other terminals
+# get a bell for done and error. Inside tmux the alert goes to the outer
+# terminal, which tmux would otherwise swallow.
+
+rex_activity=0
+if [[ $TERM_PROGRAM == rex || ( $TERM_PROGRAM == tmux && -n $REX_BLOCK ) ]]; then
+  rex_activity=1
+fi
+
+notify() {
+  local state=$1 message=$2 terminal alert=$'\a'
+  if (( rex_activity )); then
+    printf -v alert '\e]7501;state=%s:app=ghd:msg=%s\e\\' \
+      "$state" "$(printf '%s' "$message" | base64 | tr -d '\n')"
+  elif [[ $state == working ]]; then
+    return
+  fi
+  [[ -n $TMUX ]] && terminal=$(tmux display-message -p '#{client_tty}' 2>/dev/null)
+  if [[ -n $terminal && -w $terminal ]]; then
+    printf '%s' "$alert" > $terminal
+  elif [[ -t 1 || $alert == $'\a' ]]; then
+    printf '%s' "$alert"
+  fi
+}
+
+case $1 in
+  is-rex) (( rex_activity )) ;;
+  *) notify "$@" ;;
+esac

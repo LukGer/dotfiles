@@ -337,6 +337,7 @@ the 1-based finding positions that were posted or skipped as duplicates.
 | `deployment.py`, `test_deployment.py` | open active GitHub environments, with CLI tests for selection and failures |
 | `open` | Ghostty tabs and windows via AppleScript; tmux popups |
 | `review` | menu dispatch, instructions, worktree, packet, agent launch, cleanup |
+| `notify` | Rex status or a bell for reviews and the inbox; `test_notify.py` covers it |
 | `chat.py` | model picker and interactive OpenCode conversation over a PR description and diff, without a checkout |
 | `packet.py`, `test_packet.py` | the review packet every reviewer reads |
 | `review-lib.ts`, `review-lib.test.ts` | shared validation, verification budget and markdown helpers, tested with `node --test` |

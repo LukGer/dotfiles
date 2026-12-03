@@ -344,7 +344,7 @@ func TestInboxAlertsOnlyAfterTheFirstRefresh(t *testing.T) {
 	}
 	fresh := inboxRow(9, true, inbox.Signal{Kind: inbox.Requested, Who: "bob", At: inboxNow})
 	settle(m, inboxRowsMsg{rows: append([]inbox.Row{fresh}, sampleRows...)})
-	if len(r.calls) != 1 || !strings.Contains(r.calls[0], "notify done 'bob asked for your review'") {
+	if len(r.calls) != 1 || !strings.Contains(r.calls[0], "notify done 'bob asked for your review' > /dev/tty") {
 		t.Fatalf("calls %q", r.calls)
 	}
 }
