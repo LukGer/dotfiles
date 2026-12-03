@@ -91,14 +91,21 @@ def test_packet_without_checkout_uses_github(repo):
     assert "Jira: ABC-12, DEF-7, GHI-3" in text
 
 
-def commit(cwd, files: dict[str, str], message="change") -> str:
+def commit(cwd, files: dict[str, str | bytes], message="change") -> str:
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-C", str(cwd)]
     for name, content in files.items():
         (cwd / name).parent.mkdir(parents=True, exist_ok=True)
-        (cwd / name).write_text(content)
+        (cwd / name).write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-qm", message], check=True)
     return subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def test_packet_keeps_diff_with_mixed_encodings(repo):
+    cwd, _, base = repo
+    head = commit(cwd, {"legacy.txt": b"caf\xe9 and \xe2\x80\x99\n"})
+    text = packet.build("o/r", 7, base, head, cwd=cwd, gh=fake_gh)
+    assert "+caf\\xe9 and ’\n" in text
 
 
 @pytest.mark.parametrize("path, reason", [

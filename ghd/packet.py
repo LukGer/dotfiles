@@ -42,6 +42,11 @@ def git(cwd, *args: str, input: str | None = None) -> str:
     return subprocess.run(["git", *args], cwd=cwd, input=input, capture_output=True, text=True, check=True).stdout
 
 
+def diff_text(*command: str, cwd=None) -> str:
+    return subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8",
+                          errors="backslashreplace", check=True).stdout
+
+
 def file_diffs(patch: str) -> dict[str, str]:
     blocks = re.split(r"(?m)^(?=diff --git )", patch)
     return {re.match(r"diff --git a/.* b/(.*)", block).group(1): block for block in blocks if block.startswith("diff --git ")}
@@ -112,15 +117,14 @@ def build(repo: str, pr: int | str, merge_base: str | None, head: str, cwd, gh: 
         commits = git(cwd, "log", "--format=%h %s", f"{merge_base}..{head}").splitlines()
         files = git(cwd, "diff", "--stat=120", merge_base, head).rstrip().splitlines()
         names = git(cwd, "diff", "--name-only", merge_base, head).split()
-        patch = git(cwd, "diff", merge_base, head)
+        patch = diff_text("git", "diff", merge_base, head, cwd=cwd)
     else:
         window = f"gh pr diff {pr} (no checkout)"
         commits = [f"{c['sha'][:7]} {c['commit']['message'].splitlines()[0]}" for c in gh(f"repos/{repo}/pulls/{pr}/commits")]
         changed = gh(f"repos/{repo}/pulls/{pr}/files")
         files = [f" {f['filename']} | {f['status']} +{f['additions']} -{f['deletions']}" for f in changed]
         names = [f["filename"] for f in changed]
-        patch = (diff or (lambda: subprocess.run(["gh", "pr", "diff", str(pr), "--repo", repo],
-                                                 capture_output=True, text=True, check=True).stdout))()
+        patch = diff() if diff else diff_text("gh", "pr", "diff", str(pr), "--repo", repo)
     keys = jira_keys(" ".join([view["title"], view["head"]["ref"], view.get("body") or "", *commits]))
     flagged = instruction_changes(names)
     blocks = file_diffs(patch)
