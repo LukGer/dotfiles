@@ -419,6 +419,50 @@ func TestInboxShowsReviewsRunningInTheBackground(t *testing.T) {
 	}
 }
 
+func TestInboxRanksBackgroundReviewsFirst(t *testing.T) {
+	rows := append(slices.Clone(sampleRows), inboxRow(4, false, inbox.Signal{Kind: inbox.BotReview}))
+	m, _ := newActingInbox(t, rows)
+	keys(m, "down")
+
+	for _, tc := range []struct {
+		name    string
+		reviews reviewsMsg
+		order   []string
+	}{
+		{
+			"ready before starting and running",
+			reviewsMsg{"o/web#2": {State: "working"}, "o/web#3": {State: "done"}, "o/web#4": {}},
+			[]string{"REVIEWS READY", "#3 ", "REVIEWS RUNNING", "#2 ", "#4 ", "REVIEW REQUESTS", "#1 "},
+		},
+		{
+			"moves up on completion",
+			reviewsMsg{"o/web#2": {State: "working"}, "o/web#3": {State: "done"}, "o/web#4": {State: "done"}},
+			[]string{"REVIEWS READY", "#3 ", "#4 ", "REVIEWS RUNNING", "#2 ", "REVIEW REQUESTS", "#1 "},
+		},
+		{
+			"returns to regular order when windows close",
+			reviewsMsg{},
+			[]string{"REVIEW REQUESTS", "#1 ", "CONVERSATIONS", "#2 ", "YOUR PRS", "#3 ", "BOTS", "#4 "},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m.Update(tc.reviews)
+			view := ansi.Strip(m.View())
+			remaining := view
+			for _, want := range tc.order {
+				_, rest, found := strings.Cut(remaining, want)
+				if !found {
+					t.Fatalf("%q missing or out of order:\n%s", want, view)
+				}
+				remaining = rest
+			}
+			if !strings.Contains(view, "o/web#2 ·") {
+				t.Fatalf("selection changed when reviews moved:\n%s", view)
+			}
+		})
+	}
+}
+
 func TestInboxSpinnerTurnsOnlyWhileAReviewRuns(t *testing.T) {
 	m, _ := newActingInbox(t, sampleRows)
 	_, cmd := m.Update(reviewsMsg{"o/web#1": {ID: "@4", State: "working"}})

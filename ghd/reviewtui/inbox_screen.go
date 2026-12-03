@@ -188,6 +188,9 @@ func (m *inboxModel) pollReviews() tea.Cmd {
 }
 
 func (m *inboxModel) review(r *inbox.Row) (reviewWindow, bool) {
+	if len(m.reviews) == 0 {
+		return reviewWindow{}, false
+	}
 	review, ok := m.reviews[inbox.Key(r.PR.Repo, r.PR.Number)]
 	return review, ok
 }
@@ -203,36 +206,30 @@ func (m *inboxModel) reload() tea.Cmd {
 	}
 }
 
-// visible is the rows the list shows, by index into m.rows.
-func (m *inboxModel) visible() []int {
-	var shown []int
-	for i, r := range m.rows {
-		if r.Unread || !m.unreadOnly {
-			shown = append(shown, i)
-		}
-	}
-	return m.order(shown)
-}
-
 func (m *inboxModel) selected() *inbox.Row {
 	shown := m.visible()
 	if len(shown) == 0 {
 		return nil
 	}
-	return &m.rows[shown[min(m.cursor, len(shown)-1)]]
+	return &m.rows[shown[min(m.cursor, len(shown)-1)].index]
 }
 
 // show replaces the rows and keeps the cursor on the PR it was on.
 func (m *inboxModel) show(rows []inbox.Row) {
-	var key string
-	if r := m.selected(); r != nil {
-		key = inbox.Key(r.PR.Repo, r.PR.Number)
-	}
+	selected := m.selected()
 	m.rows = rows
+	m.restoreSelection(selected)
+}
+
+func (m *inboxModel) restoreSelection(selected *inbox.Row) {
 	m.cursor = 0
-	for i, at := range m.visible() {
-		if inbox.Key(m.rows[at].PR.Repo, m.rows[at].PR.Number) == key {
-			m.cursor = i
+	if selected != nil {
+		for i, row := range m.visible() {
+			pr := m.rows[row.index].PR
+			if pr.Repo == selected.PR.Repo && pr.Number == selected.PR.Number {
+				m.cursor = i
+				break
+			}
 		}
 	}
 	m.preview()
@@ -278,8 +275,9 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reviewPollMsg:
 		return m, m.pollReviews()
 	case reviewsMsg:
+		selected := m.selected()
 		m.reviews = msg
-		m.preview()
+		m.restoreSelection(selected)
 		var cmds []tea.Cmd
 		if m.tmux != nil {
 			cmds = append(cmds, tea.Tick(time.Second, func(time.Time) tea.Msg { return reviewPollMsg{} }))
@@ -384,8 +382,8 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *inboxModel) prerender() tea.Cmd {
 	width := m.detail.Width
 	var bodies []string
-	for _, at := range m.visible() {
-		bodies = append(bodies, m.rows[at].PR.Body)
+	for _, row := range m.visible() {
+		bodies = append(bodies, m.rows[row.index].PR.Body)
 	}
 	return func() tea.Msg {
 		for _, body := range bodies {

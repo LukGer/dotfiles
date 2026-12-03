@@ -13,7 +13,13 @@ import (
 	"ghd/reviewtui/inbox"
 )
 
+const (
+	readyReviewSection   = -1
+	runningReviewSection = 0
+)
+
 var sectionTitles = map[int]string{
+	readyReviewSection: "Reviews ready", runningReviewSection: "Reviews running",
 	1: "Review requests", 2: "Conversations", 3: "Reviews on your PRs", 4: "Your PRs", 5: "Bots",
 }
 
@@ -31,31 +37,55 @@ func (m *inboxModel) resize() {
 
 func (m *inboxModel) listWidth() int { return m.width * 3 / 5 }
 
-// order lists rows by section, keeping unread first within each.
-func (m *inboxModel) order(shown []int) []int {
-	slices.SortStableFunc(shown, func(a, b int) int {
-		return cmp.Compare(m.rows[a].Signals[0].Kind.Tier(), m.rows[b].Signals[0].Kind.Tier())
+func (m *inboxModel) section(r *inbox.Row) int {
+	switch review, ok := m.review(r); {
+	case ok && review.State == "done":
+		return readyReviewSection
+	case ok && review.active():
+		return runningReviewSection
+	default:
+		return r.Signals[0].Kind.Tier()
+	}
+}
+
+type inboxListRow struct {
+	index   int
+	section int
+}
+
+// visible is the rows the list shows, by index into m.rows.
+// It orders rows by section, keeping unread first within each.
+func (m *inboxModel) visible() []inboxListRow {
+	var shown []inboxListRow
+	for i := range m.rows {
+		r := &m.rows[i]
+		if r.Unread || !m.unreadOnly {
+			shown = append(shown, inboxListRow{i, m.section(r)})
+		}
+	}
+	slices.SortStableFunc(shown, func(a, b inboxListRow) int {
+		return cmp.Compare(a.section, b.section)
 	})
 	return shown
 }
 
 func (m *inboxModel) entries(width int) []listEntry {
 	var entries []listEntry
-	tier, labelWidth := 0, 0
-	for _, at := range m.visible() {
-		labelWidth = max(labelWidth, ansi.StringWidth(rowLabel(m.rows[at])))
+	section, labelWidth := 0, 0
+	shown := m.visible()
+	for _, row := range shown {
+		labelWidth = max(labelWidth, ansi.StringWidth(rowLabel(m.rows[row.index])))
 	}
 	labelWidth = min(labelWidth, width/3)
-	for i, at := range m.visible() {
-		r := m.rows[at]
-		if r.Signals[0].Kind.Tier() != tier {
-			tier = r.Signals[0].Kind.Tier()
+	for i, row := range shown {
+		if len(entries) == 0 || row.section != section {
+			section = row.section
 			if len(entries) > 0 {
 				entries = append(entries, listEntry{"", -1})
 			}
-			entries = append(entries, listEntry{accent.Render(strings.ToUpper(sectionTitles[tier])), -1})
+			entries = append(entries, listEntry{accent.Render(strings.ToUpper(sectionTitles[section])), -1})
 		}
-		entries = append(entries, listEntry{m.oneLine(r, labelWidth), i})
+		entries = append(entries, listEntry{m.oneLine(m.rows[row.index], labelWidth), i})
 	}
 	return entries
 }
