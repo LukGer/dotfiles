@@ -75,6 +75,28 @@ func Fetch(gh Gh) (Snapshot, error) {
 	return snap, nil
 }
 
+// NotificationsTag returns the ETag of your notifications, which changes
+// whenever any of them does. Asking with the known tag costs no rate limit
+// while nothing changed; GitHub ignores If-Modified-Since here.
+func NotificationsTag(gh Gh, known string) (string, error) {
+	args := []string{"api", "-i"}
+	if known != "" {
+		args = append(args, "-H", "If-None-Match: "+known)
+	}
+	out, err := gh(append(args, "notifications?all=true&per_page=1")...)
+	if err != nil && strings.HasSuffix(err.Error(), "HTTP 304") {
+		return known, nil
+	} else if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(out)) {
+		if name, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(name, "etag") {
+			return strings.TrimSpace(value), nil
+		}
+	}
+	return "", errors.New("notifications came back without an ETag")
+}
+
 // searchAll follows a PR search through all its pages.
 func searchAll(gh Gh, search string) (searchPage, error) {
 	var all searchPage

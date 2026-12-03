@@ -22,7 +22,13 @@ import (
 	"ghd/reviewtui/inbox"
 )
 
-const inboxRefresh = 2 * time.Minute
+const (
+	// inboxPoll is GitHub's X-Poll-Interval for notifications.
+	inboxPoll = time.Minute
+	// inboxSweep reloads anyway, because CI and merge state change without
+	// a notification.
+	inboxSweep = 5 * time.Minute
+)
 
 type inboxRowsMsg struct {
 	rows []inbox.Row
@@ -30,6 +36,11 @@ type inboxRowsMsg struct {
 }
 
 type inboxTickMsg struct{}
+
+type notificationsMsg struct {
+	tag string
+	err error
+}
 
 // reviewWindow is a review running, or waiting to be read, in a hidden tmux
 // window that `ghd review --start` opened. State is empty while it starts,
@@ -146,6 +157,7 @@ type inboxModel struct {
 	help       bool
 	loading    bool
 	ticking    bool
+	tag        string
 	err        error
 	updated    time.Time
 	detail     viewport.Model
@@ -203,6 +215,22 @@ func (m *inboxModel) reload() tea.Cmd {
 	return func() tea.Msg {
 		rows, err := m.load()
 		return inboxRowsMsg{rows, err}
+	}
+}
+
+func (m *inboxModel) tick() tea.Cmd {
+	if m.ticking {
+		return nil
+	}
+	m.ticking = true
+	return tea.Tick(inboxPoll, func(time.Time) tea.Msg { return inboxTickMsg{} })
+}
+
+func (m *inboxModel) checkNotifications() tea.Cmd {
+	gh, known := m.gh, m.tag
+	return func() tea.Msg {
+		tag, err := inbox.NotificationsTag(gh, known)
+		return notificationsMsg{tag, err}
 	}
 }
 
@@ -264,14 +292,19 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.save()
 			cmds = append(cmds, m.prerender())
 		}
-		if !m.ticking {
-			m.ticking = true
-			cmds = append(cmds, tea.Tick(inboxRefresh, func(time.Time) tea.Msg { return inboxTickMsg{} }))
-		}
-		return m, tea.Batch(cmds...)
+		return m, tea.Batch(append(cmds, m.tick())...)
 	case inboxTickMsg:
 		m.ticking = false
-		return m, m.reload()
+		if m.now().Sub(m.updated) >= inboxSweep {
+			return m, m.reload()
+		}
+		return m, m.checkNotifications()
+	case notificationsMsg:
+		if msg.err != nil || msg.tag != m.tag {
+			m.tag = msg.tag
+			return m, m.reload()
+		}
+		return m, m.tick()
 	case reviewPollMsg:
 		return m, m.pollReviews()
 	case reviewsMsg:

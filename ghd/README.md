@@ -48,7 +48,9 @@ above. Within each section, unread rows appear first. Each row says who and,
 where a heading holds several kinds, what they did; the pane spells it out.
 Read rows stay, dimmed, until the PR is merged or closed. The pane beside the list shows what is new since you last read the
 selected PR, then its description. The screen starts from the rows it last
-saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`) and refreshes every two minutes.
+saw (`$XDG_CACHE_HOME/ghd/inbox-rows.json`). Every minute it asks GitHub whether
+your notifications changed, which costs no rate limit when they have not, and
+refreshes when they did, or after five minutes for CI and merge state.
 
 ## Keys
 

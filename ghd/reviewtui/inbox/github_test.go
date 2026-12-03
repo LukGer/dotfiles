@@ -121,3 +121,29 @@ func TestFetchPagesBothSearchesAndMarksRequested(t *testing.T) {
 		t.Fatalf("requested %v", got.Requested)
 	}
 }
+
+func TestNotificationsTag(t *testing.T) {
+	const fresh = "HTTP/2.0 200 OK\r\nEtag: W/\"new\"\r\nX-Poll-Interval: 60\r\n\r\n[]"
+	for _, tc := range []struct {
+		name, known, out string
+		err              error
+		wantArgs, want   string
+		wantErr          bool
+	}{
+		{"first ask", "", fresh, nil, "api -i notifications?all=true&per_page=1", `W/"new"`, false},
+		{"changed", `W/"old"`, fresh, nil, `api -i -H If-None-Match: W/"old" notifications?all=true&per_page=1`, `W/"new"`, false},
+		{"unchanged", `W/"old"`, "", fmt.Errorf("gh api: gh: HTTP 304"), `api -i -H If-None-Match: W/"old" notifications?all=true&per_page=1`, `W/"old"`, false},
+		{"offline", `W/"old"`, "", fmt.Errorf("gh api: offline"), `api -i -H If-None-Match: W/"old" notifications?all=true&per_page=1`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args string
+			got, err := NotificationsTag(func(a ...string) ([]byte, error) {
+				args = strings.Join(a, " ")
+				return []byte(tc.out), tc.err
+			}, tc.known)
+			if args != tc.wantArgs || got != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("asked %q, got %q, %v", args, got, err)
+			}
+		})
+	}
+}

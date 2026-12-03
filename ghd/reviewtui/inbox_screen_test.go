@@ -147,19 +147,39 @@ func TestInboxStartsFromTheCacheAndKeepsRowsOnError(t *testing.T) {
 	}
 }
 
-func TestInboxReloadsOnRefreshKeyAndTimer(t *testing.T) {
-	loads := 0
-	m := newInbox(func() ([]inbox.Row, error) { loads++; return sampleRows, nil }, filepath.Join(t.TempDir(), "rows.json"))
-	m.Update(m.Init()())
-	for _, msg := range []tea.Msg{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}, inboxTickMsg{}} {
-		_, cmd := m.Update(msg)
-		if cmd == nil {
-			t.Fatalf("%T started no reload", msg)
-		}
-		m.Update(cmd())
-	}
-	if loads != 3 {
-		t.Fatalf("loaded %d times", loads)
+func TestInboxReloadsOnlyWhenSomethingMayHaveChanged(t *testing.T) {
+	notModified := errors.New("gh api: gh: HTTP 304")
+	for _, tc := range []struct {
+		name       string
+		msg        tea.Msg
+		sinceLoad  time.Duration
+		etag       string
+		checkErr   error
+		wantChecks int
+		wantReload bool
+	}{
+		{"refresh key", runes("r"), 0, "", nil, 0, true},
+		{"quiet minute", inboxTickMsg{}, time.Minute, `"a"`, notModified, 1, false},
+		{"new notification", inboxTickMsg{}, time.Minute, `"b"`, nil, 1, true},
+		{"check failed", inboxTickMsg{}, time.Minute, "", errors.New("offline"), 1, true},
+		{"sweep for CI and merge state", inboxTickMsg{}, inboxSweep, `"a"`, notModified, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks := 0
+			m := newTestInbox(t, sampleRows, nil)
+			m.gh = func(...string) ([]byte, error) {
+				checks++
+				return []byte("Etag: " + tc.etag + "\r\n"), tc.checkErr
+			}
+			m.Update(m.Init()())
+			m.tag, m.updated = `"a"`, inboxNow.Add(-tc.sinceLoad)
+			if _, cmd := m.Update(tc.msg); !m.loading {
+				m.Update(cmd())
+			}
+			if checks != tc.wantChecks || m.loading != tc.wantReload {
+				t.Fatalf("checked %d times, reloading %v", checks, m.loading)
+			}
+		})
 	}
 }
 
