@@ -10,7 +10,6 @@ import (
 type Notification struct {
 	ThreadID   string    `json:"thread_id"`
 	Reason     string    `json:"reason"`
-	UpdatedAt  time.Time `json:"updated_at"`
 	LastReadAt time.Time `json:"last_read_at"`
 }
 
@@ -42,11 +41,7 @@ func Build(prs []PR, requested map[string]bool, threads map[string]Notification,
 	for _, pr := range prs {
 		key := Key(pr.Repo, pr.Number)
 		thread, mark := threads[key], marks[key]
-		var mentioned time.Time
-		if thread.Reason == "mention" {
-			mentioned = thread.UpdatedAt
-		}
-		signals := Signals(pr, viewer, requested[key], mentioned)
+		signals := Signals(pr, viewer, requested[key], thread.Reason == "mention")
 		if len(signals) == 0 {
 			continue
 		}

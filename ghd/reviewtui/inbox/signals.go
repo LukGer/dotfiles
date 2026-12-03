@@ -5,6 +5,7 @@ package inbox
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -87,12 +88,15 @@ type Review struct {
 	Author      Actor     `json:"author"`
 	State       string    `json:"state"`
 	SubmittedAt time.Time `json:"submittedAt"`
+	URL         string    `json:"url"`
+	Body        string    `json:"body"`
 }
 
 type Comment struct {
 	Author    Actor     `json:"author"`
 	CreatedAt time.Time `json:"createdAt"`
 	URL       string    `json:"url"`
+	Body      string    `json:"body"`
 }
 
 type Thread struct {
@@ -128,14 +132,15 @@ type PR struct {
 	ChecksFailed    bool
 	Checks          []Check
 	Reviews         []Review
+	Comments        []Comment
 	Threads         []Thread
 	ReviewRequests  []ReviewRequest
 }
 
 // Signals lists what asks viewer to act on pr, most urgent first. requested
 // says a search found the review requested of viewer or one of their teams;
-// mentioned is when a notification last mentioned them, zero if never.
-func Signals(pr PR, viewer string, requested bool, mentioned time.Time) []Signal {
+// mentioned says their notification for pr is about a mention.
+func Signals(pr PR, viewer string, requested bool, mentioned bool) []Signal {
 	var signals []Signal
 	add := func(kind Kind, who string, at time.Time, url string) {
 		signals = append(signals, Signal{Kind: kind, Who: who, At: at, URL: url})
@@ -192,8 +197,8 @@ func Signals(pr PR, viewer string, requested bool, mentioned time.Time) []Signal
 			s.At, s.URL = c.CreatedAt, c.URL
 		}
 	}
-	if !mentioned.IsZero() {
-		add(Mention, "", mentioned, "")
+	if c, ok := lastMention(pr, viewer); mentioned && ok {
+		add(Mention, c.Author.Login, c.CreatedAt, c.URL)
 	}
 	slices.SortStableFunc(signals, func(a, b Signal) int {
 		if a.Kind != b.Kind {
@@ -245,6 +250,31 @@ func lastFailure(pr PR) time.Time {
 		}
 	}
 	return at
+}
+
+// lastMention is the latest text a colleague wrote on pr that mentions viewer.
+// A mention notification is no help here: GitHub keeps its reason at mention
+// while moving its time with every later push or comment.
+func lastMention(pr PR, viewer string) (Comment, bool) {
+	written := append([]Comment{{Author: pr.Author, CreatedAt: pr.CreatedAt, URL: pr.URL, Body: pr.Body}}, pr.Comments...)
+	for _, r := range pr.Reviews {
+		written = append(written, Comment{Author: r.Author, CreatedAt: r.SubmittedAt, URL: r.URL, Body: r.Body})
+	}
+	for _, t := range pr.Threads {
+		written = append(written, t.Comments...)
+	}
+	var last Comment
+	for _, c := range written {
+		if c.Author.Login != viewer && mentions(c.Body, viewer) && c.CreatedAt.After(last.CreatedAt) {
+			last = c
+		}
+	}
+	return last, !last.CreatedAt.IsZero()
+}
+
+// mentions says body @-mentions login, which GitHub matches ignoring case.
+func mentions(body, login string) bool {
+	return regexp.MustCompile(`(?i)(^|[^\w@-])@` + regexp.QuoteMeta(login) + `($|[^\w-])`).MatchString(body)
 }
 
 // reply is the last comment of an open thread viewer took part in, when a

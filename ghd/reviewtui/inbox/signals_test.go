@@ -28,6 +28,10 @@ func comment(by Actor, hour int) Comment {
 	return Comment{Author: by, CreatedAt: at(hour), URL: "https://github.com/o/r/pull/1#discussion_" + by.Login}
 }
 
+func said(by Actor, hour int, body string) Comment {
+	return Comment{Author: by, CreatedAt: at(hour), URL: "https://github.com/o/r/pull/1#issuecomment-" + by.Login, Body: body}
+}
+
 func failedCheck(hour int) Check { return Check{Failed: true, At: at(hour)} }
 
 func TestSignals(t *testing.T) {
@@ -39,79 +43,96 @@ func TestSignals(t *testing.T) {
 		name      string
 		pr        PR
 		requested bool
-		mentioned time.Time
+		mentioned bool
 		want      []Signal
 	}{
-		{"nothing to do on someone else's PR", theirs, false, time.Time{}, nil},
+		{"nothing to do on someone else's PR", theirs, false, false, nil},
 		{"review requested by name", with(theirs, func(p *PR) {
 			p.ReviewRequests = []ReviewRequest{{Reviewer: "me", At: at(3)}, {Reviewer: "bob", At: at(4)}}
-		}), true, time.Time{}, []Signal{{Kind: Requested, Who: "ada", At: at(3)}}},
+		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(3)}}},
 		{"review requested from a team counts like a personal request", with(theirs, func(p *PR) {
 			p.ReviewRequests = []ReviewRequest{{Reviewer: "team:web", At: at(5)}}
-		}), true, time.Time{}, []Signal{{Kind: Requested, Who: "ada", At: at(5)}}},
-		{"request without a timeline event falls back to the PR's creation", theirs, true, time.Time{},
+		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(5)}}},
+		{"request without a timeline event falls back to the PR's creation", theirs, true, false,
 			[]Signal{{Kind: Requested, Who: "ada", At: at(0)}}},
 		{"author pushed after I requested changes", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "CHANGES_REQUESTED", 2)}
 			p.HeadCommittedAt = at(3)
-		}), false, time.Time{}, []Signal{{Kind: PushedSinceReview, Who: "ada", At: at(3)}}},
+		}), false, false, []Signal{{Kind: PushedSinceReview, Who: "ada", At: at(3)}}},
 		{"author pushed after I commented", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "COMMENTED", 2)}
 			p.HeadCommittedAt = at(3)
-		}), false, time.Time{}, []Signal{{Kind: PushedSinceReview, Who: "ada", At: at(3)}}},
+		}), false, false, []Signal{{Kind: PushedSinceReview, Who: "ada", At: at(3)}}},
 		{"author pushed after I approved", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "APPROVED", 2)}
 			p.HeadCommittedAt = at(3)
-		}), false, time.Time{}, nil},
+		}), false, false, nil},
 		{"no push since my review", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "CHANGES_REQUESTED", 2)}
-		}), false, time.Time{}, nil},
+		}), false, false, nil},
 		{"a re-request replaces the push signal", with(theirs, func(p *PR) {
 			p.Reviews = []Review{review(me, "CHANGES_REQUESTED", 2)}
 			p.HeadCommittedAt = at(3)
 			p.ReviewRequests = []ReviewRequest{{Reviewer: "me", At: at(4)}}
-		}), true, time.Time{}, []Signal{{Kind: Requested, Who: "ada", At: at(4)}}},
+		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(4)}}},
 		{"reply in a thread I commented in", with(theirs, func(p *PR) {
 			p.Threads = []Thread{thread(false, comment(bob, 1), comment(me, 2), comment(ada, 3))}
-		}), false, time.Time{}, []Signal{{Kind: Reply, Who: "ada", At: at(3), URL: comment(ada, 3).URL}}},
+		}), false, false, []Signal{{Kind: Reply, Who: "ada", At: at(3), URL: comment(ada, 3).URL}}},
 		{"several replies from one colleague collapse into the latest", with(theirs, func(p *PR) {
 			p.Threads = []Thread{thread(false, comment(me, 1), comment(ada, 4)), thread(false, comment(me, 1), comment(bob, 2)), thread(false, comment(me, 1), comment(ada, 3))}
-		}), false, time.Time{}, []Signal{
+		}), false, false, []Signal{
 			{Kind: Reply, Who: "bob", At: at(2), URL: comment(bob, 2).URL},
 			{Kind: Reply, Who: "ada", At: at(4), URL: comment(ada, 4).URL, Count: 2},
 		}},
 		{"my own last word is not a reply", with(theirs, func(p *PR) {
 			p.Threads = []Thread{thread(false, comment(ada, 1), comment(me, 2))}
-		}), false, time.Time{}, nil},
+		}), false, false, nil},
 		{"resolved threads and bot replies are quiet", with(theirs, func(p *PR) {
 			p.Threads = []Thread{thread(true, comment(me, 1), comment(ada, 2)), thread(false, comment(me, 1), comment(rabbit, 2))}
-		}), false, time.Time{}, nil},
+		}), false, false, nil},
 		{"threads I never joined are quiet", with(theirs, func(p *PR) {
 			p.Threads = []Thread{thread(false, comment(bob, 1), comment(ada, 2))}
-		}), false, time.Time{}, nil},
-		{"mentioned", theirs, false, at(6), []Signal{{Kind: Mention, At: at(6)}}},
+		}), false, false, nil},
+		{"mentioned, timed by the latest mention wherever it was written", with(theirs, func(p *PR) {
+			p.Body = "cc @me"
+			p.Comments = []Comment{said(bob, 2, "@me what do you think?"), said(ada, 7, "pushed a fix")}
+			p.Threads = []Thread{thread(false, said(bob, 3, "ask @me"))}
+			p.Reviews = []Review{{Author: bob, State: "COMMENTED", SubmittedAt: at(5), URL: "review", Body: "over to you, @me."}}
+		}), false, true, []Signal{{Kind: Mention, Who: "bob", At: at(5), URL: "review"}}},
+		{"a mention in the PR description", with(theirs, func(p *PR) {
+			p.Body, p.URL = "Hi @me", "pr"
+		}), false, true, []Signal{{Kind: Mention, Who: "ada", At: at(0), URL: "pr"}}},
+		{"no mention found where the notification claims one", with(theirs, func(p *PR) {
+			p.Comments = []Comment{said(ada, 2, "pushed")}
+		}), false, true, nil},
+		{"a mention without a mention notification", with(theirs, func(p *PR) {
+			p.Comments = []Comment{said(ada, 2, "@me")}
+		}), false, false, nil},
+		{"mentioning myself", with(theirs, func(p *PR) {
+			p.Comments = []Comment{said(me, 2, "note to @me")}
+		}), false, true, nil},
 		{"colleague reviews on my PR, latest per reviewer, mine and pending skipped", with(mine, func(p *PR) {
 			p.Reviews = []Review{
 				review(ada, "COMMENTED", 2), review(ada, "CHANGES_REQUESTED", 3),
 				review(bob, "APPROVED", 4), review(me, "COMMENTED", 5), review(bob, "PENDING", 6),
 			}
-		}), false, time.Time{}, []Signal{
+		}), false, false, []Signal{
 			{Kind: ChangesRequested, Who: "ada", At: at(3)},
 			{Kind: Approved, Who: "bob", At: at(4)},
 		}},
 		{"a colleague's plain comment review", with(mine, func(p *PR) {
 			p.Reviews = []Review{review(ada, "COMMENTED", 2)}
-		}), false, time.Time{}, []Signal{{Kind: Commented, Who: "ada", At: at(2)}}},
+		}), false, false, []Signal{{Kind: Commented, Who: "ada", At: at(2)}}},
 		{"bot reviews on my PR rank last", with(mine, func(p *PR) {
 			p.Reviews = []Review{review(rabbit, "COMMENTED", 2), review(stampBot, "APPROVED", 3)}
-		}), false, time.Time{}, []Signal{
+		}), false, false, []Signal{
 			{Kind: BotReview, Who: "coderabbitai", At: at(2)},
 			{Kind: BotReview, Who: "stamp", At: at(3)},
 		}},
 		{"my approved and clean PR is ready to merge", with(mine, func(p *PR) {
 			p.Reviews = []Review{review(ada, "APPROVED", 2), review(bob, "APPROVED", 3)}
 			p.MergeState = "CLEAN"
-		}), false, time.Time{}, []Signal{
+		}), false, false, []Signal{
 			{Kind: Approved, Who: "ada", At: at(2)},
 			{Kind: Approved, Who: "bob", At: at(3)},
 			{Kind: ReadyToMerge, At: at(3)},
@@ -119,26 +140,48 @@ func TestSignals(t *testing.T) {
 		{"a bot approval alone does not make it ready", with(mine, func(p *PR) {
 			p.Reviews = []Review{review(stampBot, "APPROVED", 2)}
 			p.MergeState = "CLEAN"
-		}), false, time.Time{}, []Signal{{Kind: BotReview, Who: "stamp", At: at(2)}}},
+		}), false, false, []Signal{{Kind: BotReview, Who: "stamp", At: at(2)}}},
 		{"a draft is never ready to merge", with(mine, func(p *PR) {
 			p.Reviews = []Review{review(ada, "APPROVED", 2)}
 			p.MergeState = "CLEAN"
 			p.IsDraft = true
-		}), false, time.Time{}, []Signal{{Kind: Approved, Who: "ada", At: at(2)}}},
+		}), false, false, []Signal{{Kind: Approved, Who: "ada", At: at(2)}}},
 		{"my failing checks, timed by the latest failure", with(mine, func(p *PR) {
 			p.ChecksFailed = true
 			p.Checks = []Check{failedCheck(2), {At: at(5)}, failedCheck(4)}
-		}), false, time.Time{}, []Signal{{Kind: ChecksFailing, At: at(4)}}},
+		}), false, false, []Signal{{Kind: ChecksFailing, At: at(4)}}},
 		{"failing checks on someone else's PR are not mine to fix", with(theirs, func(p *PR) {
 			p.ChecksFailed = true
 			p.Checks = []Check{failedCheck(2)}
-		}), false, time.Time{}, nil},
-		{"my PR with a merge conflict", with(mine, func(p *PR) { p.Mergeable = "CONFLICTING" }), false, time.Time{},
+		}), false, false, nil},
+		{"my PR with a merge conflict", with(mine, func(p *PR) { p.Mergeable = "CONFLICTING" }), false, false,
 			[]Signal{{Kind: Conflict}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Signals(tc.pr, "me", tc.requested, tc.mentioned); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("got  %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMentions(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{"@me", true},
+		{"thanks @Me!", true},
+		{"(@me)", true},
+		{"line\n@me, look", true},
+		{"@meow", false},
+		{"@me-too", false},
+		{"me@me", false},
+		{"@ada", false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			if got := mentions(tc.body, "me"); got != tc.want {
+				t.Errorf("mentions(%q) = %v, want %v", tc.body, got, tc.want)
 			}
 		})
 	}

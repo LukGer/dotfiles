@@ -558,7 +558,7 @@ func describe(s inbox.Signal) string {
 		}
 		return s.Who + " replied in your thread"
 	case inbox.Mention:
-		return "You were mentioned"
+		return s.Who + " mentioned you"
 	case inbox.ChangesRequested:
 		return s.Who + " requested changes"
 	case inbox.Approved:

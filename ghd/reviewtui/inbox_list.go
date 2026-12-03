@@ -103,7 +103,7 @@ func label(s inbox.Signal) string {
 		}
 		return s.Who + " replied"
 	case inbox.Mention:
-		return "mentioned"
+		return s.Who + " mentioned you"
 	case inbox.ChangesRequested:
 		return s.Who + ": changes"
 	case inbox.Approved, inbox.Commented:

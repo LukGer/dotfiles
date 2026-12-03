@@ -11,19 +11,26 @@ func TestUnread(t *testing.T) {
 		name   string
 		thread Notification
 		mark   Mark
+		said   []Comment
 		unread bool
 	}{
-		{"never read", Notification{}, Mark{}, true},
-		{"read on GitHub after the signal", Notification{LastReadAt: at(6)}, Mark{}, false},
-		{"read on GitHub before the signal", Notification{LastReadAt: at(4)}, Mark{}, true},
-		{"read in ghd without a GitHub thread", Notification{}, Mark{Read: at(6)}, false},
-		{"marked unread in ghd after reading", Notification{LastReadAt: at(6)}, Mark{Unread: at(7)}, true},
-		{"read on GitHub after marking unread", Notification{LastReadAt: at(8)}, Mark{Unread: at(7)}, false},
-		{"a mention after reading", Notification{Reason: "mention", UpdatedAt: at(9), LastReadAt: at(6)}, Mark{}, true},
-		{"activity that is no mention does not count", Notification{Reason: "subscribed", UpdatedAt: at(9), LastReadAt: at(6)}, Mark{}, false},
+		{"never read", Notification{}, Mark{}, nil, true},
+		{"read on GitHub after the signal", Notification{LastReadAt: at(6)}, Mark{}, nil, false},
+		{"read on GitHub before the signal", Notification{LastReadAt: at(4)}, Mark{}, nil, true},
+		{"read in ghd without a GitHub thread", Notification{}, Mark{Read: at(6)}, nil, false},
+		{"marked unread in ghd after reading", Notification{LastReadAt: at(6)}, Mark{Unread: at(7)}, nil, true},
+		{"read on GitHub after marking unread", Notification{LastReadAt: at(8)}, Mark{Unread: at(7)}, nil, false},
+		{"a mention after reading", Notification{Reason: "mention", LastReadAt: at(6)}, Mark{},
+			[]Comment{said(bob, 9, "@me")}, true},
+		{"a push after reading an old mention", Notification{Reason: "mention", LastReadAt: at(6)}, Mark{},
+			[]Comment{said(bob, 4, "@me")}, false},
+		{"activity that is no mention does not count", Notification{Reason: "subscribed", LastReadAt: at(6)}, Mark{},
+			[]Comment{said(bob, 9, "@me")}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rows := Build([]PR{requested}, map[string]bool{"o/r#1": true},
+			pr := requested
+			pr.Comments = tc.said
+			rows := Build([]PR{pr}, map[string]bool{"o/r#1": true},
 				map[string]Notification{"o/r#1": tc.thread}, map[string]Mark{"o/r#1": tc.mark}, "me")
 			if len(rows) != 1 || rows[0].Unread != tc.unread {
 				t.Fatalf("rows %+v, want unread %v", rows, tc.unread)

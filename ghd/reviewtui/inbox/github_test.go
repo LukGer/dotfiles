@@ -15,8 +15,9 @@ const prNode = `{
   "headRefName": "feat/thing", "isDraft": false, "createdAt": "2026-12-01T00:00:00Z",
   "repository": {"nameWithOwner": "o/r"}, "author": {"login": "ada", "__typename": "User"},
   "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
-  "reviews": {"nodes": [{"author": {"login": "coderabbitai", "__typename": "Bot"}, "state": "COMMENTED", "submittedAt": "2026-12-01T02:00:00Z"}]},
-  "reviewThreads": {"nodes": [{"isResolved": false, "comments": {"nodes": [{"author": null, "createdAt": "2026-12-01T03:00:00Z", "url": "u"}]}}]},
+  "reviews": {"nodes": [{"author": {"login": "coderabbitai", "__typename": "Bot"}, "state": "COMMENTED", "submittedAt": "2026-12-01T02:00:00Z", "url": "r", "body": "Looks off."}]},
+  "comments": {"nodes": [{"author": {"login": "bob", "__typename": "User"}, "createdAt": "2026-12-01T02:30:00Z", "url": "c", "body": "@me ?"}]},
+  "reviewThreads": {"nodes": [{"isResolved": false, "comments": {"nodes": [{"author": null, "createdAt": "2026-12-01T03:00:00Z", "url": "u", "body": "Why?"}]}}]},
   "timelineItems": {"nodes": [
     {"createdAt": "2026-12-01T01:00:00Z", "requestedReviewer": {"__typename": "User", "login": "me"}},
     {"createdAt": "2026-12-01T01:30:00Z", "requestedReviewer": {"__typename": "Team", "slug": "web"}}
@@ -42,8 +43,9 @@ func TestDecodePR(t *testing.T) {
 		Author: ada, CreatedAt: hour(0, 0), Mergeable: "MERGEABLE", MergeState: "BLOCKED",
 		HeadCommittedAt: hour(4, 0), ChecksFailed: true,
 		Checks:         []Check{{Failed: true, At: hour(5, 0)}, {At: hour(6, 0)}, {}, {Failed: true, At: hour(7, 0)}},
-		Reviews:        []Review{review(rabbit, "COMMENTED", 2)},
-		Threads:        []Thread{thread(false, Comment{CreatedAt: hour(3, 0), URL: "u"})},
+		Reviews:        []Review{{Author: rabbit, State: "COMMENTED", SubmittedAt: hour(2, 0), URL: "r", Body: "Looks off."}},
+		Comments:       []Comment{{Author: bob, CreatedAt: hour(2, 30), URL: "c", Body: "@me ?"}},
+		Threads:        []Thread{thread(false, Comment{CreatedAt: hour(3, 0), URL: "u", Body: "Why?"})},
 		ReviewRequests: []ReviewRequest{{Reviewer: "me", At: hour(1, 0)}, {Reviewer: "team:web", At: hour(1, 30)}},
 	}
 	if got.viewer != "me" || !got.done || len(got.prs) != 1 || !reflect.DeepEqual(got.prs[0], want) {
@@ -66,8 +68,8 @@ func TestDecodeNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]Notification{
-		"o/r#7": {ThreadID: "11", Reason: "mention", UpdatedAt: hour(2, 0)},
-		"o/s#9": {ThreadID: "13", Reason: "author", UpdatedAt: hour(3, 0), LastReadAt: hour(1, 0)},
+		"o/r#7": {ThreadID: "11", Reason: "mention"},
+		"o/s#9": {ThreadID: "13", Reason: "author", LastReadAt: hour(1, 0)},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)

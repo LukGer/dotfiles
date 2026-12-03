@@ -130,8 +130,9 @@ const prQuery = `query($q: String!, $after: String) {
       repository { nameWithOwner }
       author { login __typename }
       mergeable mergeStateStatus
-      reviews(last: 30) { nodes { author { login __typename } state submittedAt } }
-      reviewThreads(last: 30) { nodes { isResolved comments(last: 5) { nodes { author { login __typename } createdAt url } } } }
+      reviews(last: 30) { nodes { author { login __typename } state submittedAt url body } }
+      comments(last: 30) { nodes { author { login __typename } createdAt url body } }
+      reviewThreads(last: 30) { nodes { isResolved comments(last: 5) { nodes { author { login __typename } createdAt url body } } } }
       timelineItems(last: 5, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent {
         createdAt requestedReviewer { __typename ... on User { login } ... on Team { slug } }
       } } }
@@ -166,10 +167,11 @@ type prNodeJSON struct {
 	Repository  struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
-	Author        *Actor            `json:"author"`
-	Mergeable     string            `json:"mergeable"`
-	MergeState    string            `json:"mergeStateStatus"`
-	Reviews       nodes[reviewJSON] `json:"reviews"`
+	Author        *Actor             `json:"author"`
+	Mergeable     string             `json:"mergeable"`
+	MergeState    string             `json:"mergeStateStatus"`
+	Reviews       nodes[reviewJSON]  `json:"reviews"`
+	Comments      nodes[commentJSON] `json:"comments"`
 	ReviewThreads nodes[struct {
 		IsResolved bool               `json:"isResolved"`
 		Comments   nodes[commentJSON] `json:"comments"`
@@ -204,12 +206,19 @@ type reviewJSON struct {
 	Author      *Actor    `json:"author"`
 	State       string    `json:"state"`
 	SubmittedAt time.Time `json:"submittedAt"`
+	URL         string    `json:"url"`
+	Body        string    `json:"body"`
 }
 
 type commentJSON struct {
 	Author    *Actor    `json:"author"`
 	CreatedAt time.Time `json:"createdAt"`
 	URL       string    `json:"url"`
+	Body      string    `json:"body"`
+}
+
+func (c commentJSON) comment() Comment {
+	return Comment{Author: actor(c.Author), CreatedAt: c.CreatedAt, URL: c.URL, Body: c.Body}
 }
 
 func actor(a *Actor) Actor {
@@ -261,12 +270,15 @@ func (n prNodeJSON) pr() PR {
 		Author: actor(n.Author), IsDraft: n.IsDraft, CreatedAt: n.CreatedAt, Mergeable: n.Mergeable, MergeState: n.MergeState,
 	}
 	for _, r := range n.Reviews.Nodes {
-		pr.Reviews = append(pr.Reviews, Review{Author: actor(r.Author), State: r.State, SubmittedAt: r.SubmittedAt})
+		pr.Reviews = append(pr.Reviews, Review{Author: actor(r.Author), State: r.State, SubmittedAt: r.SubmittedAt, URL: r.URL, Body: r.Body})
+	}
+	for _, c := range n.Comments.Nodes {
+		pr.Comments = append(pr.Comments, c.comment())
 	}
 	for _, t := range n.ReviewThreads.Nodes {
 		thread := Thread{IsResolved: t.IsResolved}
 		for _, c := range t.Comments.Nodes {
-			thread.Comments = append(thread.Comments, Comment{Author: actor(c.Author), CreatedAt: c.CreatedAt, URL: c.URL})
+			thread.Comments = append(thread.Comments, c.comment())
 		}
 		pr.Threads = append(pr.Threads, thread)
 	}
@@ -308,7 +320,6 @@ func decodeNotifications(data []byte) (map[string]Notification, error) {
 		var page []struct {
 			ID         string     `json:"id"`
 			Reason     string     `json:"reason"`
-			UpdatedAt  time.Time  `json:"updated_at"`
 			LastReadAt *time.Time `json:"last_read_at"`
 			Subject    struct {
 				Type string `json:"type"`
@@ -332,7 +343,7 @@ func decodeNotifications(data []byte) (map[string]Notification, error) {
 			if _, err := fmt.Sscan(n.Subject.URL[at+len("/pulls/"):], &number); err != nil {
 				continue
 			}
-			thread := Notification{ThreadID: n.ID, Reason: n.Reason, UpdatedAt: n.UpdatedAt}
+			thread := Notification{ThreadID: n.ID, Reason: n.Reason}
 			if n.LastReadAt != nil {
 				thread.LastReadAt = *n.LastReadAt
 			}
