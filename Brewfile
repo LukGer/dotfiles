@@ -65,6 +65,7 @@ cask "docker-desktop"
 cask "fork"
 cask "mongodb-compass"
 cask "ngrok"
+cask "zed"
 
 # --- Design ---
 cask "figma"

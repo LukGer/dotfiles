@@ -1,6 +1,6 @@
-# Open a path in Cursor, defaulting to the current directory.
+# Open a path in Zed, defaulting to the current directory.
 c() {
-  open "${1:-.}" -a "Cursor"
+  open "${1:-.}" -a "Zed"
 }
 
 # Stage everything, commit with the given message, push.
