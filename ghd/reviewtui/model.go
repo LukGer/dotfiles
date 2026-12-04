@@ -497,9 +497,8 @@ func (m *model) resumeCommand() (*exec.Cmd, string) {
 	if m.meta.Tool != "opencode" {
 		return nil, "no conversation to continue for " + m.meta.Tool
 	}
-	cmd := exec.Command("opencode", "--session", m.meta.Session, "--standalone")
+	cmd := exec.Command("opencode", "--session", m.meta.Session)
 	cmd.Dir = m.meta.Cwd
-	cmd.Env = append(os.Environ(), "GHD_REVIEW="+m.out)
 	return cmd, ""
 }
 

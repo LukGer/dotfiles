@@ -22,7 +22,7 @@ def test_pr_chat_supplies_snapshot_without_putting_large_diffs_in_arguments(monk
     calls = []
     def call(command, *, cwd, **kwargs):
         calls.append(command)
-        assert command[:2] == ["opencode", "--standalone"]
+        assert command[0] == "opencode" and "--standalone" not in command
         assert "stdin" not in kwargs
         config = json.loads((cwd / "opencode.json").read_text())
         assert config["default_agent"] == "ghd-chat"

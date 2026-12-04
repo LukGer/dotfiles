@@ -40,9 +40,12 @@ func TestResumeBuildsTheReviewerCommand(t *testing.T) {
 		if cmd == nil || status != "" || cmd.Dir != cwd {
 			t.Fatalf("%s: cmd %v status %q", tc.tool, cmd, status)
 		}
+		if len(cmd.Args) != len(tc.want) {
+			t.Fatalf("%s: got %v want %v: the background service owns review sessions", tc.tool, cmd.Args, tc.want)
+		}
 		for i, want := range tc.want {
-			if i >= len(cmd.Args) || !strings.HasSuffix(cmd.Args[i], want) {
-				t.Fatalf("%s: got %v want prefix %v", tc.tool, cmd.Args, tc.want)
+			if !strings.HasSuffix(cmd.Args[i], want) {
+				t.Fatalf("%s: got %v want %v", tc.tool, cmd.Args, tc.want)
 			}
 		}
 	}

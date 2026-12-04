@@ -48,10 +48,13 @@ account's service makes `opencode service restart` fail with "port … already
 in use"; give one account another port with `opencode service set port <port>`.
 
 After upgrading, restart an idle background service so interactive clients and
-authentication commands use the current binary. `--standalone` can be used for
-an isolated command instead. Reviews and PR chat always use it so their plugins
-receive the invoking process's environment. Restarting a service with active
-sessions would interrupt those sessions. [CLI commands](https://opencode.ai/v2/docs/cli/commands/)
+authentication commands use the current binary. Reviews, the review screen's
+conversation and PR chat all run on the background service. Do not use
+`--standalone` for them: a private server still shares the session database,
+and a service that starts while it runs resumes the private server's busy
+sessions as its own, so two servers drive one review (seen with 2.4.4). A
+restarted service resumes its interrupted sessions itself. Plugin edits take
+effect after `opencode service restart`. [CLI commands](https://opencode.ai/v2/docs/cli/commands/)
 
 ## Review configuration
 
@@ -81,8 +84,18 @@ and is not in Code Mode's catalog. [Permissions](https://opencode.ai/v2/docs/per
 [tagged subagent source](https://github.com/anomalyco/opencode/blob/v2.2.5/packages/core/src/tool/plugin/subagent.ts)
 
 The review plugin registers direct `save_finding` and `finish_review` tools
-through `ctx.tool.transform`. Both restrict writes to the root review session
-and `pr-review` agent. The existing progress plugin follows child session
+through `ctx.tool.transform`. One plugin instance serves every session on the
+service, so it reads no environment: it finds a review from its session, the
+store entry whose metadata names it (`GHD_STORE` only overrides the store for
+tests), and a subagent from its root session. The tools exist in every session
+but restrict writes to the root review session and `pr-review` agent; the
+read-only guard and model checks apply only to review sessions and their
+subagents. The `experimental.idle` hook keeps a headless review going: when the
+root session would go idle before `finish_review` wrote the review, with none
+of its own work still running, the plugin tells it twice at most that no human
+is watching and to finish. Under `claude-agent`, an interrupted tool call
+reaches Claude as Claude Code's "the user … STOP and wait" message, which
+otherwise ends the review waiting for input. The existing progress plugin follows child session
 ownership. The V2 CLI JSON stream emits text and completed tool calls; the
 plugin side channel supplies progress while specialists run.
 [Plugin API](https://opencode.ai/v2/docs/build/plugins/server/),
@@ -91,8 +104,9 @@ plugin side channel supplies progress while specialists run.
 For headless reviews, the review plugin supplies `random` as the web search
 provider when configuration leaves it unset, avoiding the first-use “Web Search”
 form that `opencode run` cannot answer. An explicit `websearch` provider or
-`websearch: false` in configuration takes precedence. This default is scoped to
-the review process and does not save a global preference or affect PR chat.
+`websearch: false` in configuration takes precedence. The web search editor is
+shared by every session on the service, so this default also applies to PR chat
+and other sessions; it is not saved as a preference.
 [Web search tool](https://github.com/anomalyco/opencode/blob/v2.2.6/packages/core/src/tool/plugin/websearch.ts),
 [web search plugin API](https://github.com/anomalyco/opencode/blob/v2.2.6/packages/plugin/src/promise/websearch.ts).
 

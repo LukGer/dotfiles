@@ -50,7 +50,7 @@ def main():
             "instructions": [context.name],
         }))
         command = [
-            "opencode", "--standalone",
+            "opencode",
             "--prompt", "Give me a brief overview of this PR, then help me understand it as I ask questions.",
         ]
         return subprocess.call(command, cwd=directory)

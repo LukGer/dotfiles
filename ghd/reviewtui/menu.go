@@ -39,7 +39,7 @@ type modelsMsg struct {
 }
 
 func loadModels() tea.Msg {
-	out, err := exec.Command("opencode", "models", "--standalone").Output()
+	out, err := exec.Command("opencode", "models").Output()
 	if err != nil {
 		return modelsMsg{err: err}
 	}

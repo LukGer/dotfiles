@@ -110,7 +110,7 @@ starting() {
 fail() {
   starting off
   notify error "Review failed for $repo#$pr"
-  [[ -n $out && ! -s $out.md ]] && rm -f $out.json $out.findings $out.packet.md $out.progress
+  [[ -n $out && -z $resumable && ! -s $out.md ]] && rm -f $out.json $out.findings $out.packet.md $out.progress
   print -u2 "$1"; print -u2 'Press any key...'; read -k 1; exit 1
 }
 
@@ -145,7 +145,7 @@ export GHD_MIDDLE_MODEL=${GHD_MIDDLE_MODEL:-$tiers[1]} GHD_VERIFY_MODEL=${GHD_VE
 # review needs; a provider with no models at all is not logged in.
 require_models() {
   local available needed provider
-  available=$(opencode models --standalone 2>&1) || fail "Could not list OpenCode models: $available"
+  available=$(opencode models 2>&1) || fail "Could not list OpenCode models: $available"
   for needed in $model $GHD_MIDDLE_MODEL $GHD_VERIFY_MODEL; do
     provider=${needed%%/*}
     (( ${${(f)available}[(I)$provider/*]} )) \
@@ -155,9 +155,28 @@ require_models() {
 }
 require_models
 
-review_id=$(uuidgen | tr A-Z a-z)
-session=ses_ghd${review_id//-/}
-out=$store/$(date +%Y%m%d-%H%M%S)__${repo//\//_}__${pr}__${tool}-$review_id
+# unfinished_review: sets resume to the newest review of this PR at head when
+# it has a session but no review, used this model, and no process holds its lock.
+# Holding that lock keeps a second run from driving the same session.
+zmodload zsh/system
+unfinished_review() {
+  local meta
+  for meta in $store/*__${repo//\//_}__${pr}__*.json(N.On); do
+    [[ $(jq -r .sha $meta) == $head ]] || continue
+    [[ ! -s ${meta%.json}.md && $(jq -r '.session // empty' $meta) == ses_ghd* && $(jq -r .model $meta) == $model ]] \
+      && zsystem flock -t 0 -f lock $meta 2>/dev/null && resume=${meta%.json}
+    return
+  done
+}
+unfinished_review
+if [[ -n $resume ]]; then
+  out=$resume session=$(jq -r .session $resume.json) review_id=${resume##*__${tool}-} resumable=1
+  print "  Resuming the unfinished review from $(jq -r .at $out.json)."
+else
+  review_id=$(uuidgen | tr A-Z a-z)
+  session=ses_ghd${review_id//-/}
+  out=$store/$(date +%Y%m%d-%H%M%S)__${repo//\//_}__${pr}__${tool}-$review_id
+fi
 
 clone=${GHD_CODE_DIR:-$HOME/dev}/${repo#*/}
 worktree=$HOME/.cache/ghd/${repo#*/}-$pr-${head[1,7]}-$tool-$review_id
@@ -184,7 +203,7 @@ if [[ $(git -C $clone remote get-url origin 2>/dev/null) == *[:/]$repo(.git|) ]]
   git -C $clone fetch -q origin "refs/pull/$pr/head" "$base_refspec" 2>/dev/null \
     || git -C $clone fetch -q origin "$head" "$base_refspec" \
     || fail "Could not fetch $repo#$pr into $clone."
-  git -C $clone -c core.hooksPath=/dev/null worktree add -q --detach $worktree $head \
+  [[ -d $worktree ]] || git -C $clone -c core.hooksPath=/dev/null worktree add -q --detach $worktree $head \
     || fail "Could not create $worktree."
   trap remove_worktree EXIT
   merge_base=$(git -C $clone merge-base origin/$baseRef $head)
@@ -194,7 +213,8 @@ else
   cd $(mktemp -d -t ghd-review)
 fi
 
-previous=($store/*__${repo//\//_}__${pr}__*.findings(N.On))
+finished() { [[ -s ${REPLY%.findings}.md ]] }
+previous=($store/*__${repo//\//_}__${pr}__*.findings(N.On+finished))
 (( $#previous )) && prev=${previous[1]%.findings} prev_sha=$(jq -r .sha $prev.json)
 known() { git -C $clone cat-file -e "$1^{commit}" 2>/dev/null || { git -C $clone fetch -q origin $1 2>/dev/null && git -C $clone cat-file -e "$1^{commit}" 2>/dev/null } }
 delta=(none none)
@@ -213,8 +233,13 @@ jq -n --arg repo $repo --argjson pr $pr --arg tool $tool --arg model $model --ar
   --arg middle_model $GHD_MIDDLE_MODEL --arg verification_model $GHD_VERIFY_MODEL --arg mode $mode \
   --arg instructions "$instructions" --arg at "$(date '+%Y-%m-%d %H:%M')" --arg session $session --arg cwd $PWD --arg merge_base "$merge_base" \
   '{repo: $repo, pr: $pr, tool: $tool, model: $model, sha: $sha, title: $title, instructions: $instructions, middle_model: $middle_model, verification_model: $verification_model, mode: $mode, at: $at, session: $session, cwd: $cwd, merge_base: $merge_base}' > $out.json
+[[ -n $lock ]] || zsystem flock -f lock $out.json
 
-brief="$repo#$pr
+brief=
+[[ -n $resume ]] && brief="This review was interrupted. Continue it from where it stopped without repeating completed work; the brief is repeated below.
+
+"
+brief+="$repo#$pr
 base: $baseRef
 merge_base: ${merge_base:-none, no checkout: read the PR with gh pr diff}
 head: $head
@@ -244,8 +269,8 @@ print '  Reviewing… scroll up for earlier output; q returns to live output. Ct
 starting off
 SECONDS=0
 export GHD_PROGRESS=$out.progress
-export GHD_REVIEW=$out
-opencode_args=(run --standalone --format json --agent pr-review --model $model
+resumable=1
+opencode_args=(run --format json --agent pr-review --model $model
   --session $session --title "#$pr review" "$brief")
 if [[ -t 1 ]]; then
   GHD_REVIEW_QUIT_ON_ERROR=$rex_activity $lib/tui $out -- opencode "${opencode_args[@]}"

@@ -194,9 +194,11 @@ reach every specialist verbatim, and appear in the saved metadata and review.
    their merge base was recorded fall back to diffing the two heads. Previous findings are still classified as
    fixed, open or dropped. Without a clone, or when the previous commit is
    gone, the full window is reviewed.
-4. Starts OpenCode's `pr-review` agent in a private server (`--standalone`),
-   which receives this review's environment and the exact `pr-review` skill
-   path. Native `subagent` calls run scoped passes through `ghd-reviewer`.
+4. Starts OpenCode's `pr-review` agent on the background service with the
+   exact `pr-review` skill path; the review plugin finds the review from its
+   session. When the newest review of this PR at the same head and model never
+   finished and nothing runs it, the review resumes that session instead of
+   starting over; a running review holds a lock on its metadata. Native `subagent` calls run scoped passes through `ghd-reviewer`.
    Each pass reads the packet's context section and only its assigned
    paths' diff, never the whole packet diff. Repository `local-review`
    rosters, exclusions and Deep triggers take precedence within

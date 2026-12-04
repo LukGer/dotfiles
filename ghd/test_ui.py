@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -170,7 +171,8 @@ def test_review_finishes_without_an_interactive_agent_prompt(cli, model):
     assert "run" in args
     assert args[args.index("--model") + 1] == model
     assert args[args.index("--agent") + 1] == "pr-review"
-    assert "--standalone" in args and "--auto" not in args
+    assert "--standalone" not in args, "a private server shares the session store but not its sessions"
+    assert "--auto" not in args
     assert args[args.index("--format") + 1] == "json"
 
 
@@ -211,11 +213,51 @@ def test_unsuccessful_review_does_not_silently_close(cli, tmp_path, overrides):
     assert "Press any key" in result.stderr
     assert (result.stdout + result.stderr).count("\a") == 1
     store = tmp_path / "reviews"
-    assert not [meta for meta in store.glob("*.json") if not meta.with_suffix(".md").exists()], "orphan metadata"
+    assert len(list(store.glob("*.json"))) == 1, "the started review is kept so a rerun resumes it"
     assert bool(list(store.glob("*.findings.invalid"))) == ("FINDINGS" in overrides)
     assert not list(store.glob("*.findings"))
     for leftover in [*store.glob("*.packet.md"), *store.glob("*.progress")]:
         assert (store / (leftover.name.split(".")[0] + ".json")).exists(), f"orphan {leftover.name}"
+
+
+def brief_field(brief, field):
+    return next((line.removeprefix(f"{field}: ") for line in brief.splitlines() if line.startswith(f"{field}: ")), None)
+
+
+def opencode_run(calls):
+    args = next(args for name, *args in calls if name == "opencode")
+    return args[args.index("--session") + 1], args[-1]
+
+
+@pytest.mark.parametrize("again, resumes", [
+    ({}, True),
+    ({"PR_HEAD": "abcdef0123"}, False),
+    ({"model": "claude-agent/opus#high"}, False),
+    ({"finished": True}, False),
+    ({"running": True}, False),
+])
+def test_rerunning_an_unfinished_review_of_the_same_head_resumes_its_session(cli, tmp_path, again, resumes):
+    result, calls = cli("review", "owner/repo", "42", "opencode", MISSING_OUTPUT="1")
+    assert result.returncode != 0
+    session, brief = opencode_run(calls)
+    out = brief_field(brief, "findings_file").removesuffix(".findings")
+    if again.get("finished"):
+        Path(f"{out}.md").write_text("# done\n")
+    model = again.get("model", "openai/gpt-6.2-sol#high")
+    env = {key: value for key, value in again.items() if key == "PR_HEAD"}
+    with open(f"{out}.json", "r+") as held:
+        if again.get("running"):
+            fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result, calls = cli("review", "owner/repo", "42", "opencode", model, input_text="r", **env)
+    assert result.returncode == 0, result.stderr
+    resumed_session, resumed_brief = opencode_run(calls)
+    assert (resumed_session == session) == resumes
+    assert (brief_field(resumed_brief, "findings_file") == f"{out}.findings") == resumes
+    assert resumed_brief.startswith("This review was interrupted") == resumes
+    assert brief_field(resumed_brief, "previous_findings") in (None, f"{out}.findings") and not (
+        brief_field(resumed_brief, "previous_findings") and not again.get("finished")), "an unfinished review is no previous review"
+    metas = list((tmp_path / "reviews").glob("*.json"))
+    assert len(metas) == (1 if resumes else 2)
 
 
 @pytest.mark.parametrize("anchor, valid", [("actual anchor", True), ("wrong anchor", False)])
@@ -259,6 +301,7 @@ def test_review_brief_points_at_the_previous_review_of_the_same_pr(cli, tmp_path
         "repo": "owner/repo", "pr": earlier_pr, "at": "earlier", "tool": "codex", "sha": "abc1234",
     }))
     base.with_suffix(".findings").write_text('{"tldr": "x", "findings": []}')
+    base.with_suffix(".md").write_text("# earlier\n")
     result, calls = cli("review", "owner/repo", "42", "opencode")
     assert result.returncode == 0, result.stderr
     brief = next(args for name, *args in calls if name == "opencode")[-1]
@@ -553,6 +596,7 @@ def test_rereview_reads_the_delta_from_the_existing_clone(cli, tmp_path, previou
         "repo": "owner/repo", "pr": 42, "at": "earlier", "tool": "opencode", "merge_base": base,
         "sha": first if previous_known else "f" * 40}))
     previous.with_suffix(".findings").write_text('{"tldr": "x", "findings": []}')
+    previous.with_suffix(".md").write_text("# earlier\n")
     result, calls = cli("review", "owner/repo", "42", "opencode", input_text="\n",
                         REAL_GIT=shutil.which("git"), PR_HEAD=head, HOME=str(tmp_path))
     assert result.returncode == 0, result.stderr
