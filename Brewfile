@@ -57,7 +57,6 @@ brew "ruby@3.1"
 brew "agent-browser"
 brew "anomalyco/tap/opencode-v2"
 cask "claude"
-cask "conductor"
 cask "cursor-cli"
 
 # --- Development ---
