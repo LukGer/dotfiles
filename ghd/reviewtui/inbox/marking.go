@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"slices"
 	"time"
 )
 
@@ -40,20 +41,23 @@ func updateMark(path string, row *Row, change func(*Mark)) error {
 	return SaveMarks(path, marks)
 }
 
-// Alerts is the unread rows in next with something more urgent than a bot
-// review that was not already unread in before.
-func Alerts(before, next []Row) []Row {
+// Alerts is, for each row in next, its most urgent signal more urgent than a
+// bot review that is newer than both your last read and what before already
+// showed unread. Older signals stay quiet, so a bot review or failing checks
+// after a push cannot replay an old mention.
+func Alerts(before, next []Row) []Signal {
 	seen := map[string]time.Time{}
 	for _, r := range before {
 		if r.Unread {
 			seen[Key(r.PR.Repo, r.PR.Number)] = newest(r.Signals)
 		}
 	}
-	var alerts []Row
+	var alerts []Signal
 	for _, r := range next {
-		at, known := seen[Key(r.PR.Repo, r.PR.Number)]
-		if r.Unread && r.Signals[0].Kind < BotReview && (!known || newest(r.Signals).After(at)) {
-			alerts = append(alerts, r)
+		since := later(r.LastRead, seen[Key(r.PR.Repo, r.PR.Number)])
+		i := slices.IndexFunc(r.Signals, func(s Signal) bool { return s.Kind < BotReview && s.At.After(since) })
+		if i >= 0 {
+			alerts = append(alerts, r.Signals[i])
 		}
 	}
 	return alerts

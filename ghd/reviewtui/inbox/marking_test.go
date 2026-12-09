@@ -51,26 +51,36 @@ func TestAlerts(t *testing.T) {
 	row := func(number int, unread bool, kind Kind, hour int) Row {
 		return Row{PR: PR{Repo: "o/r", Number: number}, Unread: unread, Signals: []Signal{{Kind: kind, At: at(hour)}}}
 	}
+	readAt := func(r Row, hour int, more ...Signal) Row {
+		r.LastRead, r.Signals = at(hour), append(r.Signals, more...)
+		return r
+	}
 	before := []Row{row(1, true, Requested, 1), row(2, false, Approved, 1)}
 	for _, tc := range []struct {
 		name  string
 		after Row
-		alert bool
+		want  string
 	}{
-		{"unchanged unread row", row(1, true, Requested, 1), false},
-		{"newer signal on an unread row", row(1, true, Requested, 2), true},
-		{"read row turned unread", row(2, true, Approved, 2), true},
-		{"new review request", row(3, true, Requested, 1), true},
-		{"new mention", row(3, true, Mention, 1), true},
-		{"new colleague review", row(3, true, ChangesRequested, 1), true},
-		{"my checks failing stays quiet", row(3, true, ChecksFailing, 1), false},
-		{"a bot review stays quiet", row(3, true, BotReview, 1), false},
-		{"a new read row stays quiet", row(3, false, Requested, 1), false},
+		{"unchanged unread row", row(1, true, Requested, 1), ""},
+		{"newer signal on an unread row", row(1, true, Requested, 2), "review requested"},
+		{"read row turned unread", readAt(row(2, true, Approved, 2), 1), "approved"},
+		{"new review request", row(3, true, Requested, 1), "review requested"},
+		{"new mention", row(3, true, Mention, 1), "mention"},
+		{"new colleague review", row(3, true, ChangesRequested, 1), "changes requested"},
+		{"my checks failing stays quiet", row(3, true, ChecksFailing, 1), ""},
+		{"a bot review stays quiet", row(3, true, BotReview, 1), ""},
+		{"a new read row stays quiet", readAt(row(3, false, Requested, 1), 2), ""},
+		{"a bot review under an old mention stays quiet", readAt(row(3, true, Mention, 1), 2, Signal{Kind: BotReview, At: at(3)}), ""},
+		{"failing checks under an old mention stay quiet", readAt(row(3, true, Mention, 1), 2, Signal{Kind: ChecksFailing, At: at(3)}), ""},
+		{"a new review under an old mention alerts as the review", readAt(row(3, true, Mention, 1), 2, Signal{Kind: Commented, At: at(3)}), "commented"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Alerts(before, []Row{tc.after})
-			if (len(got) == 1) != tc.alert {
-				t.Fatalf("alerts %+v", got)
+			var got string
+			if alerts := Alerts(before, []Row{tc.after}); len(alerts) > 0 {
+				got = alerts[0].Kind.String()
+			}
+			if got != tc.want {
+				t.Fatalf("alert %q, want %q", got, tc.want)
 			}
 		})
 	}

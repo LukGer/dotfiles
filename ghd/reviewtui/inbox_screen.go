@@ -504,13 +504,13 @@ func (m *inboxModel) approvalKey(msg tea.KeyMsg) tea.Cmd {
 
 // alert sounds once for rows that newly need you, through ghd's notify. It
 // writes to /dev/tty because run captures its output.
-func (m *inboxModel) alert(rows []inbox.Row) tea.Cmd {
-	if len(rows) == 0 {
+func (m *inboxModel) alert(signals []inbox.Signal) tea.Cmd {
+	if len(signals) == 0 {
 		return nil
 	}
-	text := describe(rows[0].Signals[0])
-	if len(rows) > 1 {
-		text = fmt.Sprintf("%d PRs need you", len(rows))
+	text := describe(signals[0])
+	if len(signals) > 1 {
+		text = fmt.Sprintf("%d PRs need you", len(signals))
 	}
 	return m.run(shellQuote(m.notify)+" done "+shellQuote(text)+" > /dev/tty", "")
 }
