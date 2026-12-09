@@ -32,7 +32,10 @@ viewers run in place.
 The inbox lists the open PRs that need you to act again, most urgent first
 (`ghd inbox --json` prints them):
 
-1. your review is requested, including a re-request after you reviewed
+1. your review is requested, including a re-request after you reviewed; requests
+   colleagues already reviewed (`ada · reviewed`) rank below those nobody has,
+   and requests the PR no longer needs, its approvals met (`ada · approved`),
+   rank last. They still alert; `m` marks one read if you'd rather skip it
 2. a colleague replied in a review thread you took part in, or you were mentioned
 3. someone reviewed your PR (changes requested, approved, commented), with bot
    reviews ranked below every colleague's

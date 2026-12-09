@@ -16,6 +16,8 @@ type Kind int
 
 const (
 	Requested Kind = iota
+	RequestedReviewed
+	RequestedApproved
 	Reply
 	Mention
 	ChangesRequested
@@ -28,7 +30,8 @@ const (
 )
 
 var kindNames = [...]string{
-	"review requested", "reply", "mention",
+	"review requested", "review requested, already reviewed", "review requested, already approved",
+	"reply", "mention",
 	"changes requested", "approved", "commented", "bot review",
 	"ready to merge", "checks failing", "merge conflict",
 }
@@ -50,11 +53,12 @@ func (k *Kind) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Tier groups kinds: 1 review asked of you, 2 conversation with you,
-// 3 review on your PR, colleagues' before bots', 4 your PR can move.
+// Tier groups kinds: 1 review asked of you, unreviewed before reviewed before
+// approved, 2 conversation with you, 3 review on your PR, colleagues' before
+// bots', 4 your PR can move.
 func (k Kind) Tier() int {
 	switch {
-	case k == Requested:
+	case k <= RequestedApproved:
 		return 1
 	case k <= Mention:
 		return 2
@@ -125,6 +129,7 @@ type PR struct {
 	CreatedAt       time.Time
 	Mergeable       string
 	MergeState      string
+	ReviewDecision  string
 	HeadCommittedAt time.Time
 	ChecksFailed    bool
 	Checks          []Check
@@ -172,7 +177,8 @@ func Signals(pr PR, viewer string, requested bool, mentioned bool) []Signal {
 			add(Conflict, "", time.Time{}, "")
 		}
 	} else if requested {
-		add(Requested, pr.Author.Login, requestedAt(pr, viewer), "")
+		at := requestedAt(pr, viewer)
+		add(requestKind(pr, latest, viewer, at), pr.Author.Login, at, "")
 	}
 	replies := map[string]int{}
 	for _, t := range pr.Threads {
@@ -217,6 +223,30 @@ func latestReviews(reviews []Review) []Review {
 		latest = append(latest, r)
 	}
 	return latest
+}
+
+// requestKind says how much a review requested of viewer at still matters:
+// less once colleagues reviewed, least once the PR has the approvals it needs.
+// A re-request after viewer's own review asks for them by name, so it matters
+// as much as a first request.
+func requestKind(pr PR, latest []Review, viewer string, at time.Time) Kind {
+	var reviewed, approved bool
+	for _, r := range latest {
+		if r.Author.Login == viewer && r.SubmittedAt.Before(at) {
+			return Requested
+		}
+		if r.Author.Login != viewer && r.Author.Login != pr.Author.Login && !r.Author.IsBot() {
+			reviewed = true
+			approved = approved || r.State == "APPROVED"
+		}
+	}
+	switch {
+	case pr.ReviewDecision == "APPROVED" || approved && pr.ReviewDecision == "":
+		return RequestedApproved
+	case reviewed:
+		return RequestedReviewed
+	}
+	return Requested
 }
 
 func requestedAt(pr PR, viewer string) time.Time {

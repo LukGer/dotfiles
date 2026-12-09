@@ -14,7 +14,7 @@ const prNode = `{
   "number": 7, "title": "Add a thing", "url": "https://github.com/o/r/pull/7", "body": "Why.",
   "headRefName": "feat/thing", "isDraft": false, "createdAt": "2026-12-01T00:00:00Z",
   "repository": {"nameWithOwner": "o/r"}, "author": {"login": "ada", "__typename": "User"},
-  "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
+  "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED",
   "reviews": {"nodes": [{"author": {"login": "coderabbitai", "__typename": "Bot"}, "state": "COMMENTED", "submittedAt": "2026-12-01T02:00:00Z", "url": "r", "body": "Looks off."}]},
   "comments": {"nodes": [{"author": {"login": "bob", "__typename": "User"}, "createdAt": "2026-12-01T02:30:00Z", "url": "c", "body": "@me ?"}]},
   "reviewThreads": {"nodes": [{"isResolved": false, "comments": {"nodes": [{"author": null, "createdAt": "2026-12-01T03:00:00Z", "url": "u", "body": "Why?"}]}}]},
@@ -40,7 +40,7 @@ func TestDecodePR(t *testing.T) {
 	}
 	want := PR{
 		Repo: "o/r", Number: 7, Title: "Add a thing", URL: "https://github.com/o/r/pull/7", Body: "Why.", Branch: "feat/thing",
-		Author: ada, CreatedAt: hour(0, 0), Mergeable: "MERGEABLE", MergeState: "BLOCKED",
+		Author: ada, CreatedAt: hour(0, 0), Mergeable: "MERGEABLE", MergeState: "BLOCKED", ReviewDecision: "REVIEW_REQUIRED",
 		HeadCommittedAt: hour(4, 0), ChecksFailed: true,
 		Checks:         []Check{{Failed: true, At: hour(5, 0)}, {At: hour(6, 0)}, {}, {Failed: true, At: hour(7, 0)}},
 		Reviews:        []Review{{Author: rabbit, State: "COMMENTED", SubmittedAt: hour(2, 0), URL: "r", Body: "Looks off."}},

@@ -441,7 +441,7 @@ func (m *inboxModel) open(row *inbox.Row) tea.Cmd {
 	switch {
 	case reviewing:
 		command = "tmux select-window -t " + shellQuote(review.ID)
-	case top.Kind == inbox.Requested:
+	case top.Kind.Tier() == 1:
 		command = keyCommand("f", *row)
 	case top.URL != "":
 		command = "open " + shellQuote(top.URL)
@@ -550,6 +550,10 @@ func describe(s inbox.Signal) string {
 	switch s.Kind {
 	case inbox.Requested:
 		return s.Who + " asked for your review"
+	case inbox.RequestedReviewed:
+		return s.Who + " asked for your review; others already reviewed"
+	case inbox.RequestedApproved:
+		return s.Who + " asked for your review; already approved"
 	case inbox.Reply:
 		if s.Count > 1 {
 			return fmt.Sprintf("%s replied in %d threads", s.Who, s.Count)

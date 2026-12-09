@@ -64,6 +64,28 @@ func TestSignals(t *testing.T) {
 			p.HeadCommittedAt = at(3)
 			p.ReviewRequests = []ReviewRequest{{Reviewer: "me", At: at(4)}}
 		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(4)}}},
+		{"a request colleagues reviewed without approving", with(theirs, func(p *PR) {
+			p.Reviews = []Review{review(bob, "CHANGES_REQUESTED", 2)}
+		}), true, false, []Signal{{Kind: RequestedReviewed, Who: "ada", At: at(0)}}},
+		{"one approval of two required is only reviewed", with(theirs, func(p *PR) {
+			p.Reviews = []Review{review(bob, "APPROVED", 2)}
+			p.ReviewDecision = "REVIEW_REQUIRED"
+		}), true, false, []Signal{{Kind: RequestedReviewed, Who: "ada", At: at(0)}}},
+		{"a request the PR no longer needs, its approvals met", with(theirs, func(p *PR) {
+			p.Reviews = []Review{review(bob, "APPROVED", 2)}
+			p.ReviewDecision = "APPROVED"
+		}), true, false, []Signal{{Kind: RequestedApproved, Who: "ada", At: at(0)}}},
+		{"an approval where the repo requires none", with(theirs, func(p *PR) {
+			p.Reviews = []Review{review(bob, "APPROVED", 2)}
+		}), true, false, []Signal{{Kind: RequestedApproved, Who: "ada", At: at(0)}}},
+		{"bot and author reviews leave a request unreviewed", with(theirs, func(p *PR) {
+			p.Reviews = []Review{review(stampBot, "APPROVED", 2), review(ada, "COMMENTED", 3)}
+		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(0)}}},
+		{"a re-request after my review stays urgent though approved", with(theirs, func(p *PR) {
+			p.Reviews = []Review{review(me, "COMMENTED", 2), review(bob, "APPROVED", 3)}
+			p.ReviewDecision = "APPROVED"
+			p.ReviewRequests = []ReviewRequest{{Reviewer: "me", At: at(4)}}
+		}), true, false, []Signal{{Kind: Requested, Who: "ada", At: at(4)}}},
 		{"reply in a thread I commented in", with(theirs, func(p *PR) {
 			p.Threads = []Thread{thread(false, comment(bob, 1), comment(me, 2), comment(ada, 3))}
 		}), false, false, []Signal{{Kind: Reply, Who: "ada", At: at(3), URL: comment(ada, 3).URL}}},

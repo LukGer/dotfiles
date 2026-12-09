@@ -95,6 +95,10 @@ func label(s inbox.Signal) string {
 	switch s.Kind {
 	case inbox.Requested, inbox.BotReview:
 		return s.Who
+	case inbox.RequestedReviewed:
+		return s.Who + " · reviewed"
+	case inbox.RequestedApproved:
+		return s.Who + " · approved"
 	case inbox.Reply:
 		if s.Count > 1 {
 			return fmt.Sprintf("%s replied ×%d", s.Who, s.Count)

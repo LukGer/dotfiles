@@ -54,8 +54,9 @@ func TestBuildOrdersBotsLastThenUnreadThenUrgencyThenRecency(t *testing.T) {
 		pr(6, ada, func(p *PR) { p.CreatedAt = at(1) }),
 		pr(7, ada, func(p *PR) {}),
 		pr(8, me, func(p *PR) { p.Reviews = []Review{review(ada, "COMMENTED", 1)} }),
+		pr(9, bob, func(p *PR) { p.CreatedAt, p.Reviews = at(5), []Review{review(ada, "APPROVED", 6)} }),
 	}
-	requested := map[string]bool{"o/r#5": true, "o/r#6": true}
+	requested := map[string]bool{"o/r#5": true, "o/r#6": true, "o/r#9": true}
 	read := map[string]Notification{"o/r#6": {LastReadAt: at(2)}, "o/r#8": {LastReadAt: at(2)}}
 	rows := Build(prs, requested, read, nil, "me")
 
@@ -63,7 +64,7 @@ func TestBuildOrdersBotsLastThenUnreadThenUrgencyThenRecency(t *testing.T) {
 	for _, r := range rows {
 		got = append(got, r.PR.Number)
 	}
-	if want := []int{5, 4, 3, 6, 8, 1}; !slices.Equal(got, want) {
+	if want := []int{5, 9, 4, 3, 6, 8, 1}; !slices.Equal(got, want) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 }

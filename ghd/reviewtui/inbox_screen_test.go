@@ -55,6 +55,8 @@ func TestInboxDescribesEachSignal(t *testing.T) {
 		want   string
 	}{
 		{inbox.Signal{Kind: inbox.Requested, Who: "ada"}, "ada asked for your review"},
+		{inbox.Signal{Kind: inbox.RequestedReviewed, Who: "ada"}, "ada asked for your review; others already reviewed"},
+		{inbox.Signal{Kind: inbox.RequestedApproved, Who: "ada"}, "ada asked for your review; already approved"},
 		{inbox.Signal{Kind: inbox.Reply, Who: "bob"}, "bob replied in your thread"},
 		{inbox.Signal{Kind: inbox.Reply, Who: "bob", Count: 3}, "bob replied in 3 threads"},
 		{inbox.Signal{Kind: inbox.Mention, Who: "bob"}, "bob mentioned you"},
@@ -260,6 +262,8 @@ func TestInboxEnterActsOnTheTopSignalAndMarksRead(t *testing.T) {
 	}{
 		{"review request opens the review menu", inboxRow(1, true, inbox.Signal{Kind: inbox.Requested, Who: "ada", At: inboxNow}),
 			"tmux run-shell -b 'ghd review o/web 1'"},
+		{"an approved review request opens the review menu too", inboxRow(1, true, inbox.Signal{Kind: inbox.RequestedApproved, Who: "ada", At: inboxNow}),
+			"tmux run-shell -b 'ghd review o/web 1'"},
 		{"reply opens its thread", inboxRow(1, true, inbox.Signal{Kind: inbox.Reply, Who: "bob", At: inboxNow, URL: "https://github.com/o/web/pull/1#discussion_r9"}),
 			"open 'https://github.com/o/web/pull/1#discussion_r9'"},
 		{"review on my PR opens the PR", func() inbox.Row {
@@ -347,11 +351,12 @@ func TestInboxAlertsOnlyAfterTheFirstRefresh(t *testing.T) {
 }
 
 func TestInboxSectionsGroupRowsByTier(t *testing.T) {
-	rows := []inbox.Row{sampleRows[1], sampleRows[0], sampleRows[2]}
+	approved := inboxRow(4, true, inbox.Signal{Kind: inbox.RequestedApproved, Who: "bob", At: inboxNow})
+	rows := []inbox.Row{sampleRows[1], sampleRows[0], sampleRows[2], approved}
 	m := newTestInbox(t, rows, nil)
 	m.Update(m.Init()())
 	view := ansi.Strip(m.View())
-	order := []string{"REVIEW REQUESTS", "#1 ", "CONVERSATIONS", "#2 ", "YOUR PRS", "#3 "}
+	order := []string{"REVIEW REQUESTS", "#1 ", "#4 ", "CONVERSATIONS", "#2 ", "YOUR PRS", "#3 "}
 	at := 0
 	for _, want := range order {
 		next := strings.Index(view[at:], want)
@@ -371,6 +376,8 @@ func TestInboxRowsUseShortLabels(t *testing.T) {
 		want   string
 	}{
 		{inbox.Signal{Kind: inbox.Requested, Who: "ada"}, "ada"},
+		{inbox.Signal{Kind: inbox.RequestedReviewed, Who: "ada"}, "ada · reviewed"},
+		{inbox.Signal{Kind: inbox.RequestedApproved, Who: "ada"}, "ada · approved"},
 		{inbox.Signal{Kind: inbox.Reply, Who: "bob"}, "bob replied"},
 		{inbox.Signal{Kind: inbox.Reply, Who: "bob", Count: 3}, "bob replied ×3"},
 		{inbox.Signal{Kind: inbox.Mention, Who: "bob"}, "bob mentioned you"},

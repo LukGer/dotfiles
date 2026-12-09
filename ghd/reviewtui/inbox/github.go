@@ -129,7 +129,7 @@ const prQuery = `query($q: String!, $after: String) {
       number title url body headRefName isDraft createdAt
       repository { nameWithOwner }
       author { login __typename }
-      mergeable mergeStateStatus
+      mergeable mergeStateStatus reviewDecision
       reviews(last: 30) { nodes { author { login __typename } state submittedAt url body } }
       comments(last: 30) { nodes { author { login __typename } createdAt url body } }
       reviewThreads(last: 30) { nodes { isResolved comments(last: 5) { nodes { author { login __typename } createdAt url body } } } }
@@ -167,12 +167,13 @@ type prNodeJSON struct {
 	Repository  struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
-	Author        *Actor             `json:"author"`
-	Mergeable     string             `json:"mergeable"`
-	MergeState    string             `json:"mergeStateStatus"`
-	Reviews       nodes[reviewJSON]  `json:"reviews"`
-	Comments      nodes[commentJSON] `json:"comments"`
-	ReviewThreads nodes[struct {
+	Author         *Actor             `json:"author"`
+	Mergeable      string             `json:"mergeable"`
+	MergeState     string             `json:"mergeStateStatus"`
+	ReviewDecision string             `json:"reviewDecision"`
+	Reviews        nodes[reviewJSON]  `json:"reviews"`
+	Comments       nodes[commentJSON] `json:"comments"`
+	ReviewThreads  nodes[struct {
 		IsResolved bool               `json:"isResolved"`
 		Comments   nodes[commentJSON] `json:"comments"`
 	}] `json:"reviewThreads"`
@@ -268,6 +269,7 @@ func (n prNodeJSON) pr() PR {
 	pr := PR{
 		Repo: n.Repository.NameWithOwner, Number: n.Number, Title: n.Title, URL: n.URL, Body: n.Body, Branch: n.HeadRefName,
 		Author: actor(n.Author), IsDraft: n.IsDraft, CreatedAt: n.CreatedAt, Mergeable: n.Mergeable, MergeState: n.MergeState,
+		ReviewDecision: n.ReviewDecision,
 	}
 	for _, r := range n.Reviews.Nodes {
 		pr.Reviews = append(pr.Reviews, Review{Author: actor(r.Author), State: r.State, SubmittedAt: r.SubmittedAt, URL: r.URL, Body: r.Body})
