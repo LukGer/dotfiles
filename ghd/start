@@ -1,7 +1,9 @@
 #!/bin/zsh
 # Usage: ghd start
+# Quitting the inbox closes the review windows with it;
+# starting a review again resumes an unfinished one.
 cd $HOME
 lib=${0:A:h}
 exec env -u TMUX tmux -L ghd-$$ -f $lib/tmux.conf \
-  new-session -s ghd -n inbox env "TERM_PROGRAM=$TERM_PROGRAM" $lib/inbox \; \
+  new-session -s ghd -n inbox sh -c '"$@"; tmux kill-window -a -t "$TMUX_PANE"' ghd env "TERM_PROGRAM=$TERM_PROGRAM" $lib/inbox \; \
   set-option destroy-unattached on

@@ -112,6 +112,26 @@ def test_second_dashboard_opens_while_first_shows_a_review(tmp_path, terminal):
                 subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, timeout=3)
 
 
+@pytest.mark.skipif(not shutil.which("tmux"), reason="needs tmux")
+def test_quitting_the_inbox_closes_the_review_windows_behind_it(tmp_path, terminal):
+    for filename in ("start", "tmux.conf"):
+        shutil.copy(LIB / filename, tmp_path)
+    inbox = tmp_path / "inbox"
+    inbox.write_text('#!/bin/sh\ntmux new-window -d -n "#42" "sleep 30"\nprintf "Inbox open\\n"\nread -r key\n')
+    inbox.chmod(0o755)
+    start, expect, send, _ = terminal
+
+    with tempfile.TemporaryDirectory(prefix="ghd-", dir="/tmp") as socket_dir:
+        try:
+            ghd = start([str(tmp_path / "start")], TMUX_TMPDIR=socket_dir)
+            expect(b"Inbox open")
+            send(b"\r")
+            assert ghd.wait(timeout=3) == 0
+        finally:
+            for socket in Path(socket_dir).glob("tmux-*/*"):
+                subprocess.run(["tmux", "-S", str(socket), "kill-server"], capture_output=True, timeout=3)
+
+
 @pytest.fixture
 def posting(tmp_path):
     (tmp_path / "review.md").write_text("# Review summary")

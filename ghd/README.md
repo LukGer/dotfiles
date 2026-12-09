@@ -18,8 +18,9 @@ ghd
 
 Each `ghd` launch opens the inbox in its own tmux server in the current terminal.
 Live reviews stay in that terminal, and saved reviews are available from every
-inbox. Detaching closes that inbox. Quitting returns to your existing
-shell prompt, preserving your configuration and working directory.
+inbox. Detaching closes that inbox. Quitting closes its review windows too and
+returns to your existing shell prompt, preserving your configuration and
+working directory. Reviewing an interrupted review again resumes it.
 Needs `jq` (ships with macOS), `gh`, `tmux` 3.3+, `glow`, `delta` and
 `mise`, which `script/install` provides. Opening diffs and
 descriptions in Ghostty tabs needs Ghostty 1.3+ (AppleScript); the first such
