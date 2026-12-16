@@ -962,6 +962,16 @@
       "pluginName": "untangle-codebase",
       "installedAt": "2026-11-12T11:27:50.950Z",
       "updatedAt": "2026-11-12T11:27:50.950Z"
+    },
+    "merge-risk": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-16T10:30:43.997Z",
+      "skillFolderHash": "5c76f952405b020e9a1c9acfa86bcee99645c953",
+      "skillPath": ".agents/skills/merge-risk/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-16T10:30:43.997Z"
     }
   },
   "dismissed": {
