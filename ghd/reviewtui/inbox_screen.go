@@ -392,15 +392,14 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.approval.SetValue("")
 				return m, m.approval.Focus()
 			}
-		case "up", "k", "down", "j":
-			if n := len(m.visible()); n > 0 {
-				delta := 1
-				if msg.String() == "up" || msg.String() == "k" {
-					delta = -1
-				}
-				m.cursor = (min(m.cursor, n-1) + delta + n) % n
-				m.preview()
-			}
+		case "up", "k":
+			m.move(-1, anyRow)
+		case "down", "j":
+			m.move(1, anyRow)
+		case "shift+up":
+			m.move(-1, unreadRow)
+		case "shift+down":
+			m.move(1, unreadRow)
 		default:
 			m.detail, _ = m.detail.Update(msg)
 		}
@@ -408,6 +407,25 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.detail, _ = m.detail.Update(msg)
 	}
 	return m, nil
+}
+
+func anyRow(inbox.Row) bool        { return true }
+func unreadRow(row inbox.Row) bool { return row.Unread }
+
+// move puts the cursor on the nearest row that matches in delta's direction,
+// wrapping around the list. It stays put when none does.
+func (m *inboxModel) move(delta int, matches func(inbox.Row) bool) {
+	shown := m.visible()
+	n := len(shown)
+	next := min(m.cursor, n-1)
+	for range n {
+		next = (next + delta + n) % n
+		if matches(m.rows[shown[next].index]) {
+			m.cursor = next
+			m.preview()
+			return
+		}
+	}
 }
 
 // prerender renders every PR body off the event loop, so moving the cursor
@@ -600,6 +618,7 @@ func (m *inboxModel) signalLine(s inbox.Signal) string {
 // preview fills the pane: what is new since you last read the PR, then the
 // PR itself.
 const inboxHelp = `enter    act on the top signal and mark read
+⇧↑ / ⇧↓  previous / next unread PR
 m / M    toggle read / mark every PR read
 v        approve with a message
 f        review menu

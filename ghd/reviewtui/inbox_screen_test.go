@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -42,8 +43,13 @@ func newTestInbox(t *testing.T, rows []inbox.Row, err error) *inboxModel {
 func keys(m tea.Model, keys ...string) {
 	for _, key := range keys {
 		msg := runes(key)
-		if key == "down" {
+		switch key {
+		case "down":
 			msg = tea.KeyMsg{Type: tea.KeyDown}
+		case "shift+up":
+			msg = tea.KeyMsg{Type: tea.KeyShiftUp}
+		case "shift+down":
+			msg = tea.KeyMsg{Type: tea.KeyShiftDown}
 		}
 		m.Update(msg)
 	}
@@ -115,6 +121,43 @@ func TestInboxUnreadOnlyToggle(t *testing.T) {
 	keys(m, "u")
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "#3 ") {
 		t.Fatalf("read row hidden after toggling back:\n%s", view)
+	}
+}
+
+func TestInboxShiftArrowsJumpToUnread(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unread []int
+		start  int
+		key    string
+		want   int
+	}{
+		{"down skips read rows", []int{1, 4}, 1, "shift+down", 4},
+		{"up skips read rows", []int{1, 4}, 4, "shift+up", 1},
+		{"down from a read row", []int{1, 4}, 2, "shift+down", 4},
+		{"down wraps", []int{2, 4}, 5, "shift+down", 2},
+		{"up wraps", []int{2, 4}, 1, "shift+up", 4},
+		{"only the selected row is unread", []int{3}, 3, "shift+down", 3},
+		{"nothing unread", nil, 3, "shift+up", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []inbox.Row
+			for number, kind := range []inbox.Kind{inbox.Requested, inbox.Reply, inbox.Approved, inbox.BotReview, inbox.Conflict} {
+				rows = append(rows, inboxRow(number+1, slices.Contains(tc.unread, number+1), inbox.Signal{Kind: kind}))
+			}
+			m := newTestInbox(t, rows, nil)
+			m.Update(m.Init()())
+			for m.selected().PR.Number != tc.start {
+				keys(m, "down")
+			}
+			keys(m, tc.key)
+			if got := m.selected().PR.Number; got != tc.want {
+				t.Fatalf("cursor on #%d, want #%d", got, tc.want)
+			}
+			if view := ansi.Strip(m.View()); !strings.Contains(view, fmt.Sprintf("o/web#%d", tc.want)) {
+				t.Fatalf("pane did not follow the cursor:\n%s", view)
+			}
+		})
 	}
 }
 

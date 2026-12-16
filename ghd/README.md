@@ -62,6 +62,7 @@ refreshes when they did, or after five minutes for CI and merge state.
 | Key | Action |
 | --- | --- |
 | `↑` / `↓`, `j` / `k` | Choose a PR |
+| `shift+↑` / `shift+↓` | Jump to the previous / next unread PR |
 | `enter` | Act on the most urgent signal and mark the PR read: a running or finished review opens its window, a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
 | `m` / `M` | Toggle read on this PR / mark every PR read |
 | `v` | Approve with a message |
