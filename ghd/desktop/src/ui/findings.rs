@@ -83,6 +83,9 @@ fn walkthrough_header(open: &OpenPr, k: &Kit) -> El {
     }
     let stats = text(parts.join(" · ")).font(k.ty.small.features("'tnum' 1")).color(k.c.text_faint);
 
+    let left = row().grow(1.0).min_w(0.0).justify_start().center_y().child(back);
+    let right = row().grow(1.0).min_w(0.0).justify_end().center_y().child(stats);
+
     row()
         .key("walkthrough-header")
         .w_full()
@@ -90,11 +93,9 @@ fn walkthrough_header(open: &OpenPr, k: &Kit) -> El {
         .px(16.0)
         .gap(12.0)
         .center_y()
-        .child(back)
-        .child(el().grow(1.0))
+        .child(left)
         .child(progress_strip(open, k))
-        .child(el().grow(1.0))
-        .child(stats)
+        .child(right)
 }
 
 fn progress_strip(open: &OpenPr, k: &Kit) -> El {
