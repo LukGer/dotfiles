@@ -612,7 +612,7 @@ fn finding_badges(open: &OpenPr, finding: &Finding, k: &Kit) -> El {
             .key(format!("decision-{}-{:?}", open.cursor, finding.decision))
             .animated_changes()
             .transition(Transition::scale(0.94).combined(Transition::opacity()))
-            .transition_motion(Curve::tween(0.16, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_OUT))
+            .transition_motion(Curve::tween(0.11, Easing::EASE_OUT), Curve::tween(0.08, Easing::EASE_OUT))
     });
     let pos = text(format!("{} of {}", open.cursor, open.order.len())).font(k.ty.small.features("'tnum' 1")).color(k.c.text_faint);
     row()

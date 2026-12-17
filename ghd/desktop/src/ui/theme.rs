@@ -1,5 +1,5 @@
 //! Black, white and grey. Colour is left for what needs attention.
-use rune::{Color, Shadow, TextStyle, hex};
+use rune::{Color, Shadow, Spring, TextStyle, hex};
 use rune_kit::Kit;
 use rune_kit::diff::DiffLook;
 
@@ -33,6 +33,9 @@ pub fn kit(dark: bool) -> Kit {
     (ty.ui, ty.ui_medium) = (size(ty.ui, 14.0, 20.0), size(ty.ui_medium, 14.0, 20.0));
     (ty.small, ty.small_medium) = (size(ty.small, 12.0, 16.0), size(ty.small_medium, 12.0, 16.0));
     (ty.body, ty.body_medium) = (size(ty.body, 15.0, 24.0), size(ty.body_medium, 15.0, 24.0));
+    k.motion.control = Spring::new(0.16, 0.0);
+    k.motion.overlay = Spring::new(0.16, 0.0);
+    k.motion.disclosure = Spring::new(0.20, 0.0);
     k
 }
 
