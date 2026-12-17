@@ -15,6 +15,8 @@ pub enum Action {
     Previous,
     First,
     Last,
+    NextUnread,
+    PreviousUnread,
     Open,
     Find,
     EndFind,
@@ -62,7 +64,7 @@ impl Action {
     /// Whether it only changes what is in view.
     pub fn is_move(self) -> bool {
         use Action::*;
-        matches!(self, Back | Next | Previous | First | Last | NextFile | PreviousFile | NextChange | PreviousChange | NextFinding | PreviousFinding | ScrollDown | ScrollUp | Find)
+        matches!(self, Back | Next | Previous | First | Last | NextUnread | PreviousUnread | NextFile | PreviousFile | NextChange | PreviousChange | NextFinding | PreviousFinding | ScrollDown | ScrollUp | Find)
     }
 }
 
@@ -117,6 +119,8 @@ pub fn name(ev: &KeyEvent) -> Cow<'_, str> {
     if ev.mods.cmd || ev.mods.ctrl {
         let modifier = if ev.mods.cmd { "⌘" } else { "⌃" };
         if ev.mods.shift { format!("⇧ {modifier} {key}").into() } else { format!("{modifier} {key}").into() }
+    } else if ev.mods.shift && !matches!(ev.key, Key::Text(_)) && !key.is_empty() {
+        format!("⇧ {key}").into()
     } else {
         key.into()
     }
@@ -255,6 +259,8 @@ fn inbox(app: &App) -> Vec<Binding> {
     bindings.push(footer(&["/"], "Find", Action::Find));
     bindings.push(footer(&["u"], if app.unread_only { "Show all" } else { "Unread only" }, Action::UnreadOnly));
     if app.inbox.iter().any(|row| row.unread) {
+        bindings.push(sheet(&["⇧ ↓"], "Next unread PR", Action::NextUnread));
+        bindings.push(sheet(&["⇧ ↑"], "Previous unread PR", Action::PreviousUnread));
         bindings.push(sheet(&["M"], "Mark all as read", Action::ReadAll));
     }
     bindings
@@ -377,7 +383,7 @@ mod tests {
 
     #[test]
     fn shifted_letters_show_the_shift_key() {
-        for (key, shown) in [("j", &["J"][..]), ("J", &["⇧", "J"]), ("⌘ R", &["⌘", "R"]), ("⌘ enter", &["⌘", "Enter"]), ("⇧ ⌘ enter", &["⇧", "⌘", "Enter"]), ("space", &["Space"]), ("?", &["?"]), ("→", &["→"])] {
+        for (key, shown) in [("j", &["J"][..]), ("J", &["⇧", "J"]), ("⇧ ↓", &["⇧", "↓"]), ("⌘ R", &["⌘", "R"]), ("⌘ enter", &["⌘", "Enter"]), ("⇧ ⌘ enter", &["⇧", "⌘", "Enter"]), ("space", &["Space"]), ("?", &["?"]), ("→", &["→"])] {
             assert_eq!(caps(key), shown, "{key}");
         }
     }
@@ -386,11 +392,14 @@ mod tests {
     fn a_key_is_named_as_it_is_shown() {
         let cmd = Mods { cmd: true, ..Mods::default() };
         let shift_cmd = Mods { cmd: true, shift: true, ..Mods::default() };
+        let shift = Mods { shift: true, ..Mods::default() };
         for (key, mods, shown) in [
             (Key::Text("j".into()), Mods::default(), "j"),
-            (Key::Text("G".into()), Mods { shift: true, ..Mods::default() }, "G"),
+            (Key::Text("G".into()), shift, "G"),
             (Key::Text(" ".into()), Mods::default(), "space"),
             (Key::Down, Mods::default(), "↓"),
+            (Key::Down, shift, "⇧ ↓"),
+            (Key::Up, shift, "⇧ ↑"),
             (Key::Enter, cmd, "⌘ enter"),
             (Key::Enter, shift_cmd, "⇧ ⌘ enter"),
             (Key::Command('r'), cmd, "⌘ R"),

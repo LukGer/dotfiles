@@ -1035,6 +1035,8 @@ impl App {
             Action::Previous => self.step(Step::Previous, tx),
             Action::First => self.step(Step::First, tx),
             Action::Last => self.step(Step::Last, tx),
+            Action::NextUnread => self.step_unread(1, tx),
+            Action::PreviousUnread => self.step_unread(-1, tx),
             Action::Open => self.enter(tx),
             Action::Find => {
                 self.search = Some(focused("".into()));
@@ -1173,6 +1175,26 @@ impl App {
                 tx.scroll_into_view(format!("shot-{}", open.shot));
             }
             Tab::Changes => {}
+        }
+    }
+
+    /// Jumps to the next or previous unread PR in the inbox, wrapping around (matching terminal `shift+↑`/`shift+↓`).
+    fn step_unread(&mut self, delta: isize, tx: &mut Tx) {
+        let items: Vec<Item> = self.shown_groups().into_iter().flat_map(|(_, items)| items).collect();
+        let n = items.len();
+        if n == 0 {
+            return;
+        }
+        let at = self.chosen().and_then(|chosen| items.iter().position(|item| item.key == chosen)).unwrap_or(0);
+        let mut next = at;
+        for _ in 0..n {
+            next = (next as isize + delta).rem_euclid(n as isize) as usize;
+            if items[next].unread {
+                let key = items[next].key.clone();
+                self.show(key.clone());
+                tx.scroll_into_view(row_key(&key));
+                return;
+            }
         }
     }
 
@@ -1653,6 +1675,29 @@ mod tests {
         assert_eq!(app.shown_keys(), vec![PrKey::new("o/r", 2)]);
         app.ready_reviews.insert(PrKey::new("o/r", 1));
         assert_eq!(app.shown_keys(), vec![PrKey::new("o/r", 1), PrKey::new("o/r", 2)]);
+    }
+
+    #[test]
+    fn shift_arrows_jump_to_next_and_previous_unread_pr_wrapping_around() {
+        let mut app = inbox_of(4);
+        // PRs 1 and 3 in Review requests (1 unread, 3 read), PRs 2 and 4 in Conversations (2 read, 4 unread)
+        app.inbox[1].signals[0] = serde_json::from_str(r#"{"kind":"reply"}"#).unwrap();
+        app.inbox[3].signals[0] = serde_json::from_str(r#"{"kind":"reply"}"#).unwrap();
+        app.inbox[1].unread = false;
+        app.inbox[2].unread = false;
+        // Order: [#1 (unread), #3 (read), #4 (unread), #2 (read)]
+        let mut tx = Tx::default();
+        app.show(PrKey::new("o/r", 3));
+        app.run(Action::NextUnread, &mut tx);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 4);
+        app.run(Action::NextUnread, &mut tx);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 1);
+        app.run(Action::PreviousUnread, &mut tx);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 4);
+        // With no unread PRs left, stays put.
+        app.run(Action::ReadAll, &mut tx);
+        app.run(Action::NextUnread, &mut tx);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 4);
     }
 
     #[test]

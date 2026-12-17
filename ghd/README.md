@@ -357,8 +357,9 @@ signal opens its link on GitHub.
 
 - **Inbox**: matches the terminal inbox's sections (`Reviews ready`, `Reviews running`,
   `Review requests`, `Conversations`, `Reviews on your PRs`, `Your PRs`), with unread rows
-  prominent (blue dot, unread first) and read rows dimmed. `u` toggles unread-only, `/`
-  finds a PR, and `J`/`K` scroll the overview.
+  prominent (blue dot, unread first) and read rows dimmed. `shift+↑`/`shift+↓` jump to the
+  previous/next unread PR, `u` toggles unread-only, `/` finds a PR, and `J`/`K` scroll the
+  overview.
 - **Review** (`1`): choosing **Review findings** (`enter`) hides the inbox and enters the
   step-by-step findings walkthrough with a floating bottom pill toolbar (`←`/`→`, Approve,
   Skip, Rewrite, Post). Each finding shows its `P` value, Tabler category icon,
