@@ -186,9 +186,6 @@ pub struct App {
     pub key_sheet: bool,
     /// The inbox's chosen PR, which the window always shows.
     pub pr: Option<OpenPr>,
-    /// Whether the keys are for the PR. Otherwise they are for the inbox beside it.
-    pub inside: bool,
-    hide_inbox: bool,
     /// Whether macOS keeps ghd from posting notifications.
     pub notifications_off: bool,
     pub tab: Tab,
@@ -226,8 +223,6 @@ impl App {
             search: None,
             key_sheet: false,
             pr: None,
-            inside: false,
-            hide_inbox: false,
             notifications_off: false,
             tab: Tab::default(),
             diff_mode: DiffMode::Unified,
@@ -354,8 +349,8 @@ impl App {
         }
         match self.pr.as_ref().map(|open| open.key.clone()) {
             None => self.show_first(),
-            // You were looking at this PR while its news came in.
-            Some(key) if awaited && self.inside => self.mark(true, |row| row.key() == key),
+            // You were looking at this PR in focused mode while its news came in.
+            Some(key) if awaited && self.in_detail_mode() => self.mark(true, |row| row.key() == key),
             Some(_) => {}
         }
     }
@@ -414,8 +409,14 @@ impl App {
         self.inbox_row(key).map(|row| &row.pr)
     }
 
+    /// Focused on findings walkthrough, changes, or screens — sidebar is hidden and arrow keys act there.
+    /// When false (Overview), the 50/50 inbox+overview is shown and arrow keys always navigate the inbox.
+    pub fn in_detail_mode(&self) -> bool {
+        self.pr.is_some() && (self.tab != Tab::Findings || self.pr.as_ref().is_some_and(OpenPr::in_review))
+    }
+
     pub fn shows_inbox(&self) -> bool {
-        !self.inside || !self.hide_inbox
+        !self.in_detail_mode()
     }
 
     pub fn running(&self, key: &PrKey) -> bool {
@@ -480,7 +481,7 @@ impl App {
             }
             groups.retain(|(_, items)| !items.is_empty());
         }
-        if let Some(wanted) = self.wanted().filter(|_| !self.inside) {
+        if let Some(wanted) = self.wanted().filter(|_| !self.in_detail_mode()) {
             for (_, items) in &mut groups {
                 items.retain(|item| contains(&format!("{} {} {} {}", item.title, item.key.short(), item.who, item.label), &wanted));
             }
@@ -496,7 +497,7 @@ impl App {
     /// The files the changes list: all of them, or those the reader looks for.
     pub fn shown_files(&self) -> Vec<usize> {
         let files = self.pr.as_ref().map_or(&[][..], |open| open.diff.files());
-        let wanted = self.wanted().filter(|_| self.inside).unwrap_or_default();
+        let wanted = self.wanted().filter(|_| self.in_detail_mode()).unwrap_or_default();
         (0..files.len()).filter(|&i| contains(files[i].path(), &wanted)).collect()
     }
 
@@ -520,7 +521,7 @@ impl App {
     /// The PR the inbox's keys act on: the one shown, or the first that a search finds.
     pub fn chosen(&self) -> Option<PrKey> {
         let shown = self.pr.as_ref().map(|open| open.key.clone());
-        if self.search.is_none() || self.inside {
+        if self.search.is_none() || self.in_detail_mode() {
             return shown;
         }
         let keys = self.shown_keys();
@@ -537,17 +538,16 @@ impl App {
         self.shown_groups().into_iter().flat_map(|(_, items)| items).map(|item| item.key).collect()
     }
 
-    /// Goes into the PR's overview and marks it read.
+    /// Selects the PR in the 50/50 overview and marks it read.
     pub fn open(&mut self, key: PrKey) {
         self.ready_reviews.remove(&key);
         self.go_in(key);
     }
 
-    /// Shows the PR and gives it the keys, which counts as reading it.
+    /// Shows the PR and marks it read.
     fn go_in(&mut self, key: PrKey) -> bool {
         let shown = self.show(key.clone());
         if shown {
-            self.inside = true;
             self.search = None;
             self.mark(true, |row| row.key() == key);
         }
@@ -731,6 +731,10 @@ impl App {
 
     /// Picks one of the overview's choices and does it.
     pub fn choose(&mut self, choice: Choice, tx: &mut Tx) {
+        if let Some(key) = self.pr.as_ref().map(|open| open.key.clone()) {
+            self.ready_reviews.remove(&key);
+            self.mark(true, |row| row.key() == key);
+        }
         self.change_pr(|open| open.choice = Some(choice));
         if let Some(action) = choice.action() {
             return self.run(action, tx);
@@ -742,11 +746,7 @@ impl App {
                 let _ = tx.open_url(&url.filter(|url| !url.is_empty()).unwrap_or_else(|| key.url()));
             }
             Choice::AllNews => {
-                let at = choices::of(self).iter().position(|other| *other == choice).unwrap_or(0);
                 self.change_pr(|open| open.all_news = true);
-                let next = choices::of(self).get(at).copied();
-                self.change_pr(|open| open.choice = next);
-                self.reveal_choice(tx);
             }
             Choice::Findings => self.change_pr(OpenPr::start_review_walkthrough),
             Choice::Review(model) => self.start_review(model, String::new()),
@@ -972,7 +972,7 @@ impl App {
         });
     }
 
-    /// One step out: dialog → draft → tab → findings walkthrough → inbox.
+    /// One step out: dialog → draft → tab → review walkthrough → 50/50 inbox+overview.
     pub fn back(&mut self) {
         if self.posting.take().is_some() {
             return;
@@ -981,11 +981,10 @@ impl App {
         if open.draft.is_some() {
             self.drop_draft();
         } else if self.tab != Tab::Findings {
-            self.go_to(Tab::Findings);
+            self.tab = Tab::Findings;
+            self.menu = false;
         } else if open.in_review() {
             open.choose(0);
-        } else {
-            self.inside = false;
         }
     }
 
@@ -1032,14 +1031,19 @@ impl App {
                 tx.focus("search", false);
             }
             Action::EndFind => self.search = None,
-            Action::HideInbox => self.hide_inbox = !self.hide_inbox,
             Action::Reviews => {
                 self.go_to(Tab::Findings);
-                let Some(open) = &mut self.pr else { return };
-                open.choose(0);
-                open.choice = Some(if open.review.is_some() { Choice::Reviews } else { Choice::Review(0) });
-                self.menu = open.review.is_some();
-                self.reveal_choice(tx);
+                if let Some(open) = &mut self.pr {
+                    open.choose(0);
+                }
+                self.menu = true;
+            }
+            Action::Instruct => {
+                self.go_to(Tab::Findings);
+                if let Some(open) = &mut self.pr {
+                    open.choose(0);
+                }
+                self.write(Target::Instructions, tx);
             }
             Action::Model(model) => self.model = model.min(self.models.len().saturating_sub(1)),
             Action::Chat => self.chat(),
@@ -1127,9 +1131,9 @@ impl App {
         }
     }
 
-    /// Moves along whatever the screen lists.
+    /// Moves along whatever the screen lists: inbox in Overview mode, findings/changes/screens in detail mode.
     fn step(&mut self, step: Step, tx: &mut Tx) {
-        if !self.inside {
+        if !self.in_detail_mode() {
             let keys = self.shown_keys();
             let at = self.chosen().and_then(|chosen| keys.iter().position(|key| *key == chosen)).unwrap_or(0);
             if let Some(key) = keys.get(step.from(at, keys.len())) {
@@ -1143,9 +1147,6 @@ impl App {
             (Tab::Changes, Step::Previous) if self.search.is_none() => return self.press_in_diff(Key::Up, tx),
             (Tab::Changes, _) => return self.turn_file(step, tx),
             _ => {}
-        }
-        if self.tab == Tab::Findings && self.step_choice(step, tx) {
-            return;
         }
         let Some(open) = &mut self.pr else { return };
         match self.tab {
@@ -1167,12 +1168,15 @@ impl App {
     fn reveal_row(&self, _tx: &mut Tx) {}
 
     fn enter(&mut self, tx: &mut Tx) {
-        if !self.inside {
-            if let Some(key) = self.chosen() {
-                self.open(key);
-                self.reveal_choice(tx);
+        if self.search.is_some() {
+            if !self.in_detail_mode() {
+                if let Some(key) = self.chosen() {
+                    self.open(key);
+                } else {
+                    self.search = None;
+                }
+                return;
             }
-        } else if self.search.is_some() {
             let files = self.shown_files();
             self.search = None;
             self.change_pr(|open| {
@@ -1180,29 +1184,17 @@ impl App {
                     open.show_file(first);
                 }
             });
-        } else if self.pr.as_ref().is_some_and(OpenPr::is_summary) {
-            self.ask_to_post();
-        } else if let Some(choice) = choices::chosen(self) {
-            self.choose(choice, tx);
+            return;
         }
-    }
-
-    /// Moves along the overview's choices while on the PR overview.
-    fn step_choice(&mut self, step: Step, tx: &mut Tx) -> bool {
-        let choices = choices::of(self);
-        let chosen = choices::chosen(self);
-        let at = choices.iter().position(|choice| Some(*choice) == chosen).unwrap_or(0);
-        let Some(open) = self.pr.as_mut().filter(|open| open.is_overview()) else { return false };
-        let to = step.from(at, choices.len());
-        open.choice = choices.get(to).copied();
-        self.reveal_choice(tx);
-        true
-    }
-
-    pub fn reveal_choice(&self, tx: &mut Tx) {
-        let chosen = choices::chosen(self);
-        if let Some(at) = choices::of(self).iter().position(|choice| Some(*choice) == chosen) {
-            tx.scroll_into_view(format!("choice-{at}"));
+        if self.pr.as_ref().is_some_and(OpenPr::is_summary) {
+            return self.ask_to_post();
+        }
+        let Some(key) = self.chosen() else { return };
+        self.open(key);
+        let Some(choice) = choices::chosen(self) else { return };
+        match choice {
+            Choice::Review(_) | Choice::Reviews => self.menu = true,
+            other => self.choose(other, tx),
         }
     }
 
@@ -1546,42 +1538,41 @@ mod tests {
 
     fn state(app: &App) -> (u64, bool, Vec<u64>) {
         let unread = app.inbox.iter().filter(|row| row.unread).map(|row| row.pr.number);
-        (app.pr.as_ref().map_or(0, |open| open.key.number), app.inside, unread.collect())
+        (app.pr.as_ref().map_or(0, |open| open.key.number), app.in_detail_mode(), unread.collect())
     }
 
     #[test]
-    fn the_inbox_shows_a_pr_and_entering_it_reads_it() {
+    fn arrows_always_navigate_inbox_on_overview_and_detail_hides_sidebar() {
         use Action::*;
         let mut tx = Tx::default();
         let mut app = inbox_of(3);
         for (action, shown) in [
             (Next, (2, false, vec![1, 2, 3])),
-            (Open, (2, true, vec![1, 3])),
-            (Next, (2, true, vec![1, 3])),
-            (Back, (2, false, vec![1, 3])),
+            (MarkRead(true), (2, false, vec![1, 3])),
             (MarkRead(false), (2, false, vec![1, 2, 3])),
             (Last, (3, false, vec![1, 2, 3])),
             (View(Tab::Changes), (3, true, vec![1, 2])),
-            (Back, (3, true, vec![1, 2])),
             (Back, (3, false, vec![1, 2])),
-            (ReadAll, (3, false, vec![])),
+            (Previous, (2, false, vec![1, 2])),
+            (ReadAll, (2, false, vec![])),
         ] {
             app.run(action, &mut tx);
             assert_eq!(state(&app), shown, "after {action:?}");
+            assert_eq!(app.shows_inbox(), !app.in_detail_mode(), "sidebar matches mode after {action:?}");
         }
     }
 
     #[test]
-    fn entering_a_pr_lands_on_overview_with_the_right_choice() {
+    fn enter_acts_on_the_prs_top_signal_and_enters_review_mode_when_reviewed() {
         let pending = [None];
         let decided = [Some(Decision::Skip)];
-        for (kind, at, review, choice) in [
-            ("review requested", "2020", None, Choice::Review(0)),
-            ("reply", "2020", None, Choice::Signal(0)),
-            ("review requested", "2090", Some(&pending), Choice::Findings),
-            ("review requested", "2020", Some(&decided), Choice::Post),
-            ("reply", "2020", Some(&pending), Choice::Findings),
-            ("reply", "2090", Some(&pending), Choice::Signal(0)),
+        for (kind, at, review, expected_cursor, expected_menu, expected_posting) in [
+            ("review requested", "2020", None, 0, true, false),
+            ("reply", "2020", None, 0, false, false),
+            ("review requested", "2090", Some(&pending), 1, false, false),
+            ("review requested", "2020", Some(&decided), 0, false, true),
+            ("reply", "2020", Some(&pending), 1, false, false),
+            ("reply", "2090", Some(&pending), 0, false, false),
         ] {
             let mut app = inbox_of(1);
             app.inbox[0].signals[0] = serde_json::from_str(&format!(r#"{{"kind":"{kind}","at":"{at}-01-01T00:00:00Z"}}"#)).unwrap();
@@ -1594,35 +1585,38 @@ mod tests {
                 open.order = vec![0];
             }
             app.run(Action::Open, &mut Tx::default());
-            assert_eq!((app.pr.as_ref().unwrap().cursor, choices::chosen(&app)), (0, Some(choice)), "{kind} {at}");
+            assert_eq!(
+                (app.pr.as_ref().unwrap().cursor, app.menu, app.posting.is_some()),
+                (expected_cursor, expected_menu, expected_posting),
+                "{kind} {at}"
+            );
             let _ = std::fs::remove_file(base.with_extension("md"));
         }
     }
 
     #[test]
-    fn moving_into_review_walks_findings_to_summary_and_back() {
+    fn moving_into_review_hides_sidebar_walks_findings_to_summary_and_back() {
         let mut app = inbox_of(1);
         let mut tx = Tx::default();
         let open = app.pr.as_mut().unwrap();
         open.review = Some(Saved { meta: serde_json::from_str(r#"{"repo":"o/r","pr":1}"#).unwrap(), base: PathBuf::new() });
         open.findings.findings = vec![finding(None), finding(None)];
         open.order = vec![0, 1];
-        app.run(Action::Open, &mut tx);
-        assert_eq!(app.pr.as_ref().unwrap().cursor, 0);
-        // Enter on Overview moves into the findings walkthrough.
+        assert!(app.shows_inbox());
+        // Enter moves into the findings walkthrough and hides the sidebar.
         app.run(Action::Open, &mut tx);
         assert_eq!(app.pr.as_ref().unwrap().cursor, 1);
+        assert!(!app.shows_inbox());
         app.run(Action::Next, &mut tx);
         assert_eq!(app.pr.as_ref().unwrap().cursor, 2);
         app.run(Action::Next, &mut tx);
         assert!(app.pr.as_ref().unwrap().is_summary());
         app.run(Action::Previous, &mut tx);
         assert_eq!(app.pr.as_ref().unwrap().cursor, 2);
-        // Esc steps out from walkthrough to Overview, then to Inbox.
+        // Esc returns to the 50/50 Overview with the sidebar visible again.
         app.run(Action::Back, &mut tx);
-        assert_eq!((app.inside, app.pr.as_ref().unwrap().cursor), (true, 0));
-        app.run(Action::Back, &mut tx);
-        assert!(!app.inside);
+        assert_eq!(app.pr.as_ref().unwrap().cursor, 0);
+        assert!(app.shows_inbox());
     }
 
     #[test]
@@ -1645,7 +1639,7 @@ mod tests {
             assert_eq!((signals(&app), choices::hidden_news(&app)), (shown, left_out), "{messages} messages");
             if left_out > 0 {
                 app.choose(Choice::AllNews, &mut Tx::default());
-                assert_eq!((signals(&app), choices::chosen(&app)), (messages, Some(Choice::Signal(shown))));
+                assert_eq!(signals(&app), messages);
             }
         }
     }
@@ -1661,7 +1655,7 @@ mod tests {
     #[test]
     fn flagging_is_the_main_action_once_a_line_is_chosen() {
         let mut app = inbox_of(1);
-        (app.inside, app.tab) = (true, Tab::Changes);
+        app.tab = Tab::Changes;
         app.pr.as_mut().unwrap().show_diff("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n");
         let main = |app: &App| keys::active(app).into_iter().find(|binding| binding.place == keys::Place::Main).map(|binding| binding.action);
         assert_eq!(main(&app), None);
@@ -1672,21 +1666,21 @@ mod tests {
     #[test]
     fn the_changes_show_one_key_wherever_the_keys_are() {
         let mut app = inbox_of(1);
-        for inside in [false, true] {
-            app.inside = inside;
+        for tab in [Tab::Findings, Tab::Changes] {
+            app.tab = tab;
             let binding = keys::active(&app).into_iter().find(|binding| binding.action == Action::View(Tab::Changes)).unwrap();
-            assert_eq!(binding.keys, ["2", "d"], "inside {inside}");
+            assert_eq!(binding.keys, ["2", "d"], "tab {tab:?}");
         }
     }
 
     #[test]
     fn news_you_waited_for_is_read_only_on_the_pr_you_are_in() {
-        for (inside, loading, unread) in [(true, Loading::Busy, 0), (true, Loading::Ready, 1), (false, Loading::Busy, 1)] {
+        for (tab, loading, unread) in [(Tab::Changes, Loading::Busy, 0), (Tab::Changes, Loading::Ready, 1), (Tab::Findings, Loading::Busy, 1)] {
             let mut app = inbox_of(1);
             let news = app.inbox.clone();
-            (app.inside, app.inbox_loading) = (inside, loading);
+            (app.tab, app.inbox_loading) = (tab, loading);
             app.take_update(Update { rows: Some(news), alerts: Vec::new(), error: String::new() });
-            assert_eq!(state(&app).2.len(), unread, "inside {inside}");
+            assert_eq!(state(&app).2.len(), unread, "tab {tab:?}");
         }
     }
 
@@ -1727,10 +1721,9 @@ mod tests {
             for key in keys::active(app).iter().flat_map(|binding| binding.keys) {
                 assert!(seen.insert(*key), "{key} has two meanings in {screen}");
             }
-            assert!(seen.contains("?") && seen.contains("esc") == app.inside, "{screen}");
+            assert!(seen.contains("?") && seen.contains("esc") == app.in_detail_mode(), "{screen}");
         };
         check(&app, "the inbox");
-        app.inside = true;
         for tab in Tab::ALL {
             for cursor in [0, 1, 2] {
                 for decision in [None, Some(Decision::Keep), Some(Decision::Posted)] {

@@ -18,8 +18,8 @@ pub enum Action {
     Open,
     Find,
     EndFind,
-    HideInbox,
     Reviews,
+    Instruct,
     Model(usize),
     Chat,
     MarkRead(bool),
@@ -167,10 +167,10 @@ fn posting() -> Vec<Binding> {
     ]
 }
 
-/// The keys of whatever has them: the inbox, or a tab of the PR beside it.
+/// The keys of whatever has them: the 50/50 inbox+overview, or a focused PR view.
 pub fn page(app: &App) -> Vec<Binding> {
     match &app.pr {
-        Some(open) if app.inside => match app.tab {
+        Some(open) if app.in_detail_mode() => match app.tab {
             Tab::Findings => findings(app, open),
             Tab::Changes => changes(open),
             Tab::Screens => screens(app, open),
@@ -182,7 +182,7 @@ pub fn page(app: &App) -> Vec<Binding> {
 pub fn everywhere(app: &App) -> Vec<Binding> {
     let mut bindings = Vec::new();
     if let Some(key) = app.chosen() {
-        let on_finding = app.inside && app.tab == Tab::Findings && app.pr.as_ref().is_some_and(|open| open.current().is_some());
+        let on_finding = app.tab == Tab::Findings && app.pr.as_ref().is_some_and(|open| open.current().is_some());
         bindings.extend(Tab::ALL.map(|tab| {
             // On a finding, `d` leads to its place in the changes.
             let keys = if tab == Tab::Changes && !on_finding { &["2", "d"] } else { tab.key() };
@@ -192,9 +192,6 @@ pub fn everywhere(app: &App) -> Vec<Binding> {
         if let Some(row) = app.inbox_row(&key) {
             bindings.push(sheet(&["m"], if row.unread { "Mark as read" } else { "Mark as unread" }, Action::MarkRead(row.unread)));
         }
-    }
-    if app.inside {
-        bindings.push(sheet(&["⌘ B"], if app.shows_inbox() { "Hide the inbox" } else { "Show the inbox" }, Action::HideInbox));
     }
     if app.notifications_off {
         bindings.push(sheet(&["⌘ ,"], "Turn notifications on", Action::AllowNotifications));
@@ -232,8 +229,20 @@ fn reading(open: &OpenPr) -> Vec<Binding> {
 fn inbox(app: &App) -> Vec<Binding> {
     let mut bindings = Vec::new();
     if let Some(open) = &app.pr {
-        bindings.push(footer(&["enter", "→"], "Open", Action::Open));
+        let enter_label = choices::chosen(app).map(|choice| choice.label(app)).unwrap_or_else(|| "Open".into());
+        bindings.push(footer(&["enter"], enter_label, Action::Open));
         bindings.extend(reviewing(app));
+        if !app.running(&open.key) {
+            bindings.push(sheet(&["i"], "Review with instructions…", Action::Instruct));
+        }
+        if open.review.is_some() {
+            bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
+        }
+        bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+        if open.unchecked() > 0 && !app.checking.contains(&open.key) {
+            let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
+            bindings.push(footer(&["c"], label, Action::CheckFlags));
+        }
         bindings.extend(rows("PR"));
         bindings.extend(reading(open));
     }
@@ -262,20 +271,7 @@ fn findings(app: &App, open: &OpenPr) -> Vec<Binding> {
     if let Some(index) = open.current() {
         return finding_keys(app, open, index);
     }
-    let mut bindings = vec![footer(&["esc", "q", "←"], "Inbox", Action::Back)];
-    bindings.extend(choices::chosen(app).map(|choice| main(&["enter"], choice.label(app), Action::Open)));
-    bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
-    bindings.extend(rows("choice"));
-    bindings.extend(reading(open));
-    if open.unchecked() > 0 && !app.checking.contains(&open.key) {
-        let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
-        bindings.push(footer(&["c"], label, Action::CheckFlags));
-    }
-    if open.review.is_some() {
-        bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
-    }
-    bindings.extend(reviewing(app));
-    bindings
+    inbox(app)
 }
 
 /// What can be done on one finding. The floating pill toolbar holds the primary actions.

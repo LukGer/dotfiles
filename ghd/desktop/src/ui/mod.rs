@@ -35,7 +35,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         (Some(open), Tab::Screens) => screens::view(app, open, &k),
     };
     let detail = col().key("detail").grow(1.0).min_w(0.0).h_full().min_h(0.0).child(bar(app, &k)).child(rule(&k)).child(page.grow(1.0).min_h(0.0));
-    let inbox = app.shows_inbox().then(|| [inbox::view(app, &k), edge(&k)]);
+    let inbox = app.shows_inbox().then(|| [inbox::view(app, &k).grow(1.0).min_w(0.0), edge(&k)]);
     let frame = row().key("frame").w_full().grow(1.0).min_h(0.0).children(inbox.into_iter().flatten()).child(detail);
     let window = col().key("window").w_full().h_full().min_h(0.0).fill(k.c.bg_base).child(frame).child(footer(app, &k));
     #[cfg(debug_assertions)]

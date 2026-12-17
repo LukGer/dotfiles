@@ -5,7 +5,7 @@ use rune_kit::diff::{DiffRowKind, DiffState, DiffView};
 use rune_kit::markdown::MissingImage;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Kit, Menu, MenuItem, Spinner};
 
-use super::{WRONG, act_here, check, chosen_fill, composer, hint, icons, key_cap, label, markdown, option, page, pill_key_cap, pressable, rule, scroller, theme, title_style};
+use super::{WRONG, act_here, check, composer, hint, icons, key_cap, label, markdown, option, page, pill_key_cap, pressable, rule, scroller, theme, title_style};
 use crate::app::{App, OpenPr, Target, short_model};
 use crate::choices::{self, Choice};
 use crate::inbox::age;
@@ -360,23 +360,26 @@ fn choice_list(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
         return col().key("instructions").w_full().gap(8.0).child(models).child(composer(draft, "Instructions for the review", "What should the review look at?", "Review", k));
     }
     let mut list = col().key("choices");
-    let chosen = choices::chosen(app);
+    let primary = choices::chosen(app);
     for (at, choice) in choices::of(app).into_iter().enumerate() {
         if matches!(choice, Choice::Signal(_) | Choice::AllNews) {
             continue;
         }
-        let is_start = choice == Choice::Findings;
-        let name = text(choice.label(app).into_owned()).font(if is_start { k.ty.ui_medium } else { k.ty.ui }).color(k.c.text_base).grow(1.0);
+        let is_primary = primary == Some(choice);
+        let name = text(choice.label(app).into_owned()).font(if is_primary { k.ty.ui_medium } else { k.ty.ui }).color(k.c.text_base).grow(1.0);
         let shortcut = match choice {
             Choice::Post => Some("p"),
             Choice::Reviews => Some("r"),
+            Choice::Instruct => Some("i"),
             Choice::Changes => Some("2"),
             Choice::Chat => Some("t"),
-            _ if chosen == Some(choice) => Some("enter"),
+            Choice::Findings if is_primary => Some("enter"),
+            Choice::Review(0) => Some("r"),
             _ => None,
         };
         let line = choice_row(app, at, choice, k).child(name).children(shortcut.map(|key| key_cap(key, k)));
-        list = list.child(if choice == Choice::Reviews { reviews(app, open, line, k, layer) } else { line });
+        let anchor_menu = choice == Choice::Reviews || (open.review.is_none() && choice == Choice::Review(0));
+        list = list.child(if anchor_menu { reviews(app, open, line, k, layer) } else { line });
     }
     col().w_full().child(list.ml(-8.0).mr(-8.0))
 }
@@ -386,13 +389,16 @@ fn choice_line() -> El {
 }
 
 fn choice_row(app: &App, at: usize, choice: Choice, k: &Kit) -> El {
-    let is_chosen = app.pr.as_ref().is_some_and(OpenPr::is_overview) && choices::chosen(app) == Some(choice);
-    let line = choice_line().key(format!("choice-{at}")).role("button").label(choice.label(app).into_owned()).radius(k.radius.md);
-    let line = line.on_press(move |app: &mut App, tx: &mut Tx| {
-        app.read(0);
-        app.choose(choice, tx);
-    });
-    chosen_fill(line, is_chosen, app.inside, k)
+    choice_line()
+        .key(format!("choice-{at}"))
+        .role("button")
+        .label(choice.label(app).into_owned())
+        .radius(k.radius.md)
+        .hover_fill(k.c.hover)
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            tx.instant();
+            app.choose(choice, tx);
+        })
 }
 
 fn progress(app: &App, open: &OpenPr, k: &Kit) -> El {

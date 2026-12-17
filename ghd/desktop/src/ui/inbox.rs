@@ -1,6 +1,6 @@
-//! The sidebar: the terminal inbox's sections, with unread rows prominent and read rows calm.
+//! The 50% inbox pane: single-line tabular rows matching the terminal inbox's scannable layout.
 use chrono::Utc;
-use rune::{El, TextStyle, Tx, col, el, row, text};
+use rune::{Align, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, Spinner};
 
 use super::{BAR, TRAFFIC_LIGHTS, act_here, check, chosen_fill, key_cap, label, scroller, search_box};
@@ -8,8 +8,6 @@ use crate::app::{App, Group, Item, Loading, row_key};
 use crate::inbox::{SignalTone, age};
 use crate::keys::Action;
 use crate::words::{self, count};
-
-const WIDTH: f32 = 304.0;
 
 pub fn view(app: &App, k: &Kit) -> El {
     let chosen = app.chosen();
@@ -19,7 +17,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .w_full()
         .h(BAR)
         .pl(TRAFFIC_LIGHTS)
-        .pr(12.0)
+        .pr(16.0)
         .gap(8.0)
         .center_y()
         .window_drag()
@@ -32,7 +30,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         head = head.child(Spinner::new().size(12.0).build(k));
     }
 
-    let mut list = col().w_full().px(8.0).pb(16.0);
+    let mut list = col().w_full().px(10.0).pb(16.0);
     if let Loading::Failed(error) = &app.inbox_loading {
         let what = text("The inbox did not refresh").font(k.ty.small).color(k.c.danger.fg).grow(1.0).min_w(0.0).truncate();
         let why = text(words::title(error)).font(k.ty.small).color(k.c.text_faint).max_lines(2).wrap_anywhere().help_when_truncated(error.clone());
@@ -44,11 +42,11 @@ pub fn view(app: &App, k: &Kit) -> El {
     }
     for (group, items) in &groups {
         list = list.child(section_header(*group, items, k));
-        list = list.children(items.iter().map(|item| pr_row(app, *group, item, chosen.as_ref() == Some(&item.key), k)));
+        list = list.children(items.iter().map(|item| pr_row(*group, item, chosen.as_ref() == Some(&item.key), k)));
     }
-    let search = search_box(app, "Find a PR by title, number or author", k).filter(|_| !app.inside);
-    let search = search.map(|input| col().w_full().px(12.0).pb(4.0).child(input));
-    col().key("inbox").w(WIDTH).h_full().min_h(0.0).child(head).children(search).child(scroller("inbox-list", k, list)).children(notifications_off(app, k))
+    let search = search_box(app, "Find a PR by title, number or author", k).filter(|_| !app.in_detail_mode());
+    let search = search.map(|input| col().w_full().px(12.0).pb(6.0).child(input));
+    col().key("inbox").h_full().min_h(0.0).child(head).children(search).child(scroller("inbox-list", k, list)).children(notifications_off(app, k))
 }
 
 fn unread_toggle(unread: usize, active: bool, k: &Kit) -> El {
@@ -80,23 +78,22 @@ fn unread_toggle(unread: usize, active: bool, k: &Kit) -> El {
 
 fn section_header(group: Group, items: &[Item], k: &Kit) -> El {
     let unread = items.iter().filter(|item| item.unread).count();
-    let heading_style = TextStyle { size: 11.0, line_height: 14.0, tracking: 0.5, ..k.ty.small_medium };
-    let mut header = row()
-        .key(format!("{group:?}"))
-        .w_full()
-        .pl(20.0)
-        .pr(8.0)
-        .pt(14.0)
-        .pb(4.0)
-        .center_y()
-        .child(text(group.title().to_uppercase()).font(heading_style).color(k.c.text_faint).grow(1.0).min_w(0.0).truncate());
+    let heading_style = TextStyle { size: 11.0, line_height: 14.0, tracking: 0.6, ..k.ty.small_medium };
     let summary = if unread > 0 && !group.is_active_review() {
         text(format!("{} unread", count(unread))).font(k.ty.small.features("'tnum' 1")).color(k.c.info.fg)
     } else {
         text(count(items.len())).font(k.ty.small.features("'tnum' 1")).color(k.c.text_faint)
     };
-    header = header.child(summary);
-    header
+    row()
+        .key(format!("{group:?}"))
+        .w_full()
+        .pl(24.0)
+        .pr(10.0)
+        .pt(14.0)
+        .pb(4.0)
+        .center_y()
+        .child(text(group.title().to_uppercase()).font(heading_style).color(k.c.text_faint).grow(1.0).min_w(0.0).truncate())
+        .child(summary)
 }
 
 fn empty_state(app: &App, k: &Kit) -> El {
@@ -104,7 +101,7 @@ fn empty_state(app: &App, k: &Kit) -> El {
         let show_all = act_here(app, Action::UnreadOnly, "Show all", k);
         return col()
             .w_full()
-            .px(20.0)
+            .px(24.0)
             .pt(16.0)
             .gap(6.0)
             .child(text("All caught up").font(k.ty.ui_medium).color(k.c.text_base))
@@ -112,15 +109,16 @@ fn empty_state(app: &App, k: &Kit) -> El {
             .children(show_all.map(|btn| row().ml(-8.0).pt(2.0).child(btn)));
     }
     let nothing = if app.search.is_some() { "No PR matches" } else { "Nothing needs you" };
-    text(nothing).font(k.ty.ui).color(k.c.text_muted).px(20.0).pt(12.0)
+    text(nothing).font(k.ty.ui).color(k.c.text_muted).px(24.0).pt(12.0)
 }
 
 fn notifications_off(app: &App, k: &Kit) -> Option<El> {
     let turn_on = app.notifications_off.then(|| act_here(app, Action::AllowNotifications, "Turn on", k))?;
-    Some(row().w_full().pl(20.0).pr(8.0).py(8.0).center_y().child(label("Notifications are off", k).grow(1.0)).children(turn_on))
+    Some(row().w_full().pl(24.0).pr(10.0).py(8.0).center_y().child(label("Notifications are off", k).grow(1.0)).children(turn_on))
 }
 
-fn pr_row(app: &App, group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
+/// One crisp tabular line per PR: status dot, `#number`, `who · signal`, age, title, optional review badge.
+fn pr_row(group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
     let key = item.key.clone();
     let active = item.unread || group.is_active_review();
     let glyph = match group {
@@ -129,7 +127,36 @@ fn pr_row(app: &App, group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
         _ if item.unread => row().size(12.0, 12.0).center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.info.icon)),
         _ => el().size(12.0, 12.0),
     };
-    let title_color = if active {
+
+    let num_style = TextStyle { size: 12.0, line_height: 16.0, ..k.ty.mono };
+    let number = text(format!("#{}", item.key.number))
+        .font(num_style)
+        .color(if chosen { k.c.text_muted } else { k.c.text_faint })
+        .w(58.0)
+        .truncate();
+
+    let signal_color = if active {
+        match item.tone {
+            SignalTone::Danger => k.c.danger.fg,
+            SignalTone::Warning => k.c.warning.fg,
+            SignalTone::Success => k.c.success.fg,
+            SignalTone::Normal => k.c.text_base,
+        }
+    } else if chosen {
+        k.c.text_muted
+    } else {
+        k.c.text_faint
+    };
+    let signal = text(item.label.clone()).font(if active { k.ty.small_medium } else { k.ty.small }).color(signal_color).w(144.0).truncate();
+
+    let age_str = item.at.map(|at| age(at, Utc::now())).unwrap_or_default();
+    let age_el = text(age_str)
+        .font(k.ty.small.features("'tnum' 1"))
+        .color(if chosen { k.c.text_muted } else { k.c.text_faint })
+        .w(30.0)
+        .align(Align::End);
+
+    let title_color = if active || chosen {
         k.c.text_base
     } else if item.covered || item.bot {
         k.c.text_faint
@@ -138,50 +165,44 @@ fn pr_row(app: &App, group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
     };
     let title_font = if active { k.ty.ui_medium } else { k.ty.ui };
     let title = text(item.title.clone()).font(title_font).color(title_color).truncate().grow(1.0).min_w(0.0);
-    let age_el = item.at.map(|at| text(age(at, Utc::now())).font(k.ty.small.features("'tnum' 1")).color(k.c.text_faint));
-    let top = row().w_full().gap(6.0).center_y().child(title).children(age_el);
 
-    let signal_color = if active {
-        match item.tone {
-            SignalTone::Danger => k.c.danger.fg,
-            SignalTone::Warning => k.c.warning.fg,
-            SignalTone::Success => k.c.success.fg,
-            SignalTone::Normal => k.c.text_muted,
-        }
-    } else {
-        k.c.text_faint
-    };
-    let number = format!("#{}", item.key.number);
-    let meta = if item.label.is_empty() { number } else { format!("{number} · {}", item.label) };
-    let mut bottom = row().w_full().gap(6.0).center_y().child(text(meta).font(k.ty.small).color(signal_color).truncate().grow(1.0).min_w(0.0));
-    if let Some(note) = &item.review_note {
-        let note_color = if group == Group::Ready {
+    let badge = item.review_note.as_ref().map(|note| {
+        let fg = if group == Group::Ready {
             k.c.success.fg
         } else if group == Group::Reviewing {
             k.c.text_muted
         } else {
             k.c.text_faint
         };
-        bottom = bottom.child(text(note.clone()).font(k.ty.small).color(note_color).truncate().shrink().max_w(130.0));
-    }
+        row()
+            .h(20.0)
+            .px(6.0)
+            .center_y()
+            .radius(k.radius.sm)
+            .fill(k.c.text_base.alpha(0.06))
+            .child(text(note.clone()).font(k.ty.small).color(fg).truncate().max_w(104.0))
+    });
 
-    let lines = col().grow(1.0).min_w(0.0).gap(1.0).child(top).child(bottom);
     let line = row()
         .key(row_key(&item.key))
         .role("button")
         .label(format!("{} {}", item.key.short(), item.title))
         .w_full()
-        .h(46.0)
+        .h(32.0)
         .pl(6.0)
         .pr(8.0)
-        .gap(6.0)
+        .gap(8.0)
         .center_y()
         .radius(k.radius.md)
         .child(glyph)
-        .child(lines)
+        .child(number)
+        .child(signal)
+        .child(age_el)
+        .child(title)
+        .children(badge)
         .on_press(move |app: &mut App, tx: &mut Tx| {
+            tx.instant();
             app.open(key.clone());
-            app.reveal_choice(tx);
         });
-    chosen_fill(line, chosen, !app.inside, k)
+    chosen_fill(line, chosen, true, k)
 }

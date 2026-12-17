@@ -27,9 +27,10 @@ impl Choice {
         match self {
             Choice::Post => Some(Action::Post),
             Choice::Reviews => Some(Action::Reviews),
+            Choice::Instruct => Some(Action::Instruct),
             Choice::Changes => Some(Action::View(Tab::Changes)),
             Choice::Chat => Some(Action::Chat),
-            Choice::Signal(_) | Choice::AllNews | Choice::Findings | Choice::Review(_) | Choice::Instruct => None,
+            Choice::Signal(_) | Choice::AllNews | Choice::Findings | Choice::Review(_) => None,
         }
     }
 
@@ -52,7 +53,13 @@ impl Choice {
             },
             Choice::Review(model) => format!("Review with {}", short_model(&app.models[model])).into(),
             Choice::Instruct => "Review with instructions…".into(),
-            Choice::Reviews => "Review again, or see past reviews…".into(),
+            Choice::Reviews => {
+                if app.pr.as_ref().is_some_and(|open| open.review.is_some()) {
+                    "Review again, or see past reviews…".into()
+                } else {
+                    "Review…".into()
+                }
+            }
             Choice::Changes => "Read the changes".into(),
             Choice::Chat => "Chat about this PR".into(),
         }

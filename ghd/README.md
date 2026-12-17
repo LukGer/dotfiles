@@ -344,29 +344,28 @@ terminal version. Both read the same inbox and review store, and the window call
 `ghd post` and `ghd review`, so they can run side by side. The first start
 compiles it, with the Rust version pinned in `desktop/mise.toml`.
 
-The inbox stays on the left and the PR it has chosen on the right. `j`/`k` show the
-next PR there, `enter` moves the keys into it and `esc` moves them back. Every action
-has a key, `?` lists the ones that work right now, and `desktop/src/keys.rs` is the
-one table they all come from.
+The home screen is a 50/50 split: the inbox on the left as single-line tabular rows and
+the selected PR's overview on the right. `↑`/`↓` (`j`/`k`) always navigate the inbox
+there; overview actions are direct hotkeys (`enter`, `p`, `r`, `i`, `t`, `2`, `3`, `o`).
+Entering review mode (or `Changes` / `Screens`) hides the inbox automatically for a
+focused full-width view, and `esc` returns to the 50/50 split. `?` lists every active
+key, all defined in `desktop/src/keys.rs`.
 
-`enter` lands on what the PR's most urgent message is about. A review asked of you
-leads to the review choices, a finished review to its first undecided finding, and a
-reply or anything else to that message, where `enter` again opens it on GitHub. A
-message older than your review does not come before its findings.
+`enter` acts on the PR's most urgent message and marks it read: a finished review opens
+its findings walkthrough, a review request opens the review menu, and a reply or other
+signal opens its link on GitHub.
 
 - **Inbox**: matches the terminal inbox's sections (`Reviews ready`, `Reviews running`,
   `Review requests`, `Conversations`, `Reviews on your PRs`, `Your PRs`), with unread rows
-  prominent (blue dot, unread first) and read rows dimmed. `u` toggles unread-only, `r`
-  leads to the review choices, `/` finds a PR, `J`/`K` scroll the PR from here, and
-  `cmd+B` hides the inbox.
-- **Review** (`1`): shows the PR overview beside the inbox (what is new, review card, and
-  PR description). Choosing **Review findings** moves into the step-by-step findings
-  walkthrough with a floating bottom pill toolbar (`←`/`→`, Approve, Skip, Rewrite, Post).
-  Each finding shows its `P` value, category emoji, confirmation badge, title, description,
-  code snippet, and verification/reasoning (open by default). `space`/`a` approves, `x`
-  skips, `e` rewrites, `u` undoes, `v` toggles reasoning, `d` jumps to the changes, and
-  `p` posts. After the last finding, a summary screen lists approved and skipped findings
-  before posting.
+  prominent (blue dot, unread first) and read rows dimmed. `u` toggles unread-only, `/`
+  finds a PR, and `J`/`K` scroll the overview.
+- **Review** (`1`): choosing **Review findings** (`enter`) hides the inbox and enters the
+  step-by-step findings walkthrough with a floating bottom pill toolbar (`←`/`→`, Approve,
+  Skip, Rewrite, Post). Each finding shows its `P` value, Tabler category icon,
+  confirmation badge, title, description, code snippet, and verification/reasoning (open
+  by default). `space`/`a` approves, `x` skips, `e` rewrites, `u` undoes, `v` toggles
+  reasoning, `d` jumps to the changes, and `p` posts. After the last finding, a summary
+  screen lists approved and skipped findings before posting.
 - **Changes** (`2`): one file at a time. `j`/`k` move by line, `J`/`K` by change,
   `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
 - **Screens** (`3`): the repository's `visual-review` captures, before and after.
