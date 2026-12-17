@@ -1,7 +1,7 @@
 use rune::{El, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextArea};
+use rune_kit::{Dialog, Kit, TextArea};
 
-use super::{hint, key_cap, option};
+use super::{button_key_cap, hint, option};
 use crate::app::{App, OpenPr, PostDialog};
 use crate::ghd::Submission;
 use crate::keys::Action;
@@ -11,7 +11,7 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
     let comments = if picks == 1 { "1 comment".to_owned() } else { format!("{picks} comments") };
     let (what, action) = match (dialog.submission, picks) {
         (Submission::Approve, 0) => ("Approves the pull request without inline comments.".to_owned(), "Approve".to_owned()),
-        (Submission::Approve, _) => (format!("Posts {comments} and approves the pull request."), format!("Approve with {comments}")),
+        (Submission::Approve, _) => (format!("Posts {comments} and approves the pull request."), format!("Approve · {picks}")),
         (_, 0) => ("Approve at least one finding to post comments, or switch to Approve.".to_owned(), "Post".to_owned()),
         (_, _) => (format!("Posts {comments} as a review now, or save {} as pending on GitHub.", if picks == 1 { "it" } else { "them" }), format!("Post {comments}")),
     };
@@ -44,39 +44,50 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
 
     let cancel = hint("esc", "Cancel", k).key("cancel").on_press(|app: &mut App| app.posting = None);
     let pending = (picks > 0).then(|| {
-        row()
-            .gap(6.0)
+        let mut btn = row()
+            .key("submit-pending")
+            .role("button")
+            .label("Save as pending review")
+            .h(32.0)
+            .pl(10.0)
+            .pr(6.0)
+            .gap(8.0)
             .center_y()
-            .child(key_cap("⇧ ⌘ enter", k))
-            .child(
-                Button::new("Save pending")
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(dialog.sending)
-                    .on_press(App::post_pending)
-                    .build(k)
-                    .key("submit-pending"),
-            )
+            .radius(k.radius.md)
+            .border(1.0, k.c.border_base)
+            .child(text("Pending").font(k.ty.ui_medium).color(if dialog.sending { k.c.text_faint } else { k.c.text_base }))
+            .child(button_key_cap("⇧ ⌘ enter", false, k));
+        if !dialog.sending {
+            btn = btn.hover_fill(k.c.hover).press_scale(0.97).on_press(App::post_pending);
+        }
+        btn
     });
-    let label = if dialog.sending { "Posting…".to_owned() } else { action };
-    let submit = row()
-        .gap(6.0)
-        .center_y()
-        .child(key_cap("⌘ enter", k))
-        .child(
-            Button::new(label)
-                .variant(ButtonVariant::Contrast)
-                .disabled(dialog.sending || !can_post)
-                .on_press(App::post)
-                .build(k)
-                .key("submit"),
-        );
 
-    let footer = row().w_full().pt(4.0).gap(12.0).center_y().child(cancel).child(el().grow(1.0)).children(pending).child(submit);
+    let label = if dialog.sending { "Posting…".to_owned() } else { action };
+    let enabled = !dialog.sending && can_post;
+    let mut submit = row()
+        .key("submit")
+        .role("button")
+        .label(label.clone())
+        .h(32.0)
+        .pl(12.0)
+        .pr(6.0)
+        .gap(8.0)
+        .center_y()
+        .radius(k.radius.md)
+        .fill(if enabled { k.c.bg_contrast } else { k.c.bg_contrast.alpha(0.35) })
+        .child(text(label).font(k.ty.ui_medium).color(k.c.text_contrast))
+        .child(button_key_cap("⌘ enter", true, k));
+    if enabled {
+        submit = submit.press_scale(0.97).on_press(App::post);
+    }
+
+    let footer = row().w_full().pt(4.0).gap(8.0).center_y().child(cancel).child(el().grow(1.0)).children(pending).child(submit);
     body = body.child(footer);
 
     Dialog::new("post-dialog", format!("Post review to {}", open.key.short()))
         .open(true)
-        .width(560.0)
+        .width(580.0)
         .fit()
         .on_close(|app: &mut App| app.posting = None)
         .child(body)

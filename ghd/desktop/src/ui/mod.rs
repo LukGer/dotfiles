@@ -143,6 +143,12 @@ fn key_cap(key: &'static str, k: &Kit) -> El {
     key_cap_styled(key, k.c.text_base.alpha(0.1), k.c.text_muted, k.radius.sm, k)
 }
 
+/// A keycap styled to sit inside a button (`contrast` for primary dark/light contrast buttons).
+fn button_key_cap(key: &'static str, contrast: bool, k: &Kit) -> El {
+    let (fill, fg) = if contrast { (k.c.text_contrast.alpha(0.18), k.c.text_contrast) } else { (k.c.text_base.alpha(0.1), k.c.text_muted) };
+    key_cap_styled(key, fill, fg, k.radius.sm, k)
+}
+
 /// A rounded keycap that sits concentrically inside a pill button.
 fn pill_key_cap(key: &'static str, contrast: bool, k: &Kit) -> El {
     let (fill, fg) = if contrast { (k.c.text_contrast.alpha(0.18), k.c.text_contrast) } else { (k.c.text_base.alpha(0.1), k.c.text_muted) };
