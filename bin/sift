@@ -1,0 +1,5 @@
+#!/bin/zsh
+#
+# Sift: native macOS PR inbox and review walkthrough for ghd.
+
+exec ${0:A:h}/ghd app "$@"

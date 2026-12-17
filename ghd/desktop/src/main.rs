@@ -27,7 +27,7 @@ fn main() {
         on_key: Some(App::key),
         fonts: ui::theme::FONTS,
         families: ui::theme::FAMILIES,
-        ..AppSpec::new("ghd", (1440.0, 900.0), || App::new(None), ui::view)
+        ..AppSpec::new("Sift", (1440.0, 900.0), || App::new(None), ui::view)
     };
     let app = rune::App::new(spec);
     let handle = app.handle();

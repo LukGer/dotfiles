@@ -3,11 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>ghd</string>
+	<string>Sift</string>
+	<key>CFBundleDisplayName</key>
+	<string>Sift</string>
 	<key>CFBundleIdentifier</key>
-	<string>dotfiles.ghd</string>
+	<string>dotfiles.sift</string>
 	<key>CFBundleExecutable</key>
-	<string>ghd</string>
+	<string>Sift</string>
 	<key>CFBundleIconFile</key>
 	<string>ghd</string>
 	<key>CFBundlePackageType</key>

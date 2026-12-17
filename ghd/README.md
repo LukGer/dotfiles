@@ -336,12 +336,12 @@ copying (`ctrl+y` in history), and message screens all run in Bubble Tea.
 Python handles fetching and posting data. `--json` returns the message and
 the 1-based finding positions that were posted or skipped as duplicates.
 
-## Native window (spike)
+## Sift (native window)
 
-`ghd app [owner/repo#number]` opens the inbox and saved reviews in a native
-window built with [rune](https://github.com/anomalyco/rune), to compare with the
-terminal version. Both read the same inbox and review store, and the window calls
-`ghd post` and `ghd review`, so they can run side by side. The first start
+`sift [owner/repo#number]` (or `ghd app [owner/repo#number]`) opens the inbox and saved
+reviews in **Sift**, a native window built with [rune](https://github.com/anomalyco/rune),
+sharing the same inbox and review store as the terminal version. Both read the same files,
+and Sift calls `ghd post` and `ghd review`, so they can run side by side. The first start
 compiles it, with the Rust version pinned in `desktop/mise.toml`.
 
 The home screen is a 50/50 split: the inbox on the left as single-line tabular rows and
@@ -422,7 +422,7 @@ Set `GHD_BIN` to a stand-in script to try posting without reaching GitHub.
 | `opencode.py`, `test_opencode.py` | render V2 events and verify the plugin |
 | `tui`, `reviewtui/` | menus, pickers, message and review screens: cached Go build, Bubble Tea program with its own `go test` suite |
 | `inbox`, `reviewtui/inbox/` | the PR inbox: which open PRs need you to act, how urgently, and whether you have read what changed; `ghd inbox` shows it, `--json` prints it, and `--watch` streams it to the native window and takes its `read`, `unread` and `reload` commands |
-| `app`, `desktop/` | the native window: cached release build in `~/.cache/ghd/ghd.app`, rune program with its own `cargo test` suite |
+| `app`, `desktop/` | Sift native window (`sift` / `ghd app`): cached release build in `~/.cache/ghd/Sift.app`, rune program with its own `cargo test` suite |
 | `noninteractive.py` | run OpenCode with stdin closed, suppress typing and restore terminal input |
 | `progress.py`, `progress-plugin.ts` | progress events (`<review>.progress`) from the OpenCode plugin and the live progress pane; covered by `test_progress.py` |
 | `view` | open a saved review in the review screen, or print it off a terminal |
