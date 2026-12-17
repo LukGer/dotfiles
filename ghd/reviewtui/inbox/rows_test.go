@@ -68,3 +68,33 @@ func TestBuildOrdersBotsLastThenUnreadThenUrgencyThenRecency(t *testing.T) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 }
+
+func TestHiddenRowsSortLastAndResurfaceOnNewSignal(t *testing.T) {
+	prs := []PR{
+		{Repo: "o/r", Number: 1, Author: ada, CreatedAt: at(5)},
+		{Repo: "o/r", Number: 2, Author: me, Reviews: []Review{review(rabbit, "COMMENTED", 4)}},
+		{Repo: "o/r", Number: 3, Author: bob, CreatedAt: at(1)},
+		{Repo: "o/r", Number: 4, Author: ada, CreatedAt: at(2), ReviewRequests: []ReviewRequest{{Reviewer: "me", At: at(8)}}},
+	}
+	requested := map[string]bool{"o/r#1": true, "o/r#3": true, "o/r#4": true}
+	marks := map[string]Mark{
+		"o/r#1": {Hidden: at(6), Read: at(6)},
+		"o/r#4": {Hidden: at(6), Read: at(6)},
+	}
+	rows := Build(prs, requested, nil, marks, "me")
+
+	var got []int
+	for _, r := range rows {
+		got = append(got, r.PR.Number)
+	}
+	// #4 got re-requested at 8 (after hidden at 6), so it moves back up unread; #1 stays hidden at the bottom.
+	if want := []int{4, 3, 2, 1}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	if rows[0].Hidden || !rows[0].Unread {
+		t.Fatalf("resurfaced row #4 = %+v, want Hidden=false Unread=true", rows[0])
+	}
+	if !rows[3].Hidden || rows[3].Unread {
+		t.Fatalf("hidden row #1 = %+v, want Hidden=true Unread=false", rows[3])
+	}
+}

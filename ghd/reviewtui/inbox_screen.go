@@ -373,6 +373,10 @@ func (m *inboxModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if row != nil {
 				return m, m.toggleRead(row)
 			}
+		case "h":
+			if row != nil {
+				return m, m.toggleHidden(row)
+			}
 		case "M":
 			var reads []tea.Cmd
 			for i := range m.rows {
@@ -495,11 +499,54 @@ func (m *inboxModel) toggleRead(row *inbox.Row) tea.Cmd {
 	if row.Unread {
 		return m.markRead(row)
 	}
+	selected := *row
 	if err := inbox.MarkUnread(m.marksPath, row, m.now()); err != nil {
 		m.status = bad.Render(err.Error())
 	}
-	m.preview()
+	m.restoreSelection(&selected)
 	return nil
+}
+
+func (m *inboxModel) toggleHidden(row *inbox.Row) tea.Cmd {
+	if row.Hidden {
+		selected := *row
+		if err := inbox.MarkUnhidden(m.marksPath, row); err != nil {
+			m.status = bad.Render(err.Error())
+		}
+		m.save()
+		m.restoreSelection(&selected)
+		return nil
+	}
+	wasUnread := row.Unread
+	shown := m.visible()
+	var next *inbox.Row
+	for i, item := range shown {
+		if &m.rows[item.index] == row {
+			if i+1 < len(shown) {
+				candidate := m.rows[shown[i+1].index]
+				next = &candidate
+			} else if i > 0 {
+				candidate := m.rows[shown[i-1].index]
+				next = &candidate
+			}
+			break
+		}
+	}
+	if err := inbox.MarkHidden(m.marksPath, row, m.now()); err != nil {
+		m.status = bad.Render(err.Error())
+	}
+	m.save()
+	m.restoreSelection(next)
+	if !wasUnread {
+		return nil
+	}
+	gh, hidden := m.gh, *row
+	return func() tea.Msg {
+		if err := inbox.ReadOnGitHub(gh, hidden); err != nil {
+			return inboxDoneMsg{err: err}
+		}
+		return nil
+	}
 }
 
 func (m *inboxModel) approvalKey(msg tea.KeyMsg) tea.Cmd {
@@ -594,6 +641,7 @@ func (m *inboxModel) signalLine(s inbox.Signal) string {
 const inboxHelp = `enter    act on the top signal and mark read
 ⇧↑ / ⇧↓  previous / next unread PR
 m / M    toggle read / mark every PR read
+h        hide / unhide PR (sort to bottom)
 v        approve with a message
 f        review menu
 ctrl+g   Opus review

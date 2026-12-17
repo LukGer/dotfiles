@@ -484,6 +484,9 @@ fn about(app: &App, open: &OpenPr, k: &Kit) -> El {
     if pr.is_some_and(|pr| pr.mergeable == "CONFLICTING") {
         line = line.child(part("Conflicts", k.c.danger.fg));
     }
+    if app.inbox_row(&open.key).is_some_and(|row| row.hidden) {
+        line = line.child(part("Hidden", k.c.text_faint));
+    }
     if app.checking.contains(&open.key) {
         line = line.child(Spinner::new().size(12.0).build(k)).child(part("Checking your flags", k.c.text_muted));
     }

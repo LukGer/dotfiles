@@ -16,11 +16,13 @@ import (
 const (
 	readyReviewSection   = -1
 	runningReviewSection = 0
+	hiddenSection        = 5
 )
 
 var sectionTitles = map[int]string{
 	readyReviewSection: "Reviews ready", runningReviewSection: "Reviews running",
 	1: "Review requests", 2: "Conversations", 3: "Reviews on your PRs", 4: "Your PRs",
+	hiddenSection: "Hidden",
 }
 
 // listEntry is one line of the list, grouped in sections by tier; row is the index into visible(), or -1
@@ -43,6 +45,8 @@ func (m *inboxModel) section(r *inbox.Row) int {
 		return readyReviewSection
 	case ok && review.active():
 		return runningReviewSection
+	case r.Hidden:
+		return hiddenSection
 	default:
 		return r.Signals[0].Kind.Tier()
 	}

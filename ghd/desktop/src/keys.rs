@@ -26,6 +26,7 @@ pub enum Action {
     Chat,
     MarkRead(bool),
     ReadAll,
+    Hide(bool),
     UnreadOnly,
     ScrollDown,
     ScrollUp,
@@ -200,7 +201,9 @@ pub fn everywhere(app: &App) -> Vec<Binding> {
         }));
         bindings.push(sheet(&["o"], "Open on GitHub", Action::GitHub));
         if let Some(row) = app.inbox_row(&key) {
-            bindings.push(sheet(&["m"], if row.unread { "Mark as read" } else { "Mark as unread" }, Action::MarkRead(row.unread)));
+            if !row.hidden {
+                bindings.push(sheet(&["m"], if row.unread { "Mark as read" } else { "Mark as unread" }, Action::MarkRead(row.unread)));
+            }
         }
     }
     if app.notifications_off {
@@ -252,6 +255,9 @@ fn inbox(app: &App) -> Vec<Binding> {
         if open.unchecked() > 0 && !app.checking.contains(&open.key) {
             let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
             bindings.push(footer(&["c"], label, Action::CheckFlags));
+        }
+        if let Some(row) = app.inbox_row(&open.key) {
+            bindings.push(footer(&["h"], if row.hidden { "Unhide" } else { "Hide" }, Action::Hide(!row.hidden)));
         }
         bindings.extend(rows("PR"));
         bindings.extend(reading(open));

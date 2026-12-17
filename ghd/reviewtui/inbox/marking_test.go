@@ -43,6 +43,28 @@ func TestMarkReadAndUnread(t *testing.T) {
 			if again := Build([]PR{row.PR}, map[string]bool{"o/r#1": true}, nil, marks, "me"); !row.Unread || !again[0].Unread {
 				t.Fatal("unread mark did not survive a rebuild")
 			}
+
+			if err := MarkHidden(path, &row, at(4)); err != nil {
+				t.Fatal(err)
+			}
+			marks, _ = LoadMarks(path)
+			if again := Build([]PR{row.PR}, map[string]bool{"o/r#1": true}, nil, marks, "me"); !row.Hidden || row.Unread || !again[0].Hidden || again[0].Unread {
+				t.Fatalf("hidden mark did not survive a rebuild: row=%+v again=%+v", row, again[0])
+			}
+			// A newer signal after hiding resurfaces the PR as unread.
+			withReply := row.PR
+			withReply.Threads = []Thread{{Comments: []Comment{said(me, 2, "q"), said(bob, 5, "ping")}}}
+			if again := Build([]PR{withReply}, map[string]bool{"o/r#1": true}, nil, marks, "me"); again[0].Hidden || !again[0].Unread {
+				t.Fatalf("new signal did not resurface hidden row: %+v", again[0])
+			}
+
+			if err := MarkUnhidden(path, &row); err != nil {
+				t.Fatal(err)
+			}
+			marks, _ = LoadMarks(path)
+			if again := Build([]PR{row.PR}, map[string]bool{"o/r#1": true}, nil, marks, "me"); row.Hidden || again[0].Hidden {
+				t.Fatalf("unhide did not survive a rebuild: row=%+v again=%+v", row, again[0])
+			}
 		})
 	}
 }
@@ -73,6 +95,7 @@ func TestAlerts(t *testing.T) {
 		{"a bot review under an old mention stays quiet", readAt(row(3, true, Mention, 1), 2, Signal{Kind: BotReview, At: at(3)}), ""},
 		{"failing checks under an old mention stay quiet", readAt(row(3, true, Mention, 1), 2, Signal{Kind: ChecksFailing, At: at(3)}), ""},
 		{"a new review under an old mention alerts as the review", readAt(row(3, true, Mention, 1), 2, Signal{Kind: Commented, At: at(3)}), "commented"},
+		{"a hidden row stays quiet", func() Row { r := row(3, false, Requested, 5); r.Hidden = true; return r }(), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got string

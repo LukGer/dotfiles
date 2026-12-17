@@ -50,7 +50,7 @@ func watchInbox() error {
 }
 
 // run writes the rows whenever they change, until commands ends. It takes
-// "reload", "read <key>...", and "unread <key>...", one per line.
+// "reload", "read <key>...", "unread <key>...", "hide <key>...", and "unhide <key>...", one per line.
 func (w *inboxWatch) run(commands io.Reader, ticks <-chan time.Time) error {
 	lines := make(chan string)
 	go func() {
@@ -136,6 +136,14 @@ func (w *inboxWatch) command(words []string) error {
 			marked = append(marked, *row)
 		case "unread":
 			errs = append(errs, inbox.MarkUnread(w.marksPath, row, w.now()))
+		case "hide":
+			wasUnread := row.Unread
+			errs = append(errs, inbox.MarkHidden(w.marksPath, row, w.now()))
+			if wasUnread {
+				marked = append(marked, *row)
+			}
+		case "unhide":
+			errs = append(errs, inbox.MarkUnhidden(w.marksPath, row))
 		default:
 			return w.write(nil, fmt.Errorf("unknown inbox command %q", words[0]))
 		}

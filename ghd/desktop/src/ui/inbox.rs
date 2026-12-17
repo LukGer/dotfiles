@@ -3,7 +3,7 @@ use chrono::Utc;
 use rune::{Align, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, Spinner};
 
-use super::{BAR, TRAFFIC_LIGHTS, act_here, check, chosen_fill, key_cap, label, scroller, search_box};
+use super::{BAR, TRAFFIC_LIGHTS, act_here, check, chosen_fill, icons, key_cap, label, scroller, search_box};
 use crate::app::{App, Group, Item, Loading, row_key};
 use crate::inbox::{SignalTone, age};
 use crate::keys::Action;
@@ -42,7 +42,7 @@ pub fn view(app: &App, k: &Kit) -> El {
     }
     for (group, items) in &groups {
         list = list.child(section_header(*group, items, k));
-        list = list.children(items.iter().map(|item| pr_row(*group, item, chosen.as_ref() == Some(&item.key), k)));
+        list = list.children(items.iter().map(|item| pr_row(*group, item, chosen.as_ref() == Some(&item.key), app.hovered_row.as_ref() == Some(&item.key), k)));
     }
     let search = search_box(app, "Find a PR by title, number or author", k).filter(|_| !app.in_detail_mode());
     let search = search.map(|input| col().w_full().px(12.0).pb(6.0).child(input));
@@ -117,9 +117,10 @@ fn notifications_off(app: &App, k: &Kit) -> Option<El> {
     Some(row().w_full().pl(24.0).pr(10.0).py(8.0).center_y().child(label("Notifications are off", k).grow(1.0)).children(turn_on))
 }
 
-/// One crisp tabular line per PR: status dot, `#number`, `who · signal`, age, title, optional review badge.
-fn pr_row(group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
+/// One crisp tabular line per PR: status dot, `#number`, `who · signal`, age, title, optional review badge, and quick hide/unhide button.
+fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El {
     let key = item.key.clone();
+    let hover_key = item.key.clone();
     let active = item.unread || group.is_active_review();
     let glyph = match group {
         Group::Reviewing => row().size(12.0, 12.0).center().child(Spinner::new().size(11.0).build(k)),
@@ -158,7 +159,7 @@ fn pr_row(group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
 
     let title_color = if active || chosen {
         k.c.text_base
-    } else if item.covered || item.bot {
+    } else if item.hidden || item.covered || item.bot {
         k.c.text_faint
     } else {
         k.c.text_muted
@@ -183,6 +184,28 @@ fn pr_row(group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
             .child(text(note.clone()).font(k.ty.small).color(fg).truncate().max_w(104.0))
     });
 
+    let hide_btn = (chosen || hovered).then(|| {
+        let btn_key = item.key.clone();
+        let hide = !item.hidden;
+        let label_text = if hide { "Hide PR" } else { "Unhide PR" };
+        let glyph = if hide { &icons::EYE_OFF } else { &icons::EYE };
+        row()
+            .key(format!("hide-{}", row_key(&item.key)))
+            .role("button")
+            .label(label_text)
+            .help(if hide { "Move to Hidden (h)" } else { "Restore to inbox (h)" })
+            .size(24.0, 24.0)
+            .center()
+            .radius(k.radius.sm)
+            .hover_fill(k.c.text_base.alpha(0.08))
+            .press_scale(0.95)
+            .child(icons::draw(glyph, 14.0, k.c.text_muted))
+            .on_press(move |app: &mut App, tx: &mut Tx| {
+                tx.instant();
+                app.set_hidden(&btn_key, hide);
+            })
+    });
+
     let line = row()
         .key(row_key(&item.key))
         .role("button")
@@ -200,6 +223,15 @@ fn pr_row(group: Group, item: &Item, chosen: bool, k: &Kit) -> El {
         .child(age_el)
         .child(title)
         .children(badge)
+        .children(hide_btn)
+        .on_hover_change(move |app: &mut App, inside, tx: &mut Tx| {
+            tx.instant();
+            if inside {
+                app.hovered_row = Some(hover_key.clone());
+            } else if app.hovered_row.as_ref() == Some(&hover_key) {
+                app.hovered_row = None;
+            }
+        })
         .on_press(move |app: &mut App, tx: &mut Tx| {
             tx.instant();
             app.open(key.clone());

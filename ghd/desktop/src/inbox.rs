@@ -15,6 +15,8 @@ pub struct Row {
     #[serde(default)]
     pub unread: bool,
     #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
     pub last_read: Option<DateTime<Utc>>,
 }
 

@@ -128,6 +128,7 @@ pub enum Group {
     Conversation,
     OnYours,
     YoursToMove,
+    Hidden,
 }
 
 impl Group {
@@ -139,6 +140,7 @@ impl Group {
             Group::Conversation => "Conversations",
             Group::OnYours => "Reviews on your PRs",
             Group::YoursToMove => "Your PRs",
+            Group::Hidden => "Hidden",
         }
     }
 
@@ -157,6 +159,7 @@ pub struct Item {
     pub review_note: Option<String>,
     pub at: Option<DateTime<Utc>>,
     pub unread: bool,
+    pub hidden: bool,
     pub covered: bool,
     pub bot: bool,
     pub tone: SignalTone,
@@ -181,6 +184,8 @@ pub struct App {
     inbox_commands: Option<ChildStdin>,
     /// Show only unread PRs (plus active/ready reviews), matching the terminal inbox's `u`.
     pub unread_only: bool,
+    /// The inbox row currently under the pointer, for revealing quick row actions.
+    pub hovered_row: Option<PrKey>,
     /// What the reader looks for: a PR in the inbox, a file in the changes.
     pub search: Option<TextEdit>,
     pub key_sheet: bool,
@@ -220,6 +225,7 @@ impl App {
             inbox_loading: Loading::Ready,
             inbox_commands: None,
             unread_only: false,
+            hovered_row: None,
             search: None,
             key_sheet: false,
             pr: None,
@@ -375,10 +381,44 @@ impl App {
         let mut ids = Vec::new();
         for row in self.inbox.iter_mut().filter(|row| row.unread == read && which(row)) {
             row.unread = !read;
+            if !read {
+                row.hidden = false;
+            }
             ids.push(row.key().id());
         }
         if !ids.is_empty() {
             self.tell_inbox(&format!("{} {}", if read { "read" } else { "unread" }, ids.join(" ")));
+        }
+    }
+
+    /// Moves a PR to the Hidden section at the bottom of the inbox, or restores it.
+    pub fn set_hidden(&mut self, key: &PrKey, hidden: bool) {
+        if self.inbox.iter().find(|row| row.key() == *key).is_none_or(|row| row.hidden == hidden) {
+            return;
+        }
+        let next_selection = if hidden && self.chosen().as_ref() == Some(key) {
+            let keys = self.shown_keys();
+            let at = keys.iter().position(|k| k == key);
+            let remaining: Vec<PrKey> = keys.into_iter().filter(|k| k != key).collect();
+            at.and_then(|i| remaining.get(i).or_else(|| remaining.last()).cloned())
+        } else {
+            None
+        };
+        if let Some(row) = self.inbox.iter_mut().find(|row| row.key() == *key) {
+            row.hidden = hidden;
+            if hidden {
+                row.unread = false;
+            }
+        }
+        if hidden {
+            self.ready_reviews.remove(key);
+        }
+        if self.hovered_row.as_ref() == Some(key) {
+            self.hovered_row = None;
+        }
+        self.tell_inbox(&format!("{} {}", if hidden { "hide" } else { "unhide" }, key.id()));
+        if let Some(next) = next_selection {
+            self.show(next);
         }
     }
 
@@ -432,6 +472,8 @@ impl App {
                 Group::Ready
             } else if self.running(&key) {
                 Group::Reviewing
+            } else if row.hidden {
+                Group::Hidden
             } else {
                 match row.section() {
                     Section::Review => Group::ToReview,
@@ -456,6 +498,7 @@ impl App {
                 review_note,
                 at: row.signals.first().and_then(|signal| signal.at),
                 unread: row.unread,
+                hidden: row.hidden,
                 covered: row.is_covered(),
                 bot: row.is_bot(),
                 tone: row.tone(),
@@ -1064,6 +1107,14 @@ impl App {
                 self.mark(read, |row| Some(row.key()) == chosen);
             }
             Action::ReadAll => self.mark(true, |_| true),
+            Action::Hide(hidden) => {
+                if let Some(key) = self.chosen() {
+                    self.set_hidden(&key, hidden);
+                    if !hidden {
+                        tx.scroll_into_view(row_key(&key));
+                    }
+                }
+            }
             Action::UnreadOnly => {
                 self.unread_only = !self.unread_only;
                 let keys = self.shown_keys();
@@ -1830,5 +1881,35 @@ mod tests {
         assert_eq!(post_summary(&key, Submission::Comment, &posted), "Posted 2 comments to unity #15543. (1 already on GitHub)");
         assert_eq!(post_summary(&key, Submission::Pending, &ghd::Posted { posted: vec![1], ..Default::default() }), "Added 1 comment to your pending review on unity #15543.");
         assert_eq!(post_summary(&key, Submission::Approve, &ghd::Posted::default()), "Approved unity #15543.");
+    }
+
+    #[test]
+    fn hiding_a_pr_sorts_it_to_bottom_marks_it_read_and_advances_selection() {
+        let mut app = inbox_of(3);
+        app.inbox[2].signals[0] = serde_json::from_str(r#"{"kind":"reply"}"#).unwrap();
+        // Order: Review requests [#1, #2], Conversations [#3]. Selected: #1.
+        let mut tx = Tx::default();
+        app.run(Action::Hide(true), &mut tx);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 2);
+        assert!(app.inbox[0].hidden && !app.inbox[0].unread);
+        let groups: Vec<(Group, Vec<u64>)> = app.groups().into_iter().map(|(g, items)| (g, items.into_iter().map(|i| i.key.number).collect())).collect();
+        assert_eq!(groups, vec![(Group::ToReview, vec![2]), (Group::Conversation, vec![3]), (Group::Hidden, vec![1])]);
+
+        // Hiding a non-selected PR leaves selection untouched.
+        app.set_hidden(&PrKey::new("o/r", 3), true);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 2);
+
+        // Unread-only excludes hidden PRs.
+        app.run(Action::UnreadOnly, &mut tx);
+        assert_eq!(app.shown_keys(), vec![PrKey::new("o/r", 2)]);
+        app.run(Action::UnreadOnly, &mut tx);
+
+        // Unhiding restores the PR to its original section.
+        app.show(PrKey::new("o/r", 1));
+        app.run(Action::Hide(false), &mut tx);
+        assert!(!app.inbox[0].hidden);
+        assert_eq!(app.pr.as_ref().unwrap().key.number, 1);
+        let groups: Vec<(Group, Vec<u64>)> = app.groups().into_iter().map(|(g, items)| (g, items.into_iter().map(|i| i.key.number).collect())).collect();
+        assert_eq!(groups, vec![(Group::ToReview, vec![2, 1]), (Group::Hidden, vec![3])]);
     }
 }

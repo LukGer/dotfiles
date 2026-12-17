@@ -27,6 +27,7 @@ func TestInboxWatch(t *testing.T) {
 		loads    [][]inbox.Row
 		alerts   []string // per line
 		unread   []bool   // of the first row, per line
+		hidden   []bool   // of the first row, per line
 		patched  string
 	}{
 		{name: "the first rows are no news", loads: [][]inbox.Row{{row(1, 0, "")}}, alerts: []string{""}, unread: []bool{true}},
@@ -41,6 +42,10 @@ func TestInboxWatch(t *testing.T) {
 		{
 			name: "unread stays local", commands: "read o/r#1\nunread o/r#1\n", loads: [][]inbox.Row{{row(1, 0, "")}},
 			alerts: []string{"", "", ""}, unread: []bool{true, false, true},
+		},
+		{
+			name: "hide marks read on GitHub and unhide restores locally", commands: "hide o/r#1\nunhide o/r#1\n", loads: [][]inbox.Row{{row(1, 0, "88")}},
+			alerts: []string{"", "", ""}, unread: []bool{true, false, false}, hidden: []bool{false, true, false}, patched: "notifications/threads/88",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -78,6 +83,9 @@ func TestInboxWatch(t *testing.T) {
 				}
 				if update.Rows[0].Unread != test.unread[i] {
 					t.Errorf("update %d unread = %v", i, update.Rows[0].Unread)
+				}
+				if i < len(test.hidden) && update.Rows[0].Hidden != test.hidden[i] {
+					t.Errorf("update %d hidden = %v, want %v", i, update.Rows[0].Hidden, test.hidden[i])
 				}
 			}
 			if got := strings.Join(patched, ","); got != test.patched {

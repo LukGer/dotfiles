@@ -65,6 +65,7 @@ refreshes when they did, or after five minutes for CI and merge state.
 | `shift+↑` / `shift+↓` | Jump to the previous / next unread PR |
 | `enter` | Act on the most urgent signal and mark the PR read: a running or finished review opens its window, a review asked of you opens the review menu, a reply opens its thread, anything else the PR on GitHub |
 | `m` / `M` | Toggle read on this PR / mark every PR read |
+| `h` | Hide / unhide this PR (sorts to `Hidden` at bottom and marks read; resurfaces on any newer signal) |
 | `v` | Approve with a message |
 | `f` | Menu: review models (then instructions, then the review starts in the background), past reviews of this PR, post, chat |
 | `ctrl+g` / `ctrl+t` | Start an Opus (Claude Code) / GPT-6.2 Sol high review (both through OpenCode) in the background |
@@ -356,9 +357,9 @@ its findings walkthrough, a review request opens the review menu, and a reply or
 signal opens its link on GitHub.
 
 - **Inbox**: matches the terminal inbox's sections (`Reviews ready`, `Reviews running`,
-  `Review requests`, `Conversations`, `Reviews on your PRs`, `Your PRs`), with unread rows
+  `Review requests`, `Conversations`, `Reviews on your PRs`, `Your PRs`, `Hidden`), with unread rows
   prominent (blue dot, unread first) and read rows dimmed. `shift+↑`/`shift+↓` jump to the
-  previous/next unread PR, `u` toggles unread-only, `/` finds a PR, and `J`/`K` scroll the
+  previous/next unread PR, `h` (or the row's eye button) hides/unhides a PR to the bottom, `u` toggles unread-only, `/` finds a PR, and `J`/`K` scroll the
   overview.
 - **Review** (`1`): choosing **Review findings** (`enter`) hides the inbox and enters the
   step-by-step findings walkthrough with a floating bottom pill toolbar (`←`/`→`, Approve,

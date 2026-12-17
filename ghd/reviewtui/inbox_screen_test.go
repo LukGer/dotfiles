@@ -351,6 +351,47 @@ func TestInboxMarkKeys(t *testing.T) {
 	}
 }
 
+func TestInboxHideKeySortsRowToBottomAndRestores(t *testing.T) {
+	rows := []inbox.Row{
+		inboxRow(1, true, inbox.Signal{Kind: inbox.Requested, Who: "ada", At: inboxNow.Add(-2 * time.Hour)}),
+		inboxRow(2, true, inbox.Signal{Kind: inbox.Reply, Who: "bob", At: inboxNow.Add(-5 * time.Minute), Count: 3}),
+		inboxRow(3, false, inbox.Signal{Kind: inbox.Conflict}),
+	}
+	rows[0].ThreadID = "99"
+	m, r := newActingInbox(t, rows)
+	settle(m, runes("h"))
+	if !m.rows[0].Hidden || m.rows[0].Unread {
+		t.Fatalf("after hide: %+v", m.rows[0])
+	}
+	if got := m.selected().PR.Number; got != 2 {
+		t.Fatalf("cursor on #%d after hiding #1, want #2", got)
+	}
+	if want := []string{"gh api -X PATCH notifications/threads/99"}; !slices.Equal(r.calls, want) {
+		t.Fatalf("calls %q", r.calls)
+	}
+	view := ansi.Strip(m.View())
+	for _, pair := range [][2]string{{"CONVERSATIONS", "HIDDEN"}, {"YOUR PRS", "HIDDEN"}, {"HIDDEN", "#1 "}} {
+		a, b := strings.Index(view, pair[0]), strings.Index(view, pair[1])
+		if a < 0 || b < 0 || a > b {
+			t.Fatalf("expected %q before %q:\n%s", pair[0], pair[1], view)
+		}
+	}
+	// Navigate to hidden row #1 and unhide it.
+	for m.selected().PR.Number != 1 {
+		keys(m, "down")
+	}
+	settle(m, runes("h"))
+	if m.rows[0].Hidden {
+		t.Fatal("second h left the row hidden")
+	}
+	if got := m.selected().PR.Number; got != 1 {
+		t.Fatalf("cursor on #%d after unhiding #1, want #1", got)
+	}
+	if view := ansi.Strip(m.View()); strings.Contains(view, "HIDDEN") {
+		t.Fatalf("HIDDEN section still shown:\n%s", view)
+	}
+}
+
 func TestInboxApproveWithAMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
