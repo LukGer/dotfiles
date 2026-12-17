@@ -1,0 +1,93 @@
+{
+ "headline": "x",
+ "rows": [
+  {
+   "num": "V1",
+   "screen": "Products › Quantity",
+   "state": "Filled",
+   "viewport": null,
+   "verdict": "changed",
+   "note": null,
+   "before": {
+    "src": "desk.png"
+   },
+   "after": {
+    "src": "desk.png"
+   }
+  },
+  {
+   "num": "V2",
+   "screen": "Parking Operations › Product Quantity › Relocation dialog",
+   "state": "Relocation set up on After 1PM with three inherited offerings, confirmation failed",
+   "viewport": "mobile",
+   "verdict": "not-handled",
+   "note": "Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. Long note. ",
+   "before": {
+    "src": "wide.png"
+   },
+   "after": {
+    "src": "tall.png"
+   }
+  },
+  {
+   "num": "V3",
+   "screen": "Parking Operations › Product Quantity › Relocation dialog",
+   "state": "Tiny",
+   "viewport": null,
+   "verdict": "needs-work",
+   "note": null,
+   "before": null,
+   "after": {
+    "src": "tiny.png"
+   }
+  },
+  {
+   "num": "V4",
+   "screen": "Dark",
+   "state": "Black",
+   "viewport": null,
+   "verdict": "new",
+   "note": null,
+   "before": null,
+   "after": {
+    "src": "black.png"
+   }
+  },
+  {
+   "num": "V5",
+   "screen": "Gone",
+   "state": "File missing",
+   "viewport": null,
+   "verdict": "shown",
+   "note": null,
+   "before": {
+    "src": "gone.png"
+   },
+   "after": {
+    "src": "desk.png"
+   }
+  },
+  {
+   "num": "V6",
+   "screen": "Gone",
+   "state": "No picture",
+   "viewport": null,
+   "verdict": "not-applicable",
+   "note": "https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald",
+   "before": null,
+   "after": null
+  },
+  {
+   "num": "V7",
+   "screen": "Benachrichtigungseinstellungen-Organisationsadministratorinnen",
+   "state": "Rückerstattungsbestätigungseinstellungen",
+   "viewport": null,
+   "verdict": "unchanged",
+   "note": null,
+   "before": null,
+   "after": {
+    "src": "desk.png"
+   }
+  }
+ ]
+}

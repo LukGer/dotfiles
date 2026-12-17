@@ -74,7 +74,7 @@ func TestInboxDescribesEachSignal(t *testing.T) {
 		{inbox.Signal{Kind: inbox.Conflict}, "Merge conflict"},
 		{inbox.Signal{Kind: inbox.BotReview, Who: "coderabbitai"}, "coderabbitai reviewed"},
 	} {
-		if got := describe(tc.signal); got != tc.want {
+		if got := tc.signal.Text(); got != tc.want {
 			t.Errorf("%v: %q, want %q", tc.signal.Kind, got, tc.want)
 		}
 	}

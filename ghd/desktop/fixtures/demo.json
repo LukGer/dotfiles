@@ -1,0 +1,118 @@
+{
+ "rows": [
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 7,
+    "Title": "Show invoice totals",
+    "Body": "Adds the total under the invoice table.\n\n- Sums paid items\n- Formats the amount",
+    "Branch": "topic-7",
+    "Author": "ada"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "ada",
+     "at": "ago:90",
+     "url": "",
+     "text": "ada asked for your review"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 8,
+    "Title": "Fix the date picker",
+    "Body": "Closes on escape.",
+    "Branch": "topic-8",
+    "Author": "grace"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "grace",
+     "at": "ago:300",
+     "url": "",
+     "text": "grace asked for your review"
+    }
+   ],
+   "unread": false,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 9,
+    "Title": "Add a search box",
+    "Body": "Searches by name.",
+    "Branch": "topic-9",
+    "Author": "alan"
+   },
+   "signals": [
+    {
+     "kind": "reply",
+     "who": "alan",
+     "at": "ago:20",
+     "url": "https://example.com/t",
+     "text": "alan replied in your thread"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  }
+ ],
+ "reviews": [
+  {
+   "meta": {
+    "repo": "RideAmigosCorp/unity",
+    "pr": 7,
+    "title": "",
+    "model": "claude-agent/opus#high",
+    "at": "2026-12-16 10:55",
+    "tool": "opencode"
+   },
+   "findings": {
+    "tldr": "Adds invoice totals. The maths is right for paid items.",
+    "findings": [
+     {
+      "file": "src/billing/total.ts",
+      "line": 3,
+      "category": "bug",
+      "severity": "P1",
+      "title": "The total ignores refunds",
+      "comment": "The total ignores refunds, so the footer shows more than was paid. Subtract refunded line items before returning the sum.",
+      "detail": "Callers in `InvoiceFooter.tsx` pass both `paid` and `refunded` items from the ledger. Because `filter` only checks `item.paid`, refunded entries that still carry `paid: true` are added instead of subtracted.",
+      "verification": [
+       {
+        "model": "claude-agent/haiku",
+        "verdict": "confirmed",
+        "reason": "Checked src/billing/ledger.ts:44 — refunded items keep paid=true and set refunded=true."
+       }
+      ]
+     },
+     {
+      "file": "src/billing/total.ts",
+      "line": 4,
+      "category": "quality",
+      "severity": "P3",
+      "title": "The amount has no currency",
+      "comment": "Format the returned number with the invoice currency rather than returning a bare float.",
+      "detail": "Multi-currency invoices exist for EU customers; returning a bare number forces every caller to remember the currency unit.",
+      "verification": [
+       {
+        "model": "claude-agent/haiku",
+        "verdict": "uncertain",
+        "reason": "Could not confirm whether all callers expect a formatted string or a raw number."
+       }
+      ]
+     }
+    ]
+   },
+   "description": "",
+   "diff": "diff --git a/src/billing/total.ts b/src/billing/total.ts\n--- a/src/billing/total.ts\n+++ b/src/billing/total.ts\n@@ -1,4 +1,5 @@\n export function total(items: Item[]) {\n-  return items.length;\n+  const paid = items.filter((item) => item.paid);\n+  return paid.reduce((sum, item) => sum + item.price, 0);\n }\n // end\n"
+  }
+ ]
+}

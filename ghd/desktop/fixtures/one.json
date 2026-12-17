@@ -1,0 +1,52 @@
+{
+ "rows": [
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 7,
+    "Title": "Fix a typo",
+    "Body": "One word.",
+    "Branch": "topic-7",
+    "Author": "ada"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "ada",
+     "at": "ago:1",
+     "url": "",
+     "text": "ada asked for your review"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  }
+ ],
+ "reviews": [
+  {
+   "meta": {
+    "repo": "RideAmigosCorp/unity",
+    "pr": 7,
+    "title": "",
+    "model": "claude-agent/opus#high",
+    "at": "2026-12-16 10:55",
+    "tool": "opencode"
+   },
+   "findings": {
+    "tldr": "One word.",
+    "findings": [
+     {
+      "file": "src/billing/total.ts",
+      "line": 3,
+      "category": "bug",
+      "severity": "P2",
+      "title": "A typo",
+      "comment": "The total ignores refunds, so the footer shows more than was paid."
+     }
+    ]
+   },
+   "description": "",
+   "diff": "diff --git a/src/billing/total.ts b/src/billing/total.ts\n--- a/src/billing/total.ts\n+++ b/src/billing/total.ts\n@@ -1,4 +1,5 @@\n export function total(items: Item[]) {\n-  return items.length;\n+  const paid = items.filter((item) => item.paid);\n+  return paid.reduce((sum, item) => sum + item.price, 0);\n }\n // end\n"
+  }
+ ]
+}

@@ -78,6 +78,44 @@ type Signal struct {
 	Count int       `json:"count,omitempty"`
 }
 
+// MarshalJSON adds the signal's text, for screens that do not know the kinds.
+func (s Signal) MarshalJSON() ([]byte, error) {
+	type fields Signal
+	return json.Marshal(struct {
+		fields
+		Text string `json:"text"`
+	}{fields(s), s.Text()})
+}
+
+// Text says what happened, in a sentence.
+func (s Signal) Text() string {
+	switch s.Kind {
+	case Requested:
+		return s.Who + " asked for your review"
+	case RequestedReviewed:
+		return s.Who + " asked for your review; others already reviewed"
+	case RequestedApproved:
+		return s.Who + " asked for your review; already approved"
+	case Reply:
+		if s.Count > 1 {
+			return fmt.Sprintf("%s replied in %d threads", s.Who, s.Count)
+		}
+		return s.Who + " replied in your thread"
+	case Mention:
+		return s.Who + " mentioned you"
+	case ChangesRequested:
+		return s.Who + " requested changes"
+	case Approved:
+		return s.Who + " approved"
+	case Commented:
+		return s.Who + " commented"
+	case BotReview:
+		return s.Who + " reviewed"
+	}
+	text := s.Kind.String()
+	return strings.ToUpper(text[:1]) + text[1:]
+}
+
 type Actor struct {
 	Login string `json:"login"`
 	Type  string `json:"__typename"`

@@ -336,11 +336,38 @@ def test_comment_text(category, severity, expected):
     assert post.comment_text(finding) == expected
 
 
+@pytest.mark.parametrize("pictures, expected", [
+    ([], "Off by one."),
+    ([{"label": "After", "url": "https://a"}], "Off by one.\n\n| After |\n| --- |\n| ![After](https://a) |"),
+])
+def test_a_readers_flag_is_posted_in_their_own_words(pictures, expected):
+    finding = {"category": "bug", "severity": "P2", "comment": "Off by one.", "flag": "1", "pictures": pictures}
+    assert post.comment_text(finding) == expected
+
+
+def test_local_screenshots_are_uploaded_once(tmp_path, monkeypatch):
+    uploads = []
+    monkeypatch.setattr(post.pictures, "upload", lambda repo, file, name: uploads.append((repo, file, name)) or f"https://{name}")
+    path = tmp_path / "r.findings"
+    path.write_text(json.dumps({"tldr": "t", "findings": [
+        {"title": "agent"}, {"flag": "1", "pictures": [{"label": "Before", "url": "https://kept"}, {"label": "After", "file": "/a"}]}]}))
+    for uploaded in (True, False):
+        findings = json.loads(path.read_text())["findings"]
+        assert post.host_pictures("o/r", findings) == uploaded
+        findings[1]["placement"] = {"kind": "body"}
+        post.save_pictures(str(path), findings)
+    assert uploads == [("o/r", "/a", "after")]
+    saved = json.loads(path.read_text())["findings"][1]
+    assert [p["url"] for p in saved["pictures"]] == ["https://kept", "https://after"] and "placement" not in saved
+
+
 @pytest.mark.parametrize("tldr, folded, expected", [
     ("", [], ""),
     ("Looks good.", [], "Looks good.\n\n(added by AI)"),
     ("", [{"category": "risk", "severity": "P2", "file": "x.ts", "line": 4, "comment": "Slow."}],
      "**Further notes**\n- [P2] ⚠️ `x.ts:4` Slow.\n\n(added by AI)"),
+    ("", [{"flag": "1", "comment": "Cut off."}], "Cut off."),
+    ("Looks good.", [{"flag": "1", "comment": "Cut off."}], "Cut off.\n\nLooks good.\n\n(added by AI)"),
 ])
 def test_review_body(tldr, folded, expected):
     assert post.review_body(tldr, folded) == expected

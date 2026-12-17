@@ -1,0 +1,602 @@
+{
+ "error": "error: failed to load /Users/aleksandra/.cache/ghd/tui-build/7d1f0c9b2e8a4f6d/inbox: HTTP 503 (https://api.github.com/graphql): Something went wrong while executing your query. usage: ghd inbox [--json]",
+ "rows": [
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 7,
+    "Title": "fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen und RückerstattungsbestätigungsE-Mails für Organisationsadministratorinnen nicht doppelt verschicken (CH-4967, CH-4881, CH-4505)",
+    "Body": "# fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen und RückerstattungsbestätigungsE-Mails für Organisationsadministratorinnen nicht doppelt verschicken (CH-4967, CH-4881, CH-4505)\n\nhttps://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n\n![broken](https://example.com/x.png)\n\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n",
+    "Branch": "topic-7",
+    "Author": "thisisaverylongusernamethatisallowed-39",
+    "ChecksFailed": true,
+    "Mergeable": "CONFLICTING",
+    "HeadCommittedAt": "ago:-60"
+   },
+   "signals": [
+    {
+     "kind": "reply",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:3",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39 replied in your thread"
+    },
+    {
+     "kind": "mention",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:9003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: mention"
+    },
+    {
+     "kind": "changes requested",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:18003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39 requested changes in packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx"
+    },
+    {
+     "kind": "approved",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:27003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: approved"
+    },
+    {
+     "kind": "commented",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:36003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: commented"
+    },
+    {
+     "kind": "bot review",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:45003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: bot review"
+    },
+    {
+     "kind": "ready to merge",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:54003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: ready to merge"
+    },
+    {
+     "kind": "checks failing",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:63003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: checks failing"
+    },
+    {
+     "kind": "merge conflict",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:72003",
+     "url": "https://example.com",
+     "text": "thisisaverylongusernamethatisallowed-39: merge conflict"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:20000"
+  },
+  {
+   "pr": {
+    "Repo": "northwind-industries-holdings/benachrichtigungseinstellungen-service",
+    "Number": 1284567,
+    "Title": "J",
+    "Body": "",
+    "Branch": "topic-1284567"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "",
+     "at": "ago:0",
+     "url": "",
+     "text": ""
+    }
+   ],
+   "unread": false,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 3,
+    "Title": "نور الهدى: إصلاح زر الحفظ (CH-4967)",
+    "Body": "",
+    "Branch": "topic-3",
+    "Author": "نور"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "نور",
+     "at": "ago:-4000",
+     "url": "",
+     "text": "نور asked for your review"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 4,
+    "Title": "Đặng Thị Ngọc Hân 👩🏽‍💻 王秀英 — Ấn để lưu",
+    "Body": "<!-- visual-review:start -->\nVisual review\n\n**Products**\n\n| State | Before | After |\n| --- | --- | --- |\n| **V1 Empty**<br>Not handled<br>Blank | ![b](https://github.com/user-attachments/assets/dead-beef-0) | ![a](https://github.com/user-attachments/assets/dead-beef-1) |\n<!-- visual-review:end -->",
+    "Branch": "topic-4",
+    "Author": "dana"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "dana",
+     "at": "ago:1576800",
+     "url": "",
+     "text": "dana asked for your review"
+    }
+   ],
+   "unread": false,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 5,
+    "Title": "fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen",
+    "Body": "",
+    "Branch": "topic-5",
+    "Author": "thisisaverylongusernamethatisallowed-39"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "thisisaverylongusernamethatisallowed-39",
+     "at": "ago:50",
+     "url": "",
+     "text": "thisisaverylongusernamethatisallowed-39 asked for your review"
+    }
+   ],
+   "unread": false,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 6,
+    "Title": "   ",
+    "Body": "   ",
+    "Branch": "topic-6",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "review requested",
+     "who": "jo",
+     "at": "ago:1440",
+     "url": "",
+     "text": "jo asked for your review"
+    }
+   ],
+   "unread": false,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 10,
+    "Title": "Bump dependencies",
+    "Body": "",
+    "Branch": "topic-10",
+    "Author": "renovate-enterprise-bot[bot]"
+   },
+   "signals": [
+    {
+     "kind": "review requested, already approved",
+     "who": "renovate-enterprise-bot[bot]",
+     "at": "ago:10",
+     "url": "",
+     "text": "renovate-enterprise-bot[bot]: review requested, already approved"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 11,
+    "Title": "Bump dependencies",
+    "Body": "",
+    "Branch": "topic-11",
+    "Author": "renovate-enterprise-bot[bot]"
+   },
+   "signals": [
+    {
+     "kind": "review requested, already reviewed",
+     "who": "renovate-enterprise-bot[bot]",
+     "at": "ago:11",
+     "url": "",
+     "text": "renovate-enterprise-bot[bot]: review requested, already reviewed"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 12,
+    "Title": "<script>alert(1)</script> &amp; **bold** `code`\nsecond line",
+    "Body": "",
+    "Branch": "topic-12",
+    "Author": "o"
+   },
+   "signals": [
+    {
+     "kind": "reply",
+     "who": "o",
+     "at": "ago:5",
+     "url": "https://example.com",
+     "text": "o replied:\n\"Line one\nLine two\""
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 20,
+    "Title": "One of each: reply",
+    "Body": "",
+    "Branch": "topic-20",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "reply",
+     "who": "jo",
+     "at": "ago:0",
+     "url": "",
+     "text": "jo replied in your thread"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 21,
+    "Title": "One of each: mention",
+    "Body": "",
+    "Branch": "topic-21",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "mention",
+     "who": "jo",
+     "at": "ago:600",
+     "url": "",
+     "text": "jo: mention"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 22,
+    "Title": "One of each: changes requested",
+    "Body": "",
+    "Branch": "topic-22",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "changes requested",
+     "who": "jo",
+     "at": "ago:1200",
+     "url": "",
+     "text": "jo: changes requested"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 23,
+    "Title": "One of each: approved",
+    "Body": "",
+    "Branch": "topic-23",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "approved",
+     "who": "jo",
+     "at": "ago:1800",
+     "url": "",
+     "text": "jo: approved"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 24,
+    "Title": "One of each: commented",
+    "Body": "",
+    "Branch": "topic-24",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "commented",
+     "who": "jo",
+     "at": "ago:2400",
+     "url": "",
+     "text": "jo: commented"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 25,
+    "Title": "One of each: bot review",
+    "Body": "",
+    "Branch": "topic-25",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "bot review",
+     "who": "jo",
+     "at": "ago:3000",
+     "url": "",
+     "text": "jo: bot review"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 26,
+    "Title": "One of each: ready to merge",
+    "Body": "",
+    "Branch": "topic-26",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "ready to merge",
+     "who": "jo",
+     "at": "ago:3600",
+     "url": "",
+     "text": "jo: ready to merge"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 27,
+    "Title": "One of each: checks failing",
+    "Body": "",
+    "Branch": "topic-27",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "checks failing",
+     "who": "jo",
+     "at": "ago:4200",
+     "url": "",
+     "text": "jo: checks failing"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 28,
+    "Title": "One of each: merge conflict",
+    "Body": "",
+    "Branch": "topic-28",
+    "Author": "jo"
+   },
+   "signals": [
+    {
+     "kind": "merge conflict",
+     "who": "jo",
+     "at": "ago:4800",
+     "url": "",
+     "text": "jo: merge conflict"
+    }
+   ],
+   "unread": true,
+   "last_read": "ago:100000"
+  }
+ ],
+ "reviews": [
+  {
+   "meta": {
+    "repo": "RideAmigosCorp/unity",
+    "pr": 7,
+    "title": "fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen und RückerstattungsbestätigungsE-Mails für Organisationsadministratorinnen nicht doppelt verschicken (CH-4967, CH-4881, CH-4505)",
+    "model": "claude-agent/claude-opus-5-5-20261201-with-a-long-name#xhigh",
+    "at": "2026-12-16 10:55",
+    "tool": "opencode"
+   },
+   "findings": {
+    "tldr": "This PR moves notifications. This PR moves notifications. This PR moves notifications. This PR moves notifications. This PR moves notifications. This PR moves notifications. This PR moves notifications. This PR moves notifications. This PR moves notifications. \n- Point 0: https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n- Point 1: https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n- Point 2: https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n- Point 3: https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n- Point 4: https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n- Point 5: https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald",
+    "findings": [
+     {
+      "file": "packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx",
+      "line": 2,
+      "category": "bug",
+      "severity": "P2",
+      "title": "meta is never used",
+      "comment": "The total ignores refunds, so the footer shows more than was paid.",
+      "flag": "1",
+      "verification": [
+       {
+        "model": "claude-agent/haiku",
+        "verdict": "refuted",
+        "reason": "The caller filters refunds first. https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald"
+       }
+      ],
+      "decision": "keep"
+     },
+     {
+      "file": "",
+      "line": 0,
+      "category": "bug",
+      "severity": "P2",
+      "title": "The confirmation dialog for relocating unused parking quantity cannot be closed with the keyboard once the confirmation request has failed",
+      "comment": "",
+      "flag": "2",
+      "screen": "Parking Operations › Product Quantity › Relocation set up on After 1PM with three inherited offerings › Confirmation dialog, failed",
+      "pictures": [
+       {
+        "label": "Before",
+        "file": "fixture:wide.png"
+       },
+       {
+        "label": "After",
+        "file": "fixture:tall.png"
+       }
+      ]
+     },
+     {
+      "file": "",
+      "line": 0,
+      "category": "bug",
+      "severity": "P2",
+      "title": "J",
+      "comment": "J",
+      "flag": "3",
+      "pictures": [
+       {
+        "label": "After",
+        "file": "fixture:missing.png"
+       }
+      ],
+      "screen": "J"
+     },
+     {
+      "file": "packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx",
+      "line": 2,
+      "category": "bug",
+      "severity": "P0",
+      "title": "`ProductQuantityRelocationConfirmationDialogIntegrationTestFixtureFactory` leaks",
+      "comment": "See https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n\n<script>alert(1)</script> &amp; **bold** `code`\n\n```ts\nconst wide = \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\";\n```\n\n| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| Benachrichtigungseinstellungen | Benachrichtigungseinstellungen | Benachrichtigungseinstellungen | Benachrichtigungseinstellungen | Benachrichtigungseinstellungen | Benachrichtigungseinstellungen |",
+      "detail": "Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. Long reasoning. ",
+      "verification": [
+       {
+        "model": "openai/gpt-6.1-terra-fast#high",
+        "verdict": "confirmed",
+        "reason": "Yes."
+       }
+      ]
+     },
+     {
+      "file": "src/billing/total.ts",
+      "line": 3,
+      "category": "bug",
+      "severity": "P1",
+      "title": "An inherited relocation can block saving an offering",
+      "comment": "The total ignores refunds, so the footer shows more than was paid.",
+      "decision": "skip",
+      "verification": [
+       {
+        "model": "claude-agent/haiku",
+        "verdict": "refuted",
+        "reason": "The caller filters refunds first. https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald"
+       }
+      ]
+     },
+     {
+      "file": "src/billing/total.ts",
+      "line": 999,
+      "category": "bug",
+      "severity": "P2",
+      "title": "نور الهدى عبد الرحمن: لا يعمل زر الحفظ",
+      "comment": "The total ignores refunds, so the footer shows more than was paid."
+     },
+     {
+      "file": "src/billing/total.ts",
+      "line": 3,
+      "category": "bug",
+      "severity": "P3",
+      "title": "",
+      "comment": "The title is missing."
+     },
+     {
+      "file": "src/billing/total.ts",
+      "line": 3,
+      "category": "bug",
+      "severity": "P3",
+      "title": "Posted already",
+      "comment": "The total ignores refunds, so the footer shows more than was paid.",
+      "decision": "posted",
+      "verification": [
+       {
+        "model": "claude-agent/haiku",
+        "verdict": "refuted",
+        "reason": "The caller filters refunds first. https://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald"
+       }
+      ]
+     },
+     {
+      "file": "src/billing/total.ts",
+      "line": 3,
+      "category": "bug",
+      "severity": "P3",
+      "title": "Đặng Thị Ngọc Hân 👩🏽‍💻 王秀英",
+      "comment": "The total ignores refunds, so the footer shows more than was paid.",
+      "decision": "keep"
+     }
+    ]
+   },
+   "description": "x",
+   "diff": "diff --git a/packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx b/packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx\n@@ -0,0 +1,6 @@\n+import { render } from '@testing-library/react';\n+const query = \"field0=value0&field1=value1&field2=value2&field3=value3&field4=value4&field5=value5&field6=value6&field7=value7&field8=value8&field9=value9&field10=value10&field11=value11&field12=value12&field13=value13&field14=value14&field15=value15&field16=value16&field17=value17&field18=value18&field19=value19&field20=value20&field21=value21&field22=value22&field23=value23&field24=value24&field25=value25&field26=value26&field27=value27&field28=value28&field29=value29&field30=value30&field31=value31&field32=value32&field33=value33&field34=value34&field35=value35&field36=value36&field37=value37&field38=value38&field39=value39&field40=value40&field41=value41&field42=value42&field43=value43&field44=value44&field45=value45&field46=value46&field47=value47&field48=value48&field49=value49&field50=value50&field51=value51&field52=value52&field53=value53&field54=value54&field55=value55&field56=value56&field57=value57&field58=value58&field59=value59&field60=value60&field61=value61&field62=value62&field63=value63&field64=value64&field65=value65&field66=value66&field67=value67&field68=value68&field69=value69&field70=value70&field71=value71&field72=value72&field73=value73&field74=value74&field75=value75&field76=value76&field77=value77&field78=value78&field79=value79&field80=value80&field81=value81&field82=value82&field83=value83&field84=value84&field85=value85&field86=value86&field87=value87&field88=value88&field89=value89&field90=value90&field91=value91&field92=value92&field93=value93&field94=value94&field95=value95&field96=value96&field97=value97&field98=value98&field99=value99&field100=value100&field101=value101&field102=value102&field103=value103&field104=value104&field105=value105&field106=value106&field107=value107&field108=value108&field109=value109&field110=value110&field111=value111&field112=value112&field113=value113&field114=value114&field115=value115&field116=value116&field117=value117&field118=value118&field119=value119&field120=value120&field121=value121&field122=value122&field123=value123&field124=value124&field125=value125&field126=value126&field127=value127&field128=value128&field129=value129\";\n+const نور = 'نور الهدى عبد الرحمن';\n+const name = '王秀英 👩🏽‍💻 Đặng Thị Ngọc Hân';\n+\t\t\t\t\t\t\t\treturn deeply.nested.call.that.goes.on.and.on.and.on.and.on.and.on.and.on.forever();\n+// end\ndiff --git a/assets/IMG_20250914_183022_HDR_portrait_edited_edited.HEIC b/assets/IMG_20250914_183022_HDR_portrait_edited_edited.HEIC\nnew file mode 100644\nindex 000..111\nBinary files /dev/null and b/assets/IMG_20250914_183022_HDR_portrait_edited_edited.HEIC differ\ndiff --git a/src/old/index.ts b/src/new/index.ts\nsimilarity index 100%\nrename from src/old/index.ts\nrename to src/new/index.ts\ndiff --git a/src/gone/index.ts b/src/gone/index.ts\ndeleted file mode 100644\n--- a/src/gone/index.ts\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-export {};\ndiff --git a/src/billing/total.ts b/src/billing/total.ts\n--- a/src/billing/total.ts\n+++ b/src/billing/total.ts\n@@ -1,4 +1,5 @@\n export function total(items: Item[]) {\n-  return items.length;\n+  const paid = items.filter((item) => item.paid);\n+  return paid.reduce((sum, item) => sum + item.price, 0);\n }\n // end\n"
+  }
+ ],
+ "running": [
+  {
+   "repo": "RideAmigosCorp/unity",
+   "pr": 5,
+   "passes": [
+    "Reading packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx",
+    "Deep",
+    "Deep",
+    "Security",
+    "Security",
+    "Performance",
+    "Accessibility",
+    "Verification of every finding against the checked-out source tree"
+   ]
+  }
+ ]
+}

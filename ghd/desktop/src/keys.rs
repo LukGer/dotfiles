@@ -1,0 +1,399 @@
+//! What every key does. The key handler, the hints on screen and the key sheet all read this.
+use std::borrow::Cow;
+
+use rune::{Key, KeyEvent};
+
+use crate::app::{short_model, App, Compare, Loading, OpenPr, Tab, Target};
+use crate::choices::{self, Choice};
+use crate::ghd::Submission;
+use crate::store::Decision;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Back,
+    Next,
+    Previous,
+    First,
+    Last,
+    Open,
+    Find,
+    EndFind,
+    HideInbox,
+    Reviews,
+    Model(usize),
+    Chat,
+    MarkRead(bool),
+    ReadAll,
+    UnreadOnly,
+    ScrollDown,
+    ScrollUp,
+    Decide(Decision),
+    Undo,
+    Edit,
+    Why,
+    Summary,
+    InChanges,
+    CheckFlags,
+    Post,
+    Submission(Submission),
+    Submit,
+    Save,
+    NextFile,
+    PreviousFile,
+    NextChange,
+    PreviousChange,
+    NextFinding,
+    PreviousFinding,
+    Split,
+    Flag,
+    Compare,
+    SlideLeft,
+    SlideRight,
+    VisualReview,
+    View(Tab),
+    GitHub,
+    AllowNotifications,
+    Refresh,
+    Keys,
+}
+
+impl Action {
+    /// Whether it only changes what is in view.
+    pub fn is_move(self) -> bool {
+        use Action::*;
+        matches!(self, Back | Next | Previous | First | Last | NextFile | PreviousFile | NextChange | PreviousChange | NextFinding | PreviousFinding | ScrollDown | ScrollUp | Find)
+    }
+}
+
+/// Where a key is shown besides the key sheet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    Sheet,
+    Footer,
+    /// The footer's main button.
+    Main,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Binding {
+    /// As `name` spells them. The first one is shown.
+    pub keys: &'static [&'static str],
+    pub label: Cow<'static, str>,
+    pub action: Action,
+    pub place: Place,
+}
+
+fn bind(place: Place, keys: &'static [&'static str], label: impl Into<Cow<'static, str>>, action: Action) -> Binding {
+    Binding { keys, label: label.into(), action, place }
+}
+
+fn sheet(keys: &'static [&'static str], label: impl Into<Cow<'static, str>>, action: Action) -> Binding {
+    bind(Place::Sheet, keys, label, action)
+}
+
+fn footer(keys: &'static [&'static str], label: impl Into<Cow<'static, str>>, action: Action) -> Binding {
+    bind(Place::Footer, keys, label, action)
+}
+
+fn main(keys: &'static [&'static str], label: impl Into<Cow<'static, str>>, action: Action) -> Binding {
+    bind(Place::Main, keys, label, action)
+}
+
+/// A key press as it is written on screen: `j`, `↓`, `⌘ R`.
+pub fn name(ev: &KeyEvent) -> Cow<'_, str> {
+    let key = match &ev.key {
+        Key::Text(text) if text == " " => "space",
+        Key::Text(text) => text,
+        Key::Command(letter) => return format!("⌘ {}", letter.to_ascii_uppercase()).into(),
+        Key::Up => "↑",
+        Key::Down => "↓",
+        Key::Left => "←",
+        Key::Right => "→",
+        Key::Enter => "enter",
+        Key::Escape => "esc",
+        _ => "",
+    };
+    if ev.mods.cmd || ev.mods.ctrl { format!("{} {key}", if ev.mods.cmd { "⌘" } else { "⌃" }).into() } else { key.into() }
+}
+
+/// The keys to press together for `key`, as a keyboard labels them: `J` is Shift and J.
+pub fn caps(key: &str) -> Vec<Cow<'_, str>> {
+    key.split(' ').flat_map(|part| match part {
+        "esc" => vec!["Esc".into()],
+        "enter" => vec!["Enter".into()],
+        "space" => vec!["Space".into()],
+        _ if key.len() == 1 && part.chars().all(|c| c.is_ascii_uppercase()) => vec!["⇧".into(), part.into()],
+        _ => vec![part.to_uppercase().into()],
+    }).collect()
+}
+
+/// What the keys do right now.
+pub fn active(app: &App) -> Vec<Binding> {
+    if app.key_sheet {
+        return vec![sheet(&["esc", "?", "q"], "Close", Action::Keys)];
+    }
+    if app.posting.is_some() {
+        return posting();
+    }
+    if let Some(draft) = app.pr.as_ref().and_then(|open| open.draft.as_ref()) {
+        let save = match draft.target {
+            Target::Comment(_) => "Save",
+            Target::Lines(_) | Target::Shot(_) => "Flag",
+            Target::Instructions => "Review",
+        };
+        let mut bindings = vec![sheet(&["⌘ enter"], save, Action::Save), sheet(&["esc"], "Cancel", Action::Back)];
+        if draft.target == Target::Instructions {
+            bindings.extend(MODELS.iter().zip(&app.models).enumerate().map(|(i, (key, model))| sheet(key, short_model(model), Action::Model(i))));
+        }
+        return bindings;
+    }
+    if app.search.is_some() {
+        return vec![footer(&["enter"], "Open", Action::Open), footer(&["↓"], "Next", Action::Next), footer(&["↑"], "Previous", Action::Previous), footer(&["esc"], "Cancel", Action::EndFind)];
+    }
+    let mut bindings = page(app);
+    bindings.extend(everywhere(app));
+    bindings
+}
+
+const MODELS: [&[&str]; 4] = [&["⌘ 1"], &["⌘ 2"], &["⌘ 3"], &["⌘ 4"]];
+
+fn posting() -> Vec<Binding> {
+    vec![
+        sheet(&["⌘ enter"], "Post", Action::Submit),
+        sheet(&["⌘ 1"], "Pending", Action::Submission(Submission::Pending)),
+        sheet(&["⌘ 2"], "Comment", Action::Submission(Submission::Comment)),
+        sheet(&["⌘ 3"], "Approve", Action::Submission(Submission::Approve)),
+        sheet(&["esc"], "Cancel", Action::Back),
+    ]
+}
+
+/// The keys of whatever has them: the inbox, or a tab of the PR beside it.
+pub fn page(app: &App) -> Vec<Binding> {
+    match &app.pr {
+        Some(open) if app.inside => match app.tab {
+            Tab::Findings => findings(app, open),
+            Tab::Changes => changes(open),
+            Tab::Screens => screens(app, open),
+        },
+        _ => inbox(app),
+    }
+}
+
+pub fn everywhere(app: &App) -> Vec<Binding> {
+    let mut bindings = Vec::new();
+    if let Some(key) = app.chosen() {
+        let on_finding = app.inside && app.tab == Tab::Findings && app.pr.as_ref().is_some_and(|open| open.current().is_some());
+        bindings.extend(Tab::ALL.map(|tab| {
+            // On a finding, `d` leads to its place in the changes.
+            let keys = if tab == Tab::Changes && !on_finding { &["2", "d"] } else { tab.key() };
+            sheet(keys, tab.title(), Action::View(tab))
+        }));
+        bindings.push(sheet(&["o"], "Open on GitHub", Action::GitHub));
+        if let Some(row) = app.inbox_row(&key) {
+            bindings.push(sheet(&["m"], if row.unread { "Mark as read" } else { "Mark as unread" }, Action::MarkRead(row.unread)));
+        }
+    }
+    if app.inside {
+        bindings.push(sheet(&["⌘ B"], if app.shows_inbox() { "Hide the inbox" } else { "Show the inbox" }, Action::HideInbox));
+    }
+    if app.notifications_off {
+        bindings.push(sheet(&["⌘ ,"], "Turn notifications on", Action::AllowNotifications));
+    }
+    bindings.push(sheet(&["⌘ R"], "Refresh", Action::Refresh));
+    bindings.push(footer(&["?"], "All keys", Action::Keys));
+    bindings
+}
+
+const OUT: &[&str] = &["esc", "q"];
+const DOWN: &[&str] = &["↓", "j"];
+const UP: &[&str] = &["↑", "k"];
+const FIRST: &[&str] = &["g"];
+const LAST: &[&str] = &["G"];
+
+fn rows(what: &str) -> [Binding; 4] {
+    [
+        sheet(DOWN, format!("Next {what}"), Action::Next),
+        sheet(UP, format!("Previous {what}"), Action::Previous),
+        sheet(FIRST, format!("First {what}"), Action::First),
+        sheet(LAST, format!("Last {what}"), Action::Last),
+    ]
+}
+
+/// Reads the page beside the findings, also while the inbox has the keys.
+fn reading(open: &OpenPr) -> Vec<Binding> {
+    let mut bindings = vec![sheet(&["J"], "Scroll down", Action::ScrollDown), sheet(&["K"], "Scroll up", Action::ScrollUp)];
+    if open.is_overview() && open.findings.tldr.lines().count() > 1 {
+        let label = if open.whole_summary { "Show less of the summary" } else { "Show the whole summary" };
+        bindings.push(sheet(&["s"], label, Action::Summary));
+    }
+    bindings
+}
+
+fn inbox(app: &App) -> Vec<Binding> {
+    let mut bindings = Vec::new();
+    if let Some(open) = &app.pr {
+        bindings.push(footer(&["enter", "→"], "Open", Action::Open));
+        bindings.extend(reviewing(app));
+        bindings.extend(rows("PR"));
+        bindings.extend(reading(open));
+    }
+    bindings.push(footer(&["/"], "Find", Action::Find));
+    bindings.push(footer(&["u"], if app.unread_only { "Show all" } else { "Unread only" }, Action::UnreadOnly));
+    if app.inbox.iter().any(|row| row.unread) {
+        bindings.push(sheet(&["M"], "Mark all as read", Action::ReadAll));
+    }
+    bindings
+}
+
+/// Leads to the models, and to the past reviews if there are any.
+fn reviewing(app: &App) -> Vec<Binding> {
+    match &app.pr {
+        Some(open) if app.running(&open.key) => vec![],
+        Some(open) if open.review.is_some() => vec![sheet(&["r"], "Review again, or see past reviews", Action::Reviews)],
+        Some(_) => vec![footer(&["r"], "Review…", Action::Reviews)],
+        None => vec![],
+    }
+}
+
+fn findings(app: &App, open: &OpenPr) -> Vec<Binding> {
+    if open.is_summary() {
+        return summary_keys(app, open);
+    }
+    if let Some(index) = open.current() {
+        return finding_keys(app, open, index);
+    }
+    let mut bindings = vec![footer(&["esc", "q", "←"], "Inbox", Action::Back)];
+    bindings.extend(choices::chosen(app).map(|choice| main(&["enter"], choice.label(app), Action::Open)));
+    bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+    bindings.extend(rows("choice"));
+    bindings.extend(reading(open));
+    if open.unchecked() > 0 && !app.checking.contains(&open.key) {
+        let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
+        bindings.push(footer(&["c"], label, Action::CheckFlags));
+    }
+    if open.review.is_some() {
+        bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
+    }
+    bindings.extend(reviewing(app));
+    bindings
+}
+
+/// What can be done on one finding. The floating pill toolbar holds the primary actions.
+fn finding_keys(app: &App, open: &OpenPr, index: usize) -> Vec<Binding> {
+    let mut bindings = vec![footer(&["esc", "q"], "Overview", Action::Back)];
+    if open.place(index).is_some() {
+        bindings.push(footer(&["d"], "See in changes", Action::InChanges));
+    }
+    if open.findings.findings[index].decision != Some(Decision::Posted) {
+        bindings.push(sheet(&["space", "a"], "Approve", Action::Decide(Decision::Keep)));
+        bindings.push(sheet(&["x"], "Skip", Action::Decide(Decision::Skip)));
+        bindings.push(sheet(&["e"], "Rewrite", Action::Edit));
+    }
+    bindings.push(sheet(&["v"], if open.why { "Hide reasoning" } else { "Show reasoning" }, Action::Why));
+    bindings.push(bind(if open.can_undo() { Place::Footer } else { Place::Sheet }, &["u"], "Undo", Action::Undo));
+    bindings.push(sheet(&["→", "l", "↓", "j"], "Next finding", Action::Next));
+    bindings.push(sheet(&["←", "h", "↑", "k"], "Previous finding", Action::Previous));
+    bindings.push(sheet(FIRST, "First finding", Action::First));
+    bindings.push(sheet(LAST, "Last finding", Action::Last));
+    bindings.extend(reading(open));
+    bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+    if open.unchecked() > 0 && !app.checking.contains(&open.key) {
+        let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
+        bindings.push(footer(&["c"], label, Action::CheckFlags));
+    }
+    if open.review.is_some() {
+        bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
+    }
+    bindings.extend(reviewing(app));
+    bindings
+}
+
+/// The final step of a findings walkthrough, before posting.
+fn summary_keys(app: &App, open: &OpenPr) -> Vec<Binding> {
+    let mut bindings = vec![footer(&["esc", "q"], "Overview", Action::Back)];
+    bindings.push(sheet(&["←", "h", "↑", "k"], "Previous finding", Action::Previous));
+    bindings.push(sheet(FIRST, "First finding", Action::First));
+    bindings.extend(reading(open));
+    bindings.push(bind(if open.can_undo() { Place::Footer } else { Place::Sheet }, &["u"], "Undo", Action::Undo));
+    bindings.push(sheet(&["enter", "p"], Choice::Post.label(app), Action::Post));
+    bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+    bindings.extend(reviewing(app));
+    bindings
+}
+
+fn changes(open: &OpenPr) -> Vec<Binding> {
+    let mut bindings = vec![footer(OUT, "Findings", Action::Back)];
+    if open.diff_loading != Loading::Ready {
+        return bindings;
+    }
+    let other = if open.is_split() { "One column" } else { "Side by side" };
+    let can_choose = !open.has_line() && open.diff.files().get(open.file).is_some_and(|file| !file.hunks.is_empty());
+    bindings.extend([
+        footer(&["→", "l", "]"], "Next file", Action::NextFile),
+        sheet(&["←", "h", "["], "Previous file", Action::PreviousFile),
+        footer(&["/"], "Find a file", Action::Find),
+        bind(if can_choose { Place::Footer } else { Place::Sheet }, DOWN, if can_choose { "Choose a line" } else { "Next line, shift selects several" }, Action::Next),
+        sheet(UP, "Previous line", Action::Previous),
+        footer(&["J"], "Next change", Action::NextChange),
+        sheet(&["K"], "Previous change", Action::PreviousChange),
+        footer(&["n"], "Next finding", Action::NextFinding),
+        sheet(&["N"], "Previous finding", Action::PreviousFinding),
+        sheet(FIRST, "First file", Action::First),
+        sheet(LAST, "Last file", Action::Last),
+        sheet(&["s"], other, Action::Split),
+        bind(if open.has_line() { Place::Main } else { Place::Sheet }, &["f", "enter"], "Flag this line", Action::Flag),
+    ]);
+    bindings
+}
+
+fn screens(app: &App, open: &OpenPr) -> Vec<Binding> {
+    let mut bindings = vec![footer(OUT, "Findings", Action::Back)];
+    if let Some(shot) = open.shots().get(open.shot) {
+        bindings.extend(rows("screen"));
+        if shot.before.is_some() && shot.after.is_some() {
+            let slider = app.compare == Compare::Slider;
+            bindings.push(footer(&["b"], if slider { "Both at once" } else { "Slider" }, Action::Compare));
+            if slider {
+                bindings.push(footer(&["→", "l"], "See more of before", Action::SlideRight));
+                bindings.push(sheet(&["←", "h"], "See more of after", Action::SlideLeft));
+            }
+        }
+        bindings.push(main(&["f", "enter"], "Flag this screen", Action::Flag));
+    }
+    if open.can_run_visual {
+        let label = if open.shots().is_empty() { "Run visual review" } else { "Run visual review again" };
+        bindings.push(sheet(&["r"], label, Action::VisualReview));
+    }
+    bindings
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::Mods;
+
+    use super::*;
+
+    #[test]
+    fn shifted_letters_show_the_shift_key() {
+        for (key, shown) in [("j", &["J"][..]), ("J", &["⇧", "J"]), ("⌘ R", &["⌘", "R"]), ("⌘ enter", &["⌘", "Enter"]), ("space", &["Space"]), ("?", &["?"]), ("→", &["→"])] {
+            assert_eq!(caps(key), shown, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_named_as_it_is_shown() {
+        let cmd = Mods { cmd: true, ..Mods::default() };
+        for (key, mods, shown) in [
+            (Key::Text("j".into()), Mods::default(), "j"),
+            (Key::Text("G".into()), Mods { shift: true, ..Mods::default() }, "G"),
+            (Key::Text(" ".into()), Mods::default(), "space"),
+            (Key::Down, Mods::default(), "↓"),
+            (Key::Enter, cmd, "⌘ enter"),
+            (Key::Command('r'), cmd, "⌘ R"),
+            (Key::Text("r".into()), Mods { ctrl: true, ..Mods::default() }, "⌃ r"),
+            (Key::Escape, Mods::default(), "esc"),
+        ] {
+            assert_eq!(name(&KeyEvent { key, mods }), shown);
+        }
+    }
+}

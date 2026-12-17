@@ -263,9 +263,11 @@ func (m *inboxModel) restoreSelection(selected *inbox.Row) {
 	m.preview()
 }
 
-func (m *inboxModel) save() {
-	if data, err := json.Marshal(m.rows); err == nil && os.MkdirAll(filepath.Dir(m.cachePath), 0o755) == nil {
-		os.WriteFile(m.cachePath, data, 0o644)
+func (m *inboxModel) save() { saveInbox(m.cachePath, m.rows) }
+
+func saveInbox(path string, rows []inbox.Row) {
+	if data, err := json.Marshal(rows); err == nil && os.MkdirAll(filepath.Dir(path), 0o755) == nil {
+		os.WriteFile(path, data, 0o644)
 	}
 }
 
@@ -526,7 +528,7 @@ func (m *inboxModel) alert(signals []inbox.Signal) tea.Cmd {
 	if len(signals) == 0 {
 		return nil
 	}
-	text := describe(signals[0])
+	text := signals[0].Text()
 	if len(signals) > 1 {
 		text = fmt.Sprintf("%d PRs need you", len(signals))
 	}
@@ -564,34 +566,6 @@ func (m *inboxModel) reviewLine(r reviewWindow) string {
 	return accent.Render(fmt.Sprintf("Review %s · %s · %s", verb, age(r.Started, m.now()), model))
 }
 
-func describe(s inbox.Signal) string {
-	switch s.Kind {
-	case inbox.Requested:
-		return s.Who + " asked for your review"
-	case inbox.RequestedReviewed:
-		return s.Who + " asked for your review; others already reviewed"
-	case inbox.RequestedApproved:
-		return s.Who + " asked for your review; already approved"
-	case inbox.Reply:
-		if s.Count > 1 {
-			return fmt.Sprintf("%s replied in %d threads", s.Who, s.Count)
-		}
-		return s.Who + " replied in your thread"
-	case inbox.Mention:
-		return s.Who + " mentioned you"
-	case inbox.ChangesRequested:
-		return s.Who + " requested changes"
-	case inbox.Approved:
-		return s.Who + " approved"
-	case inbox.Commented:
-		return s.Who + " commented"
-	case inbox.BotReview:
-		return s.Who + " reviewed"
-	}
-	text := s.Kind.String()
-	return strings.ToUpper(text[:1]) + text[1:]
-}
-
 func age(at, now time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -610,9 +584,9 @@ func age(at, now time.Time) string {
 
 func (m *inboxModel) signalLine(s inbox.Signal) string {
 	if when := age(s.At, m.now()); when != "" {
-		return describe(s) + " · " + when
+		return s.Text() + " · " + when
 	}
-	return describe(s)
+	return s.Text()
 }
 
 // preview fills the pane: what is new since you last read the PR, then the

@@ -19,6 +19,7 @@ import subprocess
 import sys
 from time import sleep
 
+import pictures
 from ui import choose, pause, reviewer, review_screen
 
 STORE = os.environ.get("GHD_STORE") or os.path.expanduser("~/.local/share/gh-dash-reviews")
@@ -69,16 +70,39 @@ def place(finding: dict, diff: dict[str, dict[int, tuple[int, str]]]) -> dict:
 
 
 def comment_text(finding: dict) -> str:
+    if finding.get("flag"):
+        return "\n\n".join(filter(None, [finding["comment"], pictures.markdown(finding.get("pictures", []))]))
     nit = "nit: " if finding["severity"] == "P3" else ""
     return f"[{finding['severity']}] {EMOJI.get(finding['category'], '•')} {nit}{finding['comment']}\n\n{AI_SUFFIX}"
 
 
 def review_body(tldr: str, folded: list[dict]) -> str:
     parts = [tldr] if tldr else []
-    if folded:
-        notes = [f"- [{f['severity']}] {EMOJI.get(f['category'], '•')} `{f['file']}:{f['line']}` {f['comment']}" for f in folded]
+    by_agent = [f for f in folded if not f.get("flag")]
+    if by_agent:
+        notes = [f"- [{f['severity']}] {EMOJI.get(f['category'], '•')} `{f['file']}:{f['line']}` {f['comment']}" for f in by_agent]
         parts.append("**Further notes**\n" + "\n".join(notes))
-    return "\n\n".join(parts + [AI_SUFFIX]) if parts else ""
+    if parts:
+        parts.append(AI_SUFFIX)
+    return "\n\n".join([comment_text(f) for f in folded if f.get("flag")] + parts)
+
+
+def host_pictures(repo: str, findings: list[dict]) -> bool:
+    """Upload the local screenshots of `findings`. Returns whether there were any."""
+    local = [p for f in findings for p in f.get("pictures", []) if not p.get("url")]
+    for picture in local:
+        picture["url"] = pictures.upload(repo, picture["file"], picture["label"].lower())
+    return bool(local)
+
+
+def save_pictures(path: str, findings: list[dict]) -> None:
+    hosted = {f["flag"]: f["pictures"] for f in findings if f.get("pictures")}
+    data = json.load(open(path))
+    for finding in data["findings"]:
+        if finding.get("flag") in hosted:
+            finding["pictures"] = hosted[finding["flag"]]
+    with open(path, "w") as file:
+        json.dump(data, file, indent=2, ensure_ascii=False)
 
 
 def position(placement: dict) -> str:
@@ -278,6 +302,9 @@ def main(argv: list[str]) -> None:
 
     threads = [f for f in fresh if f["placement"]["kind"] != "body"]
     folded = [f for f in fresh if f["placement"]["kind"] == "body"]
+    # Saved at once, so a retry after a failed post does not upload them again.
+    if not dry and host_pictures(repo, fresh):
+        save_pictures(path, findings)
     tldr = data.get("tldr", "") if fresh and args.event is None else ""
     body = "" if pending else review_body(tldr, folded)
 

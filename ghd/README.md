@@ -336,6 +336,74 @@ copying (`ctrl+y` in history), and message screens all run in Bubble Tea.
 Python handles fetching and posting data. `--json` returns the message and
 the 1-based finding positions that were posted or skipped as duplicates.
 
+## Native window (spike)
+
+`ghd app [owner/repo#number]` opens the inbox and saved reviews in a native
+window built with [rune](https://github.com/anomalyco/rune), to compare with the
+terminal version. Both read the same inbox and review store, and the window calls
+`ghd post` and `ghd review`, so they can run side by side. The first start
+compiles it, with the Rust version pinned in `desktop/mise.toml`.
+
+The inbox stays on the left and the PR it has chosen on the right. `j`/`k` show the
+next PR there, `enter` moves the keys into it and `esc` moves them back. Every action
+has a key, `?` lists the ones that work right now, and `desktop/src/keys.rs` is the
+one table they all come from.
+
+`enter` lands on what the PR's most urgent message is about. A review asked of you
+leads to the review choices, a finished review to its first undecided finding, and a
+reply or anything else to that message, where `enter` again opens it on GitHub. A
+message older than your review does not come before its findings.
+
+- **Inbox**: matches the terminal inbox's sections (`Reviews ready`, `Reviews running`,
+  `Review requests`, `Conversations`, `Reviews on your PRs`, `Your PRs`), with unread rows
+  prominent (blue dot, unread first) and read rows dimmed. `u` toggles unread-only, `r`
+  leads to the review choices, `/` finds a PR, `J`/`K` scroll the PR from here, and
+  `cmd+B` hides the inbox.
+- **Review** (`1`): shows the PR overview beside the inbox (what is new, review card, and
+  PR description). Choosing **Review findings** moves into the step-by-step findings
+  walkthrough with a floating bottom pill toolbar (`←`/`→`, Approve, Skip, Rewrite, Post).
+  Each finding shows its `P` value, category emoji, confirmation badge, title, description,
+  code snippet, and verification/reasoning (open by default). `space`/`a` approves, `x`
+  skips, `e` rewrites, `u` undoes, `v` toggles reasoning, `d` jumps to the changes, and
+  `p` posts. After the last finding, a summary screen lists approved and skipped findings
+  before posting.
+- **Changes** (`2`): one file at a time. `j`/`k` move by line, `J`/`K` by change,
+  `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
+- **Screens** (`3`): the repository's `visual-review` captures, before and after.
+  `f` flags one. Runs come from the clone's `.reviews/`, else the PR description.
+  `r` starts one in a Ghostty window; press `cmd+R` when it is done.
+
+Entering a PR marks it read, here, in the terminal and on GitHub. `m` switches that and
+`M` marks everything read. The window runs `ghd inbox --watch`, so it refreshes and
+alerts by the terminal inbox's rules. What newly needs you arrives as a macOS
+notification with sound that opens the PR, or in the window's last line while you look
+at it or when notifications are off. So does a review you started when it is ready.
+
+A flag joins the findings, in the review's `.findings` file. `c` runs `ghd verify`,
+where a read-only agent confirms or refutes each new flag and finds the line behind
+a flagged screen. `ghd post` sends a flag in your own words, without the agent's
+signature, and uploads its screenshots to GitHub just before posting.
+
+On the overview, `j`/`k` walk through the choices and then the findings: review with a
+model or with instructions, review again or see a past review (`r`), post (`p`), read
+the changes (`2` or `d`), or chat (`t`), which opens `ghd chat` in a Ghostty window.
+
+Not there yet: deployments.
+
+Debug builds render without a window, which is how to check a change:
+
+```sh
+cd ghd/desktop
+mise exec -- cargo test
+mise exec -- cargo run -- 'owner/repo#1' --realtime --snap out.png --at 3
+```
+
+`cargo run -- --data worst` shows made-up data that is hard to lay out, with a switch to
+kind data, an empty inbox, one PR and 1,000. It lives in a temporary store and runs no
+commands. `GHD_CODE_DIR=$PWD/fixtures/code` adds screenshots.
+
+Set `GHD_BIN` to a stand-in script to try posting without reaching GitHub.
+
 ## Files
 
 | File | Role |
@@ -353,13 +421,16 @@ the 1-based finding positions that were posted or skipped as duplicates.
 | `opencode-plugin.ts`, `opencode.test.ts` | validated review persistence and read-only guards for OpenCode |
 | `opencode.py`, `test_opencode.py` | render V2 events and verify the plugin |
 | `tui`, `reviewtui/` | menus, pickers, message and review screens: cached Go build, Bubble Tea program with its own `go test` suite |
-| `inbox`, `reviewtui/inbox/` | the PR inbox: which open PRs need you to act, how urgently, and whether you have read what changed; `ghd inbox` shows it and `--json` prints it |
+| `inbox`, `reviewtui/inbox/` | the PR inbox: which open PRs need you to act, how urgently, and whether you have read what changed; `ghd inbox` shows it, `--json` prints it, and `--watch` streams it to the native window and takes its `read`, `unread` and `reload` commands |
+| `app`, `desktop/` | the native window: cached release build in `~/.cache/ghd/ghd.app`, rune program with its own `cargo test` suite |
 | `noninteractive.py` | run OpenCode with stdin closed, suppress typing and restore terminal input |
 | `progress.py`, `progress-plugin.ts` | progress events (`<review>.progress`) from the OpenCode plugin and the live progress pane; covered by `test_progress.py` |
 | `view` | open a saved review in the review screen, or print it off a terminal |
 | `check.py` | findings validator shared by the agents, `save_finding` and `review`; `test_check.py` covers it |
 | `config/opencode/agents/pr-review.md` | the OpenCode agent `review` launches |
 | `post.py` | saved-review dispatch, noninteractive posting, and pending-review GraphQL; `test_post.py` covers posting and placement |
+| `verify.py`, `test_verify.py` | has an agent check the findings a reader flagged |
+| `pictures.py` | hosts screenshots on GitHub for a comment |
 | `history.py`, `save.py` | past reviews with their duration; ad-hoc saves |
 | `diff`, `info` | diff and description viewers |
 | `install.sh` | links the OpenCode agents and plugins and registers Atlassian MCP on `dot` runs |
