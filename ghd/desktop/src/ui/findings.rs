@@ -1,6 +1,6 @@
 //! PR overview and step-by-step findings walkthrough with a floating pill toolbar.
 use chrono::Utc;
-use rune::{Color, El, Icon, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Curve, Easing, El, Icon, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::diff::{DiffRowKind, DiffState, DiffView};
 use rune_kit::markdown::MissingImage;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Kit, Menu, MenuItem, Spinner};
@@ -38,11 +38,15 @@ pub fn view(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// Focused review layout: compact walkthrough header, scrollable finding content, and floating pill toolbar.
 fn walkthrough_frame(open: &OpenPr, content: El, k: &Kit) -> El {
+    // Keep finding code and prose crisp on step changes (no slow crossfade ghosting on reading data);
+    // the top progress indicator, decision badge and pill toolbar carry the stateful motion.
     let scroll = scroller(
         &open.page_key(),
         k,
         col().w_full().items_center().child(content.w_full().max_w(CONTENT_MAX + 64.0).px(32.0).pt(24.0).pb(PILL_CLEARANCE)),
-    );
+    )
+    .instant_changes()
+    .transition(Transition::none());
     let mut stage = col().key("walkthrough-stage").w_full().grow(1.0).min_h(0.0).child(scroll);
     let editing_comment = open.draft.as_ref().is_some_and(|draft| matches!(draft.target, Target::Comment(_)));
     if !editing_comment {
@@ -98,41 +102,66 @@ fn progress_strip(open: &OpenPr, k: &Kit) -> El {
     if total == 0 {
         return el();
     }
+    let spring = k.motion.control;
     if total > 24 {
         let done = total.saturating_sub(open.findings.tally().undecided);
         let pct = (done as f32 / total as f32).clamp(0.0, 1.0);
-        let track = el().w(160.0).h(5.0).radius(999.0).fill(k.c.layer_02).child(el().w(160.0 * pct).h(5.0).radius(999.0).fill(k.c.text_base));
+        let fill = el().key("progress-bar-fill").w(160.0 * pct).h(5.0).radius(999.0).fill(k.c.text_base).frame_motion(spring);
+        let track = el().w(160.0).h(5.0).radius(999.0).fill(k.c.layer_02).child(fill);
         return row().gap(8.0).center_y().child(track).child(text(format!("{done}/{total}")).font(k.ty.small.features("'tnum' 1")).color(k.c.text_faint));
     }
-    let mut pips = row().gap(4.0).center_y();
+
+    let active_bg = || {
+        el()
+            .key("active-pip-bg")
+            .matched("review-progress-active")
+            .matched_in_place()
+            .matched_motion(spring)
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .radius(999.0)
+            .fill(k.c.text_base.alpha(0.1))
+    };
+
+    let mut pips = row()
+        .key("progress-strip")
+        .h(28.0)
+        .px(4.0)
+        .gap(2.0)
+        .center_y()
+        .radius(999.0)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_muted)
+        .motion(spring);
+
     for (at, &index) in open.order.iter().enumerate() {
         let step = at + 1;
         let finding = &open.findings.findings[index];
         let is_current = open.cursor == step;
+        let dot_w = if is_current { 18.0 } else { 7.0 };
+        let base_dot = el().key(format!("pip-dot-{step}")).size(dot_w, 7.0).radius(999.0).frame_motion(spring).motion(spring);
         let dot = match finding.decision {
-            Some(Decision::Keep) => el().size(if is_current { 18.0 } else { 8.0 }, 8.0).radius(4.0).fill(k.c.success.icon),
-            Some(Decision::Posted) => el().size(if is_current { 18.0 } else { 8.0 }, 8.0).radius(4.0).fill(k.c.text_faint),
-            Some(Decision::Skip) => el().size(if is_current { 18.0 } else { 6.0 }, 6.0).radius(3.0).fill(k.c.border_strong),
-            None if is_current => el().size(18.0, 8.0).radius(4.0).fill(k.c.text_base),
-            None => el().size(8.0, 8.0).radius(4.0).border(1.5, if finding.is_minor() { k.c.border_strong } else { k.c.warning.icon }),
+            Some(Decision::Keep) => base_dot.fill(k.c.success.icon),
+            Some(Decision::Posted) => base_dot.fill(k.c.text_faint),
+            Some(Decision::Skip) => base_dot.fill(k.c.border_strong),
+            None if is_current => base_dot.fill(k.c.text_base),
+            None => base_dot.fill(Color::TRANSPARENT).border(1.5, if finding.is_minor() { k.c.border_strong } else { k.c.warning.icon }),
         };
         let pip = row()
             .key(format!("pip-{step}"))
             .role("button")
             .label(format!("Finding {step}: {}", finding.title))
             .h(20.0)
-            .px(2.0)
+            .px(5.0)
             .center()
             .radius(999.0)
             .hover_fill(k.c.hover)
+            .children(is_current.then(active_bg))
             .child(dot)
-            .on_press(move |app: &mut App, tx: &mut Tx| {
-                tx.instant();
-                app.read(step);
-            });
+            .on_press(move |app: &mut App| app.read(step));
         pips = pips.child(pip);
     }
-    // Final summary pip
+
+    // Final summary step
     let summary_step = total + 1;
     let is_summary = open.is_summary();
     let summary_pip = row()
@@ -140,21 +169,19 @@ fn progress_strip(open: &OpenPr, k: &Kit) -> El {
         .role("button")
         .label("Review summary")
         .h(20.0)
-        .px(5.0)
+        .px(7.0)
         .center()
         .radius(999.0)
-        .fill(if is_summary { k.c.pressed } else { Color::TRANSPARENT })
         .hover_fill(k.c.hover)
+        .children(is_summary.then(active_bg))
         .child(text("Post").font(k.ty.small_medium).color(if is_summary { k.c.text_base } else { k.c.text_faint }))
-        .on_press(move |app: &mut App, tx: &mut Tx| {
-            tx.instant();
-            app.read(summary_step);
-        });
-    pips.child(el().w(4.0)).child(summary_pip)
+        .on_press(move |app: &mut App| app.read(summary_step));
+    pips.child(el().size(1.0, 12.0).mx(2.0).fill(k.c.border_muted)).child(summary_pip)
 }
 
 /// Floating pill-shaped toolbar pinned at the bottom of the findings walkthrough.
 fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
+    let spring = k.motion.control;
     let total = open.order.len();
     let has_prev = open.cursor > 1;
     let has_next = !open.is_summary() && total > 0;
@@ -172,6 +199,8 @@ fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
         .radius(999.0)
         .fill(if k.dark { k.c.layer_02 } else { k.c.bg_base })
         .border(1.0, if k.dark { k.c.border_strong } else { k.c.border_base })
+        .motion(spring)
+        .frame_motion(spring)
         .no_window_drag()
         .child(prev)
         .child(counter)
@@ -204,11 +233,11 @@ fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
     let kept = open.picks().len();
     let undecided = open.findings.tally().undecided;
     let post_label = if kept > 0 {
-        format!("Post {kept}…")
+        format!("Post {kept}")
     } else if undecided == 0 {
-        "Approve PR…".into()
+        "Approve PR".into()
     } else {
-        "Post…".into()
+        "Post".into()
     };
     let primary = kept > 0 || undecided == 0 || open.is_summary();
     let post_btn = row()
@@ -221,10 +250,15 @@ fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
         .gap(6.0)
         .center_y()
         .radius(999.0)
+        .motion(spring)
+        .frame_motion(spring)
         .press_scale(0.97)
         .child(text(post_label).font(k.ty.ui_medium).color(if primary { k.c.text_contrast } else { k.c.text_muted }))
         .child(pill_key_cap("p", primary, k))
-        .on_press(|app: &mut App, tx: &mut Tx| app.run(Action::Post, tx));
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            tx.instant();
+            app.run(Action::Post, tx);
+        });
     let post_btn = if primary { post_btn.fill(k.c.bg_contrast) } else { post_btn.hover_fill(k.c.hover) };
 
     bar = bar.child(pill_divider(k)).child(post_btn);
@@ -246,12 +280,10 @@ fn pill_icon_button(key: &'static str, glyph: &'static Icon, label_text: &'stati
         .center()
         .radius(999.0)
         .fill(k.c.text_base.alpha(if enabled { 0.06 } else { 0.0 }))
+        .motion(k.motion.control)
         .child(icons::draw(glyph, 16.0, color));
     if enabled {
-        btn.hover_fill(k.c.hover).press_scale(0.95).on_press(move |app: &mut App, tx: &mut Tx| {
-            tx.instant();
-            app.run(action, tx);
-        })
+        btn.hover_fill(k.c.hover).press_scale(0.95).on_press(move |app: &mut App, tx: &mut Tx| app.run(action, tx))
     } else {
         btn
     }
@@ -264,6 +296,7 @@ fn pill_action(key: &'static str, glyph: &'static Icon, text_label: &'static str
         (false, _) => (Color::TRANSPARENT, k.c.text_base, None),
     };
     let icon_color = if active { fg } else { k.c.text_muted };
+    let spring = k.motion.control;
     let mut btn = row()
         .key(key)
         .role("button")
@@ -276,12 +309,16 @@ fn pill_action(key: &'static str, glyph: &'static Icon, text_label: &'static str
         .radius(999.0)
         .fill(fill)
         .hover_fill(if active { fill } else { k.c.hover })
+        .motion(spring)
+        .frame_motion(spring)
         .press_scale(0.97)
         .child(icons::draw(glyph, 15.0, icon_color))
         .child(text(text_label).font(if active { k.ty.ui_medium } else { k.ty.ui }).color(fg))
         .child(pill_key_cap(shortcut, false, k))
         .on_press(move |app: &mut App, tx: &mut Tx| {
-            tx.instant();
+            if action == Action::Edit {
+                tx.instant();
+            }
             app.run(action, tx);
         });
     if let Some(bd) = border {
@@ -569,7 +606,14 @@ fn finding_badges(open: &OpenPr, finding: &Finding, k: &Kit) -> El {
         Some(Decision::Skip) => Some(Badge::new("Skipped").variant(BadgeVariant::Neutral).build(k)),
         Some(Decision::Posted) => Some(Badge::new("Posted").variant(BadgeVariant::Neutral).build(k)),
         None => None,
-    };
+    }
+    .map(|badge| {
+        badge
+            .key(format!("decision-{}-{:?}", open.cursor, finding.decision))
+            .animated_changes()
+            .transition(Transition::scale(0.94).combined(Transition::opacity()))
+            .transition_motion(Curve::tween(0.16, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_OUT))
+    });
     let pos = text(format!("{} of {}", open.cursor, open.order.len())).font(k.ty.small.features("'tnum' 1")).color(k.c.text_faint);
     row()
         .w_full()
@@ -743,7 +787,7 @@ fn summary_page(open: &OpenPr, k: &Kit) -> El {
 
     let heading = if undecided.is_empty() { "Ready to post" } else { "Review summary" };
     let subtitle = format!("{} approved · {} skipped{}", approved.len(), skipped.len(), if undecided.is_empty() { String::new() } else { format!(" · {} left", undecided.len()) });
-    let post_cta = if approved.is_empty() { "Approve PR…".to_owned() } else { format!("Post {} finding{}…", approved.len(), if approved.len() == 1 { "" } else { "s" }) };
+    let post_cta = if approved.is_empty() { "Approve PR".to_owned() } else { format!("Post {} finding{}", approved.len(), if approved.len() == 1 { "" } else { "s" }) };
     let actions = row()
         .gap(10.0)
         .center_y()

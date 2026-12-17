@@ -800,8 +800,7 @@ impl App {
         }
     }
 
-    /// Marks the chosen finding and moves on to the next one (or to the review summary after the last).
-    /// The same decision again takes it back.
+    /// Marks the chosen finding in place. The same decision again takes it back.
     pub fn decide(&mut self, decision: Decision) {
         let Some(open) = &mut self.pr else { return };
         let Some(index) = open.current() else { return };
@@ -811,11 +810,7 @@ impl App {
         }
         let next = if was == Some(decision) { None } else { Some(decision) };
         open.decided.push((index, was));
-        let saved = open.set_decision(index, next);
-        if next.is_some() {
-            open.choose(open.cursor + 1);
-        }
-        if let Err(error) = saved {
+        if let Err(error) = open.set_decision(index, next) {
             self.fail(error);
         }
     }
@@ -997,8 +992,11 @@ impl App {
     }
 
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        // Keys repeat all day, so nothing they do animates.
-        tx.instant();
+        let in_review = self.tab == Tab::Findings && self.pr.as_ref().is_some_and(OpenPr::in_review);
+        if !in_review {
+            // Inbox and diff keys repeat all day, so nothing they do animates.
+            tx.instant();
+        }
         if self.menu {
             return false;
         }
@@ -1008,6 +1006,9 @@ impl App {
             return true;
         }
         if let Some(binding) = keys::active(self).into_iter().find(|binding| binding.keys.contains(&&*name)) {
+            if !matches!(binding.action, Action::Next | Action::Previous | Action::First | Action::Last | Action::Decide(_) | Action::Undo) {
+                tx.instant();
+            }
             self.run(binding.action, tx);
             return true;
         }
@@ -1695,15 +1696,15 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_moves_on_and_the_same_one_again_takes_it_back() {
+    fn a_decision_stays_in_place_and_the_same_one_again_takes_it_back() {
         let mut app = inbox_of(1);
         let open = app.pr.as_mut().unwrap();
         open.findings.findings = vec![finding(None), finding(None)];
         open.order = vec![0, 1];
         open.choose(1);
         for (row, decision, then, decided) in [
-            (1, Decision::Keep, 2, [Some(Decision::Keep), None]),
-            (2, Decision::Skip, 3, [Some(Decision::Keep), Some(Decision::Skip)]),
+            (1, Decision::Keep, 1, [Some(Decision::Keep), None]),
+            (2, Decision::Skip, 2, [Some(Decision::Keep), Some(Decision::Skip)]),
             (1, Decision::Keep, 1, [None, Some(Decision::Skip)]),
         ] {
             app.read(row);
