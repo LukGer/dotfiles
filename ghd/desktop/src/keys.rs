@@ -37,6 +37,7 @@ pub enum Action {
     Post,
     Submission(Submission),
     Submit,
+    SubmitPending,
     Save,
     NextFile,
     PreviousFile,
@@ -113,7 +114,12 @@ pub fn name(ev: &KeyEvent) -> Cow<'_, str> {
         Key::Escape => "esc",
         _ => "",
     };
-    if ev.mods.cmd || ev.mods.ctrl { format!("{} {key}", if ev.mods.cmd { "⌘" } else { "⌃" }).into() } else { key.into() }
+    if ev.mods.cmd || ev.mods.ctrl {
+        let modifier = if ev.mods.cmd { "⌘" } else { "⌃" };
+        if ev.mods.shift { format!("⇧ {modifier} {key}").into() } else { format!("{modifier} {key}").into() }
+    } else {
+        key.into()
+    }
 }
 
 /// The keys to press together for `key`, as a keyboard labels them: `J` is Shift and J.
@@ -160,9 +166,9 @@ const MODELS: [&[&str]; 4] = [&["⌘ 1"], &["⌘ 2"], &["⌘ 3"], &["⌘ 4"]];
 fn posting() -> Vec<Binding> {
     vec![
         sheet(&["⌘ enter"], "Post", Action::Submit),
-        sheet(&["⌘ 1"], "Pending", Action::Submission(Submission::Pending)),
-        sheet(&["⌘ 2"], "Comment", Action::Submission(Submission::Comment)),
-        sheet(&["⌘ 3"], "Approve", Action::Submission(Submission::Approve)),
+        sheet(&["⇧ ⌘ enter"], "Save pending", Action::SubmitPending),
+        sheet(&["⌘ 1"], "Comment", Action::Submission(Submission::Comment)),
+        sheet(&["⌘ 2"], "Approve", Action::Submission(Submission::Approve)),
         sheet(&["esc"], "Cancel", Action::Back),
     ]
 }
@@ -371,7 +377,7 @@ mod tests {
 
     #[test]
     fn shifted_letters_show_the_shift_key() {
-        for (key, shown) in [("j", &["J"][..]), ("J", &["⇧", "J"]), ("⌘ R", &["⌘", "R"]), ("⌘ enter", &["⌘", "Enter"]), ("space", &["Space"]), ("?", &["?"]), ("→", &["→"])] {
+        for (key, shown) in [("j", &["J"][..]), ("J", &["⇧", "J"]), ("⌘ R", &["⌘", "R"]), ("⌘ enter", &["⌘", "Enter"]), ("⇧ ⌘ enter", &["⇧", "⌘", "Enter"]), ("space", &["Space"]), ("?", &["?"]), ("→", &["→"])] {
             assert_eq!(caps(key), shown, "{key}");
         }
     }
@@ -379,12 +385,14 @@ mod tests {
     #[test]
     fn a_key_is_named_as_it_is_shown() {
         let cmd = Mods { cmd: true, ..Mods::default() };
+        let shift_cmd = Mods { cmd: true, shift: true, ..Mods::default() };
         for (key, mods, shown) in [
             (Key::Text("j".into()), Mods::default(), "j"),
             (Key::Text("G".into()), Mods { shift: true, ..Mods::default() }, "G"),
             (Key::Text(" ".into()), Mods::default(), "space"),
             (Key::Down, Mods::default(), "↓"),
             (Key::Enter, cmd, "⌘ enter"),
+            (Key::Enter, shift_cmd, "⇧ ⌘ enter"),
             (Key::Command('r'), cmd, "⌘ R"),
             (Key::Text("r".into()), Mods { ctrl: true, ..Mods::default() }, "⌃ r"),
             (Key::Escape, Mods::default(), "esc"),

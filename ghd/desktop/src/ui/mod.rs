@@ -75,13 +75,18 @@ fn chosen_fill(line: El, chosen: bool, has_keys: bool, k: &Kit) -> El {
 }
 
 fn notice_line(notice: &Notice, k: &Kit) -> El {
-    let color = if notice.failed { k.c.danger.fg } else { k.c.text_base };
+    let (glyph, icon_color, text_color) = if notice.failed {
+        (&icons::CIRCLE_X, k.c.danger.fg, k.c.danger.fg)
+    } else {
+        (&icons::CIRCLE_CHECK, k.c.success.icon, k.c.text_base)
+    };
     row()
         .key("notice")
         .w_full()
-        .gap(12.0)
+        .gap(10.0)
         .center_y()
-        .child(text(notice.text.clone()).font(k.ty.ui).color(color).wrap().selectable(true).grow(1.0).min_w(0.0))
+        .child(icons::draw(glyph, 16.0, icon_color))
+        .child(text(notice.text.clone()).font(k.ty.ui).color(text_color).max_lines(2).truncate().selectable(true).grow(1.0).min_w(0.0))
         .child(hint("esc", "Dismiss", k).key("dismiss").on_press(|app: &mut App| app.notice = None))
 }
 

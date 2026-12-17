@@ -929,28 +929,37 @@ impl App {
 
     pub fn ask_to_post(&mut self) {
         let Some(open) = &self.pr else { return };
-        let submission = if open.picks().is_empty() { Submission::Approve } else { Submission::Pending };
-        self.posting = Some(PostDialog { submission, message: TextEdit::new(""), sending: false, error: None });
+        let submission = if open.picks().is_empty() { Submission::Approve } else { Submission::Comment };
+        self.posting = Some(PostDialog { submission, message: focused(String::new()), sending: false, error: None });
     }
 
     pub fn post(&mut self) {
+        let Some(submission) = self.posting.as_ref().map(|dialog| dialog.submission) else { return };
+        self.post_as(submission);
+    }
+
+    pub fn post_pending(&mut self) {
+        self.post_as(Submission::Pending);
+    }
+
+    fn post_as(&mut self, submission: Submission) {
         let (Some(open), Some(dialog)) = (&self.pr, &mut self.posting) else { return };
         if dialog.sending {
             return;
         }
         let picks = open.picks();
         let findings_file = open.review.as_ref().map(|saved| saved.file("findings")).unwrap_or_default();
-        if picks.is_empty() && dialog.submission != Submission::Approve {
+        if picks.is_empty() && submission != Submission::Approve {
             return;
         }
         dialog.sending = true;
         dialog.error = None;
-        let post = Post { key: open.key.clone(), findings_file, picks, submission: dialog.submission, message: dialog.message.text.trim().into() };
+        let post = Post { key: open.key.clone(), findings_file, picks, submission, message: dialog.message.text.trim().into() };
         let key = open.key.clone();
         self.background(move || ghd::post(&post), move |app, result| match result {
             Ok(posted) => {
                 app.posting = None;
-                app.tell(posted.message);
+                app.tell(post_summary(&key, submission, &posted));
                 let Some(open) = app.open_mut(&key) else { return };
                 let positions = posted.posted.iter().chain(&posted.skipped).filter_map(|position| position.checked_sub(1));
                 let marked = positions.map(|index| open.set_decision(index, Some(Decision::Posted))).collect::<Result<(), _>>();
@@ -1088,10 +1097,11 @@ impl App {
             Action::Submission(submission) => {
                 if let Some(dialog) = &mut self.posting {
                     dialog.submission = submission;
-                    dialog.message.focused = submission != Submission::Pending;
+                    dialog.message.focused = true;
                 }
             }
             Action::Submit => self.post(),
+            Action::SubmitPending => self.post_pending(),
             Action::Save => self.save_draft(),
             Action::NextFile => self.turn_file(Step::Next, tx),
             Action::PreviousFile => self.turn_file(Step::Previous, tx),
@@ -1511,6 +1521,20 @@ fn tally_note(tally: Tally) -> String {
     }
 }
 
+fn post_summary(key: &PrKey, submission: Submission, posted: &ghd::Posted) -> String {
+    let n = posted.posted.len();
+    let skipped = posted.skipped.len();
+    let comments = |c| if c == 1 { "1 comment".to_owned() } else { format!("{c} comments") };
+    let base = match (submission, n) {
+        (Submission::Approve, 0) => format!("Approved {}.", key.short()),
+        (Submission::Approve, n) => format!("Approved {} with {}.", key.short(), comments(n)),
+        (Submission::Pending, n) if n > 0 => format!("Added {} to your pending review on {}.", comments(n), key.short()),
+        (Submission::Comment, n) if n > 0 => format!("Posted {} to {}.", comments(n), key.short()),
+        _ => posted.message.lines().find(|line| !line.trim().is_empty()).unwrap_or("Review updated.").trim().to_owned(),
+    };
+    if skipped > 0 { format!("{base} ({skipped} already on GitHub)") } else { base }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1752,5 +1776,14 @@ mod tests {
         ] {
             assert_eq!(tally_note(Tally { total, undecided, kept }), note);
         }
+    }
+
+    #[test]
+    fn post_summary_stays_one_clean_line() {
+        let key = PrKey::new("o/unity", 15543);
+        let posted = ghd::Posted { message: "8 comment(s) added\npath/a.ts 1\npath/b.ts 2".into(), posted: vec![1, 2], skipped: vec![3] };
+        assert_eq!(post_summary(&key, Submission::Comment, &posted), "Posted 2 comments to unity #15543. (1 already on GitHub)");
+        assert_eq!(post_summary(&key, Submission::Pending, &ghd::Posted { posted: vec![1], ..Default::default() }), "Added 1 comment to your pending review on unity #15543.");
+        assert_eq!(post_summary(&key, Submission::Approve, &ghd::Posted::default()), "Approved unity #15543.");
     }
 }
