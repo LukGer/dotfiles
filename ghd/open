@@ -1,9 +1,9 @@
 #!/bin/zsh
 # Usage: ghd open tab|split|window|popup|floating <command> [args...]
 #
-# Runs the command in a new Ghostty surface with this shell's PATH and working
-# directory. Ghostty runs it as `exec -l <command>`, so it must be one command,
-# not a shell snippet. Outside Ghostty the command runs here instead.
+# Runs the command in a new Rex or Ghostty surface (falling back to Terminal.app
+# for windows) with this shell's working directory. Outside Rex/Ghostty,
+# tab/split run here instead.
 
 kind=$1; shift
 if [[ $kind == (popup|floating) ]]; then
@@ -19,10 +19,43 @@ if [[ $kind == (popup|floating) ]]; then
   fi
   exec "$@"
 fi
-if [[ $TERM_PROGRAM != ghostty && $kind != window ]]; then
+
+terminal=
+if [[ $TERM_PROGRAM == ghostty ]]; then
+  terminal=ghostty
+elif [[ $TERM_PROGRAM == rex || ( $TERM_PROGRAM == tmux && -n $REX_BLOCK ) ]]; then
+  terminal=rex
+elif [[ $kind == window ]]; then
+  if [[ -d /Applications/Rex.app || -d ~/Applications/Rex.app ]]; then
+    terminal=rex
+  elif [[ -d /Applications/Ghostty.app || -d ~/Applications/Ghostty.app ]]; then
+    terminal=ghostty
+  else
+    terminal=terminal
+  fi
+fi
+
+if [[ -z $terminal ]]; then
   exec "$@"
 fi
-osascript - $kind "${(j: :)${(qq)@}}" $PWD "PATH=$PATH" >/dev/null <<'APPLESCRIPT'
+
+case $terminal in
+  rex)
+    osascript - $kind "${(j: :)${(qq)@}}" $PWD "PATH=$PATH" >/dev/null <<'APPLESCRIPT'
+on run {kind, cmd, cwd, pathEnv}
+  tell application "Rex"
+    if kind is "window" then
+      new session at cwd running cmd
+    else
+      run command cmd at cwd
+    end if
+    activate
+  end tell
+end run
+APPLESCRIPT
+    ;;
+  ghostty)
+    osascript - $kind "${(j: :)${(qq)@}}" $PWD "PATH=$PATH" >/dev/null <<'APPLESCRIPT'
 on run {kind, cmd, cwd, pathEnv}
   tell application "Ghostty"
     set cfg to new surface configuration
@@ -39,3 +72,15 @@ on run {kind, cmd, cwd, pathEnv}
   end tell
 end run
 APPLESCRIPT
+    ;;
+  terminal)
+    osascript - $kind "${(j: :)${(qq)@}}" $PWD "PATH=$PATH" >/dev/null <<'APPLESCRIPT'
+on run {kind, cmd, cwd, pathEnv}
+  tell application "Terminal"
+    do script "cd " & quoted form of cwd & " && " & cmd
+    activate
+  end tell
+end run
+APPLESCRIPT
+    ;;
+esac

@@ -460,6 +460,15 @@ def test_popup_can_open_a_ghostty_tab_with_literal_arguments(cli):
     assert shlex.split(surfaces[0][2]) == ["printf", "hello 'world' $HOME"]
 
 
+def test_open_window_uses_rex_when_term_program_is_rex(cli):
+    result, calls = cli("open", "window", "claude", "/visual-review 42", TERM_PROGRAM="rex")
+    assert result.returncode == 0, result.stderr
+    surfaces = [args for name, *args in calls if name == "osascript"]
+    assert len(surfaces) == 1, calls
+    assert surfaces[0][1] == "window"
+    assert shlex.split(surfaces[0][2]) == ["claude", "/visual-review 42"]
+
+
 @pytest.mark.parametrize("action, script", [("past", "history.py"), ("post", "post.py")])
 def test_menu_opens_the_selected_picker_in_a_larger_popup(cli, action, script):
     result, calls = cli("review", "owner/repo", "42", MENU_CHOICE=json.dumps({"action": action}))
