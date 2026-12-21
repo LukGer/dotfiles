@@ -12,7 +12,7 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
     let (what, action) = match (dialog.submission, picks) {
         (Submission::Approve, 0) => ("Approves the pull request without inline comments.".to_owned(), "Approve".to_owned()),
         (Submission::Approve, _) => (format!("Posts {comments} and approves the pull request."), format!("Approve · {picks}")),
-        (_, 0) => ("Approve at least one finding to post comments, or switch to Approve.".to_owned(), "Post".to_owned()),
+        (_, 0) => ("Keep at least one finding to post comments, or switch to Approve.".to_owned(), "Post".to_owned()),
         (_, _) => (format!("Posts {comments} as a review now, or save {} as pending on GitHub.", if picks == 1 { "it" } else { "them" }), format!("Post {comments}")),
     };
     let can_post = picks > 0 || dialog.submission == Submission::Approve;
@@ -26,7 +26,7 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
         .auto_grow(3, 8)
         .return_inserts_newline(true)
         .on_key_preview(App::key)
-        .on_edit_opt(|app: &mut App| app.posting.as_mut().map(|dialog| &mut dialog.message))
+        .on_edit_opt(|app: &mut App| app.posting.as_mut().filter(|dialog| !dialog.sending).map(|dialog| &mut dialog.message))
         .build(k);
 
     let mut body = col()
@@ -42,7 +42,14 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
         body = body.child(text(error.clone()).key("error").font(k.ty.ui).color(k.c.danger.fg).wrap().selectable(true));
     }
 
-    let cancel = hint("esc", "Cancel", k).key("cancel").on_press(|app: &mut App| app.posting = None);
+    let left = open.findings.tally().undecided;
+    if left > 0 {
+        body = body.child(text(format!("{left} still undecided · These comments won’t be included.")).font(k.ty.ui).color(k.c.warning.fg));
+    }
+    if dialog.confirm_change {
+        body = body.child(text("New commits arrived. Check the latest changes before submitting.").font(k.ty.ui_medium).color(k.c.danger.fg));
+    }
+    let cancel = if dialog.sending { el() } else { hint("esc", "Cancel", k).key("cancel").on_press(App::back) };
     let pending = (picks > 0).then(|| {
         let mut btn = row()
             .key("submit-pending")
@@ -63,7 +70,7 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
         btn
     });
 
-    let label = if dialog.sending { "Posting…".to_owned() } else { action };
+    let label = if dialog.sending { "Posting…".to_owned() } else if dialog.confirm_change { "Check new commit…".into() } else if dialog.error.is_some() { format!("Retry · {action}") } else { action };
     let enabled = !dialog.sending && can_post;
     let mut submit = row()
         .key("submit")
@@ -89,7 +96,7 @@ pub fn view(open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut Vec<El>) {
         .open(true)
         .width(580.0)
         .fit()
-        .on_close(|app: &mut App| app.posting = None)
+        .on_close(|app: &mut App| { if app.posting.is_some() { app.back() } })
         .child(body)
         .build(k, layer);
 }

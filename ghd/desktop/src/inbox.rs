@@ -49,6 +49,8 @@ pub struct Pr {
     pub body: String,
     #[serde(default)]
     pub branch: String,
+    #[serde(default, rename = "HeadSHA")]
+    pub head_sha: String,
     #[serde(default)]
     pub author: Option<Author>,
     #[serde(default)]

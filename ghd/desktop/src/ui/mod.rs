@@ -32,8 +32,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         (None, _) => message(&k, "No PR to show", "Your review requests and reviews appear here."),
         (Some(open), Tab::Findings) => findings::view(app, open, &k, &mut layer),
         (Some(open), Tab::Changes) => changes::view(app, open, &k),
+        (Some(open), Tab::Chat) => conversation(app, &app.chats[&open.key], &k),
         (Some(open), Tab::Screens) => screens::view(app, open, &k),
     };
+    let page = if app.pr.as_ref().is_some_and(|open| app.in_detail_mode() && app.tab != Tab::Chat && app.stale(&open.key)) {
+        col().w_full().child(row().w_full().px(16.0).py(8.0).fill(k.c.layer_02)
+            .child(text("New commits arrived · You’re reading an earlier review").font(k.ty.ui_medium).color(k.c.text_base))
+            .child(el().grow(1.0)).child(hint("r", "Review new changes", &k).on_press(|app: &mut App, tx: &mut Tx| app.run(Action::Reviews, tx))))
+            .child(page.grow(1.0).min_h(0.0))
+    } else { page };
     let detail = col().key("detail").grow(1.0).min_w(0.0).h_full().min_h(0.0).child(bar(app, &k)).child(rule(&k)).child(page.grow(1.0).min_h(0.0));
     let inbox = app.shows_inbox().then(|| [inbox::view(app, &k).grow(1.0).min_w(0.0), edge(&k)]);
     let frame = row().key("frame").w_full().grow(1.0).min_h(0.0).children(inbox.into_iter().flatten()).child(detail);
@@ -56,7 +63,7 @@ fn bar(app: &App, k: &Kit) -> El {
     let number = text(open.key.short()).font(k.ty.ui).color(k.c.text_faint);
     let title = text(open.title.clone()).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).min_w(0.0);
     let tabs = Tab::ALL.map(|tab| option(tab.title(), tab.key()[0], app.tab == tab, Action::View(tab), k));
-    bar.child(number).child(title).child(row().key("tabs").gap(4.0).children(tabs))
+    bar.child(number).child(title).child(row().key("tabs").gap(4.0).children(tabs).child(option("Chat", "t", app.tab == Tab::Chat, Action::Chat, k)))
 }
 
 /// A tab of the PR: what it lists on the left, the chosen one on the right.
@@ -224,7 +231,8 @@ fn composer(draft: &Draft, label: &str, hint_text: &str, action: &str, k: &Kit) 
         .gap(8.0)
         .center_y()
         .justify_end()
-        .child(hint("esc", "Cancel", k).key("cancel-draft").on_press(App::drop_draft))
+        .child(hint("esc", "Close", k).key("cancel-draft").on_press(App::back))
+        .child(pressable(k).child(text("Discard").font(k.ty.ui).color(k.c.danger.fg)).on_press(App::drop_draft))
         .child(key_cap("⌘ enter", k))
         .child(save);
     col().key("composer").w_full().gap(8.0).child(editor).child(buttons)
@@ -237,4 +245,45 @@ fn scroller(key: &str, k: &Kit, content: El) -> El {
 
 fn check(color: Color, _k: &Kit) -> El {
     icons::draw(&icons::CHECK, 14.0, color)
+}
+
+fn conversation(app: &App, chat: &crate::app::Chat, k: &Kit) -> El {
+    let mut thread = col().gap(16.0);
+    if chat.messages.is_empty() && chat.waiting.is_none() {
+        thread = thread.child(text("Ask about this pull request").font(title_style(k)).color(k.c.text_base))
+            .child(text("OpenCode reads the PR description and diff with each question.").font(k.ty.ui).color(k.c.text_muted));
+    }
+    if chat.messages.is_empty() && chat.waiting.is_none() && chat.input.text.is_empty() {
+        for prompt in ["Walk me through the changes", "Where could this break?", "What should I test manually?"] {
+            thread = thread.child(pressable(k).key(prompt).child(text(prompt).font(k.ty.ui_medium).color(k.c.text_base))
+                .on_press(move |app: &mut App, tx: &mut Tx| {
+                    if let Some(chat) = app.chat_mut() { chat.input.text = prompt.into(); }
+                    app.send();
+                    tx.focus("question", false);
+                }));
+        }
+    }
+    let question = |q: &String| text(q.clone()).font(k.ty.body_medium).color(k.c.text_base).wrap().selectable(true);
+    for (i, (prompt, answer)) in chat.messages.iter().enumerate() {
+        thread = thread.child(question(prompt)).child(markdown(answer.clone()).key(format!("answer-{i}")).build(k)).child(rule(k));
+    }
+    if let Some(q) = &chat.waiting {
+        thread = thread.child(question(q)).child(text("Reading the PR…").font(k.ty.ui).color(k.c.text_muted));
+    }
+    if let Some(error) = &chat.error {
+        thread = thread.child(text(error.clone()).font(k.ty.ui).color(k.c.danger.fg).wrap().selectable(true));
+    }
+    let input = TextArea::new(&chat.input).label("Question").placeholder("Ask a question…").width(None)
+        .auto_grow(2, 8).return_inserts_newline(true).on_key_preview(App::key)
+        .on_edit_opt(|app: &mut App| app.chat_mut().map(|chat| &mut chat.input)).build(k).key("question");
+    let models = active(app).into_iter().filter_map(|binding| match binding.action {
+        Action::Model(i) => Some(option(&binding.label, binding.keys[0], i == chat.model, binding.action, k)),
+        _ => None,
+    });
+    let send = Button::new("Send").variant(ButtonVariant::Contrast).disabled(chat.waiting.is_some() || chat.input.text.trim().is_empty())
+        .on_press(App::send).build(k);
+    let composer = col().w_full().max_w(PAGE).gap(8.0).pb(16.0).child(input)
+        .child(row().w_full().center_y().children(models).child(el().grow(1.0)).child(send));
+    let messages = col().w_full().items_center().child(thread.w_full().max_w(PAGE).py(24.0));
+    col().w_full().items_center().child(scroller("conversation", k, messages).min_h(0.0)).child(composer)
 }

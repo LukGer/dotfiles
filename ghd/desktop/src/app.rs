@@ -25,17 +25,18 @@ pub enum Tab {
     Findings,
     Changes,
     Screens,
+    Chat,
 }
 
 impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Findings, Tab::Changes, Tab::Screens];
 
     pub fn title(self) -> &'static str {
-        ["Review", "Changes", "Screens"][self as usize]
+        ["Review", "Changes", "Screens", "Chat"][self as usize]
     }
 
     pub fn key(self) -> &'static [&'static str] {
-        [&["1"], &["2"], &["3"]][self as usize]
+        [&["1"], &["2"], &["3"], &["t"]][self as usize]
     }
 }
 
@@ -82,13 +83,14 @@ pub struct OpenPr {
     /// The chosen row: the overview, then the findings in `order`.
     pub cursor: usize,
     /// The overview's choice, once you moved.
-    pub choice: Option<Choice>,
+    pub submitted: Option<String>,
     /// Whether the overview lists every message, not only the first few.
     pub all_news: bool,
     /// When you had last read the PR as it was opened. What came after is news.
     last_read: Option<DateTime<Utc>>,
     pub why: bool,
     pub whole_summary: bool,
+    pub show_previous: bool,
     /// The code the chosen finding is about.
     pub snippet: DiffState,
     pub diff: DiffState,
@@ -109,6 +111,9 @@ pub struct OpenPr {
 }
 
 pub struct PostDialog {
+    pub head: String,
+    pub confirm_change: bool,
+    retry: Option<String>,
     pub submission: Submission,
     pub message: TextEdit,
     pub sending: bool,
@@ -165,7 +170,22 @@ pub struct Item {
     pub tone: SignalTone,
 }
 
+pub struct Chat {
+    pub input: TextEdit,
+    pub model: usize,
+    pub messages: Vec<(String, String)>,
+    pub waiting: Option<String>,
+    pub error: Option<String>,
+    session: Option<String>,
+    scroll: bool,
+}
+
 pub struct App {
+    pub chats: HashMap<PrKey, Chat>,
+    history: Vec<Tab>,
+    search_origin: Option<PrKey>,
+    reveal_pr: Option<PrKey>,
+    drafts: Vec<(PrKey, Option<PathBuf>, Target, String)>,
     handle: Option<AppHandle<App>>,
     images: Option<ImageCache>,
     pub pictures: HashMap<PathBuf, Image>,
@@ -210,6 +230,11 @@ pub struct App {
 impl App {
     pub fn new(handle: Option<AppHandle<App>>) -> App {
         let mut app = App {
+            chats: HashMap::new(),
+            history: Vec::new(),
+            search_origin: None,
+            reveal_pr: None,
+            drafts: Vec::new(),
             handle,
             images: None,
             pictures: HashMap::new(),
@@ -251,7 +276,7 @@ impl App {
         if let Some(set) = crate::fixtures::wanted() {
             return self.show_fixture(set);
         }
-        match rune::extra_args().into_iter().find_map(|arg| PrKey::parse(&arg)) {
+        match rune::extra_args().iter().find_map(|arg| PrKey::parse(arg)) {
             Some(key) => self.open(key),
             None => self.show_first(),
         }
@@ -292,6 +317,16 @@ impl App {
         if self.fixture.is_some() {
             self.load_pictures();
         }
+        if let Some(key) = self.reveal_pr.take() {
+            tx.scroll_into_view(row_key(&key));
+            return true;
+        }
+        if self.tab == Tab::Chat
+            && let Some(chat) = self.chat_mut().filter(|chat| chat.scroll) {
+                chat.scroll = false;
+                tx.scroll_to_bottom_instant("conversation");
+                return true;
+            }
         // A search shows what it finds as you type.
         let found = self.chosen().filter(|key| self.pr.as_ref().is_some_and(|open| open.key != *key));
         if let Some(key) = found {
@@ -427,9 +462,14 @@ impl App {
         let newer = self.pr.as_ref().map(|open| open.key.clone()).filter(|key| path(&self.store, key) != path(&store, key));
         self.store = store;
         self.count();
-        let busy = self.posting.is_some() || self.pr.as_ref().is_some_and(|open| open.draft.is_some());
-        if let Some(key) = newer.filter(|_| !busy) {
-            self.load(key);
+        let busy = self.in_detail_mode() || self.posting.is_some() || self.pr.as_ref().is_some_and(|open| open.draft.is_some());
+        if let Some(key) = newer {
+            if busy && self.store.newest(&key).is_some() {
+                self.ready_reviews.insert(key);
+                self.tell("New review ready · Open it from the inbox.");
+            } else if !busy {
+                self.load(key);
+            }
         }
     }
 
@@ -486,7 +526,7 @@ impl App {
                 Some(self.progress(&key))
             } else if let Some(tally) = self.tallies.get(&key) {
                 let note = tally_note(*tally);
-                Some(if self.stale(&key) { format!("{note} · new commits") } else { note })
+                Some(if self.stale(&key) { "New commits".into() } else { note })
             } else {
                 None
             };
@@ -556,7 +596,12 @@ impl App {
 
     /// Whether commits were pushed after the PR's newest review.
     pub fn stale(&self, key: &PrKey) -> bool {
-        let reviewed = self.store.newest(key).and_then(Saved::saved_at);
+        let saved = self.pr.as_ref().filter(|open| &open.key == key).and_then(|open| open.review.as_ref()).or_else(|| self.store.newest(key));
+        if let (Some(saved), Some(pr)) = (saved, self.inbox_pr(key))
+            && !saved.meta.sha.is_empty() && !pr.head_sha.is_empty() {
+                return saved.meta.sha != pr.head_sha;
+            }
+        let reviewed = saved.and_then(Saved::saved_at);
         let pushed = self.inbox_pr(key).and_then(|pr| pr.head_committed_at).map(SystemTime::from);
         matches!((reviewed, pushed), (Some(reviewed), Some(pushed)) if pushed > reviewed)
     }
@@ -583,7 +628,10 @@ impl App {
 
     /// Selects the PR in the 50/50 overview and marks it read.
     pub fn open(&mut self, key: PrKey) {
-        self.ready_reviews.remove(&key);
+        if self.posting.is_some() { return }
+        if self.ready_reviews.remove(&key) && self.pr.as_ref().is_some_and(|open| open.key == key && open.draft.is_none()) {
+            self.load(key.clone());
+        }
         self.go_in(key);
     }
 
@@ -598,7 +646,8 @@ impl App {
     }
 
     /// Shows the PR beside the inbox. Text that is being written keeps its PR open.
-    fn show(&mut self, key: PrKey) -> bool {
+    pub fn show(&mut self, key: PrKey) -> bool {
+        if self.posting.is_some() { return false }
         let Some(open) = &self.pr else {
             self.load(key);
             return true;
@@ -634,11 +683,12 @@ impl App {
             findings: Findings::default(),
             order: Vec::new(),
             cursor: 0,
-            choice: None,
+            submitted: None,
             all_news: false,
             last_read: before.as_ref().map_or_else(|| row.and_then(|row| row.last_read), |open| open.last_read),
             why: true,
             whole_summary: false,
+            show_previous: false,
             snippet: DiffState::new(Vec::new()),
             diff: DiffState::new(Vec::new()),
             diff_loading: Loading::Busy,
@@ -670,6 +720,7 @@ impl App {
         self.menu = false;
         self.posting = None;
         if before.is_none() {
+            self.history.clear();
             self.tab = Tab::Findings;
         }
         let key = open.key.clone();
@@ -742,6 +793,20 @@ impl App {
         }
     }
 
+    fn advance_inbox(&mut self, key: &PrKey, requests_only: bool) {
+        self.go_to(Tab::Findings);
+        self.change_pr(|open| open.choose(0));
+        let rows: Vec<_> = self.shown_groups().into_iter().flat_map(|(group, rows)| rows.into_iter().map(move |row| (group, row))).collect();
+        let start = rows.iter().position(|(_, row)| &row.key == key).map_or(0, |i| i + 1);
+        let next = rows.iter().cycle().skip(start).take(rows.len()).find(|(group, row)| {
+            &row.key != key && !row.hidden && ((*group == Group::ToReview && !row.covered) || (!requests_only && (*group == Group::Ready || row.unread && *group != Group::Reviewing)))
+        });
+        if let Some((_, row)) = next {
+            self.show(row.key.clone());
+            self.reveal_pr = Some(row.key.clone());
+        }
+    }
+
     pub fn start_review(&mut self, model: usize, instructions: String) {
         self.menu = false;
         self.model = model;
@@ -750,12 +815,18 @@ impl App {
         if self.running(&key) {
             return;
         }
+        self.advance_inbox(&key, true);
+        self.tell(format!("Reviewing {} with {}", key.short(), short_model(&model)));
         self.starting.insert(key.clone());
         let reviewed = key.clone();
-        self.background(move || ghd::review(&reviewed, &model, &instructions), move |app, result| {
+        self.background(move || {
+            ghd::review(&reviewed, &model, &instructions)?;
+            Ok(Store::load(&paths::store()))
+        }, move |app, result: Result<Store, String>| {
             app.starting.remove(&key);
             match result {
-                Ok(()) => {
+                Ok(store) => {
+                    app.adopt(store);
                     app.ready_reviews.insert(key.clone());
                     app.alert(&key, "Your review is ready");
                 }
@@ -764,11 +835,40 @@ impl App {
         });
     }
 
-    fn chat(&mut self) {
-        let Some(key) = self.pr.as_ref().map(|open| open.key.clone()) else { return };
-        self.background(move || ghd::chat(&key), |app, result| match result {
-            Ok(()) => app.tell("The chat opened in a terminal."),
-            Err(error) => app.fail(error),
+    pub fn chat_mut(&mut self) -> Option<&mut Chat> {
+        self.chats.get_mut(&self.pr.as_ref()?.key)
+    }
+
+    pub fn send(&mut self) {
+        let Some(key) = self.chosen() else { return };
+        let Some(chat) = self.chats.get_mut(&key) else { return };
+        let Some(model) = self.models.get(chat.model).cloned() else { return };
+        let question = chat.input.text.trim().to_owned();
+        if question.is_empty() || chat.waiting.is_some() { return }
+        chat.waiting = Some(question.clone());
+        chat.input = focused(String::new());
+        chat.error = None;
+        chat.scroll = true;
+        let session = chat.session.clone();
+        let wanted = key.clone();
+        self.background(move || ghd::ask(&wanted, &model, &question, session.as_deref()), move |app, result| {
+            let Some(chat) = app.chats.get_mut(&key) else { return };
+            let Some(question) = chat.waiting.take() else { return };
+            match result {
+                Ok(reply) => {
+                    chat.session = Some(reply.session);
+                    chat.messages.push((question, reply.answer));
+                }
+                Err(error) => {
+                    chat.error = Some(error);
+                    if chat.input.text.is_empty() {
+                        chat.input = focused(question);
+                    } else {
+                        chat.error = Some(format!("{} · {question}", chat.error.take().unwrap_or_default()));
+                    }
+                }
+            }
+            chat.scroll = true;
         });
     }
 
@@ -778,11 +878,12 @@ impl App {
             self.ready_reviews.remove(&key);
             self.mark(true, |row| row.key() == key);
         }
-        self.change_pr(|open| open.choice = Some(choice));
+
         if let Some(action) = choice.action() {
             return self.run(action, tx);
         }
         match choice {
+            Choice::Progress => tx.scroll_into_view("review-progress"),
             Choice::Signal(index) => {
                 let Some(key) = self.pr.as_ref().map(|open| open.key.clone()) else { return };
                 let url = self.inbox_row(&key).and_then(|row| row.signals.get(index)).map(|signal| signal.url.clone());
@@ -845,43 +946,41 @@ impl App {
 
     /// Marks the chosen finding in place. The same decision again takes it back.
     pub fn decide(&mut self, decision: Decision) {
+        let Some(index) = self.pr.as_ref().and_then(OpenPr::current) else { return };
+        self.decide_at(index, decision);
         let Some(open) = &mut self.pr else { return };
-        let Some(index) = open.current() else { return };
-        let was = open.findings.findings[index].decision;
-        if was == Some(Decision::Posted) {
-            return;
-        }
-        let next = if was == Some(decision) { None } else { Some(decision) };
-        open.decided.push((index, was));
-        if let Err(error) = open.set_decision(index, next) {
-            self.fail(error);
+        if open.findings.findings[index].decision == Some(decision) {
+            let at = (open.cursor..open.order.len()).chain(0..open.cursor)
+                .find(|&at| open.findings.findings[open.order[at]].decision.is_none());
+            open.choose(at.unwrap_or(open.order.len()) + 1);
         }
     }
 
     /// Toggles a finding's decision in place (e.g. from the review summary).
     pub fn decide_at(&mut self, index: usize, decision: Decision) {
         let Some(open) = &mut self.pr else { return };
+        if open.submitted.is_some() { return }
         let Some(finding) = open.findings.findings.get(index) else { return };
         let was = finding.decision;
         if was == Some(Decision::Posted) {
             return;
         }
         let next = if was == Some(decision) { None } else { Some(decision) };
-        open.decided.push((index, was));
         if let Err(error) = open.set_decision(index, next) {
-            self.fail(error);
+            return self.fail(error);
         }
+        open.decided.push((index, was));
     }
 
     fn undo(&mut self) {
         let Some(open) = &mut self.pr else { return };
         let Some((index, was)) = open.decided.pop() else { return };
-        let saved = open.set_decision(index, was);
+        if let Err(error) = open.set_decision(index, was) {
+            open.decided.push((index, was));
+            return self.fail(error);
+        }
         if let Some(at) = open.order.iter().position(|&i| i == index) {
             open.choose(at + 1);
-        }
-        if let Err(error) = saved {
-            self.fail(error);
         }
     }
 
@@ -892,7 +991,7 @@ impl App {
         open.show_file(file);
         open.diff.set_cursor(Some(DiffLine { file, at }));
         open.reveal = Some(at);
-        self.tab = Tab::Changes;
+        self.go_to(Tab::Changes);
     }
 
     pub fn write(&mut self, target: Target, tx: &mut Tx) {
@@ -904,6 +1003,9 @@ impl App {
             }
             Target::Lines(_) | Target::Shot(_) | Target::Instructions => String::new(),
         };
+        let base = open.review.as_ref().map(|saved| saved.base.clone());
+        let text = self.drafts.iter().position(|(key, review, kind, _)| *key == open.key && *review == base && *kind == target)
+            .map_or(text, |i| self.drafts.remove(i).3);
         open.draft = Some(Draft { target, edit: focused(text), saving: false });
         open.annotate();
         tx.focus("draft", false);
@@ -929,6 +1031,11 @@ impl App {
                 Ok(()) => {
                     open.findings.findings[index].comment = comment;
                     self.drop_draft();
+                    if self.pr.as_ref().unwrap().findings.findings[index].decision != Some(Decision::Keep) {
+                        self.decide(Decision::Keep);
+                    } else {
+                        self.change_pr(OpenPr::start_review_walkthrough);
+                    }
                 }
                 Err(error) => self.fail(format!("The comment was not saved: {error}")),
             };
@@ -972,8 +1079,12 @@ impl App {
 
     pub fn ask_to_post(&mut self) {
         let Some(open) = &self.pr else { return };
+        if open.submitted.is_some() { return }
+        let head = self.inbox_pr(&open.key).map(|pr| pr.head_sha.clone()).filter(|sha| !sha.is_empty())
+            .or_else(|| open.review.as_ref().map(|saved| saved.meta.sha.clone())).unwrap_or_default();
+        let confirm_change = self.stale(&open.key);
         let submission = if open.picks().is_empty() { Submission::Approve } else { Submission::Comment };
-        self.posting = Some(PostDialog { submission, message: focused(String::new()), sending: false, error: None });
+        self.posting = Some(PostDialog { head, confirm_change, retry: None, submission, message: focused(String::new()), sending: false, error: None });
     }
 
     pub fn post(&mut self) {
@@ -987,7 +1098,15 @@ impl App {
 
     fn post_as(&mut self, submission: Submission) {
         let (Some(open), Some(dialog)) = (&self.pr, &mut self.posting) else { return };
-        if dialog.sending {
+        if dialog.sending { return }
+        let current = self.inbox.iter().find(|row| row.key() == open.key).map(|row| &row.pr.head_sha);
+        if let Some(head) = current.filter(|head| !head.is_empty() && **head != dialog.head) {
+            dialog.head.clone_from(head);
+            dialog.confirm_change = true;
+        }
+        if dialog.confirm_change {
+            dialog.confirm_change = false;
+            dialog.error = Some(format!("New commits arrived. Submit again to confirm posting against {:.7}.", dialog.head));
             return;
         }
         let picks = open.picks();
@@ -997,38 +1116,72 @@ impl App {
         }
         dialog.sending = true;
         dialog.error = None;
-        let post = Post { key: open.key.clone(), findings_file, picks, submission, message: dialog.message.text.trim().into() };
+        let post = Post { retry: dialog.retry.clone(), head: dialog.head.clone(), key: open.key.clone(), findings_file, picks, submission, message: dialog.message.text.trim().into() };
         let key = open.key.clone();
-        self.background(move || ghd::post(&post), move |app, result| match result {
-            Ok(posted) => {
-                app.posting = None;
-                app.tell(post_summary(&key, submission, &posted));
-                let Some(open) = app.open_mut(&key) else { return };
-                let positions = posted.posted.iter().chain(&posted.skipped).filter_map(|position| position.checked_sub(1));
-                let marked = positions.map(|index| open.set_decision(index, Some(Decision::Posted))).collect::<Result<(), _>>();
-                if let Err(error) = marked {
-                    app.fail(error);
+        self.background(move || ghd::post(&post), move |app, result| app.finish_post(&key, submission, result));
+    }
+
+    fn finish_post(&mut self, key: &PrKey, submission: Submission, result: Result<ghd::Posted, String>) {
+        let posted = match result {
+            Ok(posted) if posted.retry.is_some() => {
+                if let Some(dialog) = &mut self.posting {
+                    dialog.sending = false;
+                    dialog.retry = posted.retry;
+                    dialog.error = Some(posted.message);
                 }
+                return;
             }
+            Ok(posted) => posted,
             Err(error) => {
-                if let Some(dialog) = &mut app.posting {
+                if let Some(dialog) = &mut self.posting {
                     dialog.sending = false;
                     dialog.error = Some(error);
                 }
+                return;
             }
-        });
+        };
+        let Some(dialog) = self.posting.take() else { return };
+        let Some(open) = self.open_mut(key) else { return };
+        let mut failure = None;
+        for position in posted.posted.iter().chain(&posted.skipped) {
+            if let Some(index) = position.checked_sub(1)
+                && let Err(error) = open.set_decision(index, Some(Decision::Posted)) {
+                    failure = Some(error);
+                }
+        }
+        open.decided.clear();
+        if posted.submitted {
+            let action = if submission == Submission::Approve { "Approved" } else { "Commented" };
+            let status = format!("{action} · {:.7}", dialog.head);
+            if let Some(saved) = &open.review
+                && let Err(error) = std::fs::write(saved.file("submitted"), &status) {
+                    failure = Some(error.to_string());
+                }
+            open.submitted = Some(status);
+        }
+        self.advance_inbox(key, false);
+        self.count();
+        let summary = post_summary(key, submission, &posted);
+        if let Some(error) = failure {
+            self.fail(format!("{summary} Local save failed: {error}"));
+        } else {
+            self.tell(summary);
+        }
     }
 
     /// One step out: dialog → draft → tab → review walkthrough → 50/50 inbox+overview.
     pub fn back(&mut self) {
-        if self.posting.take().is_some() {
+        if let Some(dialog) = &self.posting {
+            if !dialog.sending { self.posting = None; }
             return;
         }
         let Some(open) = &mut self.pr else { return };
-        if open.draft.is_some() {
+        if let Some(draft) = &open.draft {
+            if draft.saving { return }
+            self.drafts.push((open.key.clone(), open.review.as_ref().map(|saved| saved.base.clone()), draft.target, draft.edit.text.clone()));
             self.drop_draft();
         } else if self.tab != Tab::Findings {
-            self.tab = Tab::Findings;
+            self.tab = self.history.pop().unwrap_or(Tab::Findings);
             self.menu = false;
         } else if open.in_review() {
             open.choose(0);
@@ -1039,16 +1192,18 @@ impl App {
         if let Some(key) = self.pr.as_ref().map(|open| open.key.clone()) {
             self.go_in(key);
         }
+        if tab == Tab::Findings {
+            self.history.clear();
+        } else if self.tab != tab {
+            self.history.push(self.tab);
+        }
         self.tab = tab;
         self.menu = false;
     }
 
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        let in_review = self.tab == Tab::Findings && self.pr.as_ref().is_some_and(OpenPr::in_review);
-        if !in_review {
-            // Inbox and diff keys repeat all day, so nothing they do animates.
-            tx.instant();
-        }
+        // Inbox and diff keys repeat all day, so nothing they do animates.
+        tx.instant();
         if self.menu {
             return false;
         }
@@ -1058,9 +1213,6 @@ impl App {
             return true;
         }
         if let Some(binding) = keys::active(self).into_iter().find(|binding| binding.keys.contains(&&*name)) {
-            if !matches!(binding.action, Action::Next | Action::Previous | Action::First | Action::Last | Action::Decide(_) | Action::Undo) {
-                tx.instant();
-            }
             self.run(binding.action, tx);
             return true;
         }
@@ -1072,6 +1224,10 @@ impl App {
     }
 
     pub fn run(&mut self, action: Action, tx: &mut Tx) {
+        if matches!(action, Action::Chat | Action::View(_) | Action::Reviews) && self.pr.as_ref().is_some_and(|open| open.draft.is_some()) {
+            self.back();
+            if self.pr.as_ref().is_some_and(|open| open.draft.is_some()) { return }
+        }
         match action {
             Action::Back => self.back(),
             Action::Next => self.step(Step::Next, tx),
@@ -1082,10 +1238,17 @@ impl App {
             Action::PreviousUnread => self.step_unread(-1, tx),
             Action::Open => self.enter(tx),
             Action::Find => {
+                self.search_origin = self.chosen();
                 self.search = Some(focused("".into()));
                 tx.focus("search", false);
             }
-            Action::EndFind => self.search = None,
+            Action::EndFind => {
+                self.search = None;
+                if let Some(key) = self.search_origin.take() {
+                    tx.scroll_into_view(row_key(&key));
+                    self.show(key);
+                }
+            }
             Action::Reviews => {
                 self.go_to(Tab::Findings);
                 if let Some(open) = &mut self.pr {
@@ -1100,8 +1263,19 @@ impl App {
                 }
                 self.write(Target::Instructions, tx);
             }
+            Action::Model(model) if self.tab == Tab::Chat => {
+                if let Some(chat) = self.chat_mut() { chat.model = model; }
+            }
             Action::Model(model) => self.model = model.min(self.models.len().saturating_sub(1)),
-            Action::Chat => self.chat(),
+            Action::Chat => {
+                let Some(key) = self.chosen() else { return };
+                self.chats.entry(key).or_insert_with(|| Chat {
+                    input: focused(String::new()), model: self.model, messages: vec![], waiting: None, error: None, session: None, scroll: true,
+                });
+                self.go_to(Tab::Chat);
+                tx.focus("question", false);
+            }
+            Action::Send => self.send(),
             Action::MarkRead(read) => {
                 let chosen = self.chosen();
                 self.mark(read, |row| Some(row.key()) == chosen);
@@ -1118,11 +1292,10 @@ impl App {
             Action::UnreadOnly => {
                 self.unread_only = !self.unread_only;
                 let keys = self.shown_keys();
-                if self.pr.as_ref().is_none_or(|open| !keys.contains(&open.key)) {
-                    if let Some(first) = keys.into_iter().next() {
+                if self.pr.as_ref().is_none_or(|open| !keys.contains(&open.key))
+                    && let Some(first) = keys.into_iter().next() {
                         self.show(first);
                     }
-                }
             }
             Action::ScrollDown | Action::ScrollUp => {
                 if let Some(open) = &self.pr {
@@ -1143,12 +1316,13 @@ impl App {
                 }
             }
             Action::Why => self.change_pr(|open| open.why = !open.why),
+            Action::PreviousReview => self.change_pr(|open| open.show_previous = !open.show_previous),
             Action::Summary => self.change_pr(|open| open.whole_summary = !open.whole_summary),
             Action::InChanges => self.show_in_changes(),
             Action::CheckFlags => self.check_flags(),
             Action::Post => self.ask_to_post(),
             Action::Submission(submission) => {
-                if let Some(dialog) = &mut self.posting {
+                if let Some(dialog) = self.posting.as_mut().filter(|dialog| !dialog.sending) {
                     dialog.submission = submission;
                     dialog.message.focused = true;
                 }
@@ -1225,7 +1399,7 @@ impl App {
                 open.shot = step.from(open.shot, open.shots().len());
                 tx.scroll_into_view(format!("shot-{}", open.shot));
             }
-            Tab::Changes => {}
+            Tab::Changes | Tab::Chat => {}
         }
     }
 
@@ -1255,7 +1429,9 @@ impl App {
         if self.search.is_some() {
             if !self.in_detail_mode() {
                 if let Some(key) = self.chosen() {
-                    self.open(key);
+                    self.search = None;
+                    self.show(key);
+                    return self.enter(tx);
                 } else {
                     self.search = None;
                 }
@@ -1271,13 +1447,21 @@ impl App {
             return;
         }
         if self.pr.as_ref().is_some_and(OpenPr::is_summary) {
+            if self.pr.as_ref().is_some_and(|open| open.findings.tally().undecided > 0) {
+                return self.change_pr(OpenPr::start_review_walkthrough);
+            }
             return self.ask_to_post();
         }
         let Some(key) = self.chosen() else { return };
         self.open(key);
         let Some(choice) = choices::chosen(self) else { return };
         match choice {
-            Choice::Review(_) | Choice::Reviews => self.menu = true,
+            Choice::Review(_) | Choice::Reviews => {
+                if let Some(model) = self.pr.as_ref().and_then(|open| open.review.as_ref()).and_then(|saved| self.models.iter().position(|model| *model == saved.meta.model)) {
+                    self.model = model;
+                }
+                self.menu = true;
+            }
             other => self.choose(other, tx),
         }
     }
@@ -1342,10 +1526,11 @@ impl OpenPr {
 
     fn show_review(&mut self, saved: Saved) -> Result<(), String> {
         self.findings = saved.findings()?;
+        self.submitted = std::fs::read_to_string(saved.file("submitted")).ok();
         self.review = Some(saved);
         let findings = &self.findings.findings;
         self.order = (0..findings.len()).collect();
-        self.order.sort_by_key(|&i| (findings[i].flag.is_none(), findings[i].severity.clone()));
+        self.order.sort_by_key(|&i| (!self.findings.reopened(&findings[i]), findings[i].flag.is_none(), findings[i].severity.clone()));
         self.choose(self.cursor);
         self.annotate();
         Ok(())
@@ -1360,7 +1545,7 @@ impl OpenPr {
     }
 
     pub fn is_summary(&self) -> bool {
-        !self.order.is_empty() && self.cursor == self.order.len() + 1
+        self.cursor == self.order.len() + 1
     }
 
     pub fn can_undo(&self) -> bool {
@@ -1383,11 +1568,11 @@ impl OpenPr {
 
     /// Moves into the step-by-step findings walkthrough, starting at the first undecided finding.
     pub fn start_review_walkthrough(&mut self) {
-        if self.order.is_empty() {
-            return;
+        if self.submitted.is_some() {
+            return self.choose(self.order.len() + 1);
         }
         let undecided = self.order.iter().position(|&index| self.findings.findings[index].decision.is_none());
-        self.choose(undecided.unwrap_or(0) + 1);
+        self.choose(undecided.unwrap_or(self.order.len()) + 1);
     }
 
     /// Whether the signal came after you last read the PR.
@@ -1406,7 +1591,7 @@ impl OpenPr {
     }
 
     pub fn choose(&mut self, row: usize) {
-        let max_row = if self.order.is_empty() { 0 } else { self.order.len() + 1 };
+        let max_row = self.order.len() + 1;
         self.cursor = row.min(max_row);
         let cut = self.current().and_then(|i| {
             let (file, at) = self.place(i)?;
@@ -1420,9 +1605,10 @@ impl OpenPr {
 
     fn set_decision(&mut self, index: usize, decision: Option<Decision>) -> Result<(), String> {
         let Some(finding) = self.findings.findings.get_mut(index) else { return Ok(()) };
-        finding.decision = decision;
         let saved = self.review.as_ref().map_or(Ok(()), |saved| saved.set(index, "decision", decision));
-        saved.map_err(|error| format!("Your decision was not saved: {error}"))
+        saved.map_err(|error| format!("Your decision was not saved: {error}"))?;
+        finding.decision = decision;
+        Ok(())
     }
 
     fn annotate(&mut self) {
@@ -1640,6 +1826,99 @@ mod tests {
     }
 
     #[test]
+    fn enter_checks_the_reviewed_commit_even_when_dates_are_missing() {
+        for (sha, menu, summary) in [("older", true, false), ("current", false, true)] {
+            let mut app = inbox_of(1);
+            app.inbox[0].pr.head_sha = "current".into();
+            let open = app.pr.as_mut().unwrap();
+            let mut meta: crate::store::Meta = serde_json::from_str(r#"{"repo":"o/r","pr":1}"#).unwrap();
+            meta.sha = sha.into();
+            open.review = Some(Saved { meta, base: PathBuf::new() });
+            app.run(Action::Open, &mut Tx::default());
+            assert_eq!((app.menu, app.pr.unwrap().is_summary()), (menu, summary));
+            assert!(app.posting.is_none());
+        }
+    }
+
+    #[test]
+    fn successful_submission_returns_to_the_next_request() {
+        for submission in [Submission::Approve, Submission::Comment, Submission::Pending] {
+            let mut app = inbox_of(2);
+            let open = app.pr.as_mut().unwrap();
+            open.findings.findings = vec![finding(Some(Decision::Keep))];
+            open.order = vec![0];
+            open.start_review_walkthrough();
+            let key = open.key.clone();
+            app.ask_to_post();
+            app.finish_post(&key, submission, Ok(ghd::Posted {
+                submitted: submission != Submission::Pending, posted: vec![1], ..Default::default()
+            }));
+            assert!(app.shows_inbox());
+            assert_eq!(state(&app), (2, false, vec![2]));
+            assert!(app.posting.is_none());
+        }
+    }
+
+    #[test]
+    fn partial_submission_keeps_the_message_and_retry_target() {
+        let mut app = inbox_of(1);
+        let key = app.chosen().unwrap();
+        app.ask_to_post();
+        let dialog = app.posting.as_mut().unwrap();
+        dialog.sending = true;
+        dialog.message.text = "My note".into();
+        app.back();
+        app.finish_post(&key, Submission::Approve, Ok(ghd::Posted {
+            message: "Still pending".into(), retry: Some("review".into()), ..Default::default()
+        }));
+        let dialog = app.posting.unwrap();
+        assert_eq!(dialog.retry.as_deref(), Some("review"));
+        assert_eq!(dialog.message.text, "My note");
+        assert_eq!(dialog.error.as_deref(), Some("Still pending"));
+        assert!(!dialog.sending);
+    }
+
+    #[test]
+    fn chat_preserves_the_origin_and_isolates_each_pr() {
+        let mut app = inbox_of(2);
+        let mut tx = Tx::default();
+        app.run(Action::View(Tab::Changes), &mut tx);
+        app.run(Action::Chat, &mut tx);
+        app.chat_mut().unwrap().input.text = "Why here?".into();
+        app.back();
+        assert_eq!(app.tab, Tab::Changes);
+        app.back();
+        app.show(PrKey::new("o/r", 2));
+        app.run(Action::Chat, &mut tx);
+        assert!(app.chat_mut().unwrap().input.text.is_empty());
+        app.back();
+        app.show(PrKey::new("o/r", 1));
+        app.run(Action::Chat, &mut tx);
+        assert_eq!(app.chat_mut().unwrap().input.text, "Why here?");
+    }
+
+    #[test]
+    fn rewrite_survives_escape_and_undo_returns_from_summary() {
+        let mut app = inbox_of(1);
+        let mut tx = Tx::default();
+        let open = app.pr.as_mut().unwrap();
+        open.findings.findings = vec![finding(None)];
+        open.order = vec![0];
+        open.choose(1);
+        app.run(Action::Edit, &mut tx);
+        app.pr.as_mut().unwrap().draft.as_mut().unwrap().edit.text = "Rewritten".into();
+        app.back();
+        app.run(Action::Edit, &mut tx);
+        app.save_draft();
+        assert!(app.pr.as_ref().unwrap().is_summary());
+        app.undo();
+        let open = app.pr.unwrap();
+        assert_eq!(open.current(), Some(0));
+        assert_eq!(open.findings.findings[0].comment, "Rewritten");
+        assert!(open.findings.findings[0].decision.is_none());
+    }
+
+    #[test]
     fn arrows_always_navigate_inbox_on_overview_and_detail_hides_sidebar() {
         use Action::*;
         let mut tx = Tx::default();
@@ -1668,7 +1947,7 @@ mod tests {
             ("review requested", "2020", None, 0, true, false),
             ("reply", "2020", None, 0, false, false),
             ("review requested", "2090", Some(&pending), 1, false, false),
-            ("review requested", "2020", Some(&decided), 0, false, true),
+            ("review requested", "2020", Some(&decided), 2, false, false),
             ("reply", "2020", Some(&pending), 1, false, false),
             ("reply", "2090", Some(&pending), 0, false, false),
         ] {
@@ -1816,15 +2095,15 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_stays_in_place_and_the_same_one_again_takes_it_back() {
+    fn a_decision_advances_to_the_next_undecided_or_summary() {
         let mut app = inbox_of(1);
         let open = app.pr.as_mut().unwrap();
         open.findings.findings = vec![finding(None), finding(None)];
         open.order = vec![0, 1];
         open.choose(1);
         for (row, decision, then, decided) in [
-            (1, Decision::Keep, 1, [Some(Decision::Keep), None]),
-            (2, Decision::Skip, 2, [Some(Decision::Keep), Some(Decision::Skip)]),
+            (1, Decision::Keep, 2, [Some(Decision::Keep), None]),
+            (2, Decision::Skip, 3, [Some(Decision::Keep), Some(Decision::Skip)]),
             (1, Decision::Keep, 1, [None, Some(Decision::Skip)]),
         ] {
             app.read(row);
@@ -1877,7 +2156,7 @@ mod tests {
     #[test]
     fn post_summary_stays_one_clean_line() {
         let key = PrKey::new("o/unity", 15543);
-        let posted = ghd::Posted { message: "8 comment(s) added\npath/a.ts 1\npath/b.ts 2".into(), posted: vec![1, 2], skipped: vec![3] };
+        let posted = ghd::Posted { submitted: true, retry: None, message: "8 comment(s) added\npath/a.ts 1\npath/b.ts 2".into(), posted: vec![1, 2], skipped: vec![3] };
         assert_eq!(post_summary(&key, Submission::Comment, &posted), "Posted 2 comments to unity #15543. (1 already on GitHub)");
         assert_eq!(post_summary(&key, Submission::Pending, &ghd::Posted { posted: vec![1], ..Default::default() }), "Added 1 comment to your pending review on unity #15543.");
         assert_eq!(post_summary(&key, Submission::Approve, &ghd::Posted::default()), "Approved unity #15543.");

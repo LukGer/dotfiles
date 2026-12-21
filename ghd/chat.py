@@ -17,6 +17,8 @@ def main():
     parser.add_argument("repo", help="owner/repo")
     parser.add_argument("pr", type=int)
     parser.add_argument("--model", help="OpenCode provider/model#variant; otherwise choose interactively")
+    parser.add_argument("--ask", help="Ask once and return the answer and OpenCode session as JSON")
+    parser.add_argument("--session")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ghd-chat-") as directory:
         directory = Path(directory)
@@ -28,7 +30,7 @@ def main():
                 return 0
             model = json.loads(selection.read_text())["model"]
 
-        print(f"Loading {args.repo}#{args.pr} from GitHub…", flush=True)
+        print(f"Loading {args.repo}#{args.pr} from GitHub…", flush=True, file=sys.stderr)
         view = json.loads(subprocess.run([
             "gh", "pr", "view", str(args.pr), "--repo", args.repo,
             "--json", "title,body,url,headRefName,baseRefName,headRefOid",
@@ -49,6 +51,24 @@ def main():
             "model": model,
             "instructions": [context.name],
         }))
+        if args.ask:
+            command = ["opencode", "run", "--format", "json", "--agent", "ghd-chat", "--model", model]
+            if args.session:
+                command.extend(["--session", args.session])
+            result = subprocess.run(command, cwd=directory, input=args.ask, capture_output=True, text=True, check=True)
+            parts = []
+            session = args.session
+            for line in result.stdout.splitlines():
+                event = json.loads(line)
+                session = event.get("sessionID") or session
+                if event["type"] == "error":
+                    raise ValueError(event["error"])
+                if event["type"] == "text":
+                    parts.append(event["part"]["text"])
+            if not parts or not session:
+                raise ValueError("OpenCode returned no answer or session.")
+            print(json.dumps({"session": session, "answer": "\n\n".join(parts)}))
+            return 0
         command = [
             "opencode",
             "--prompt", "Give me a brief overview of this PR, then help me understand it as I ask questions.",
@@ -64,6 +84,8 @@ if __name__ == "__main__":
         sys.exit(code)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        if "--ask" in sys.argv:
+            sys.exit(f"Could not open PR chat: {detail or error}")
         pause(f"Could not open PR chat: {detail or error}")
         sys.exit(1)
     except KeyboardInterrupt:

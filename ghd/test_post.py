@@ -383,3 +383,29 @@ def test_review_body(tldr, folded, expected):
 def test_picked_by_number(pick, titles):
     findings = [{"title": "a"}, {"title": "b"}, {"title": "c"}]
     assert [f["title"] for f in post.picked_by_number(findings, pick)] == titles
+
+
+@pytest.mark.parametrize("extra,expected", [
+    (["--expected-head", "old"], "New commits"),
+    (["--retry-review", "other"], "pending review changed"),
+    (["--expected-head", "abc", "--retry-review", "pending"], None),
+])
+def test_desktop_retry_only_submits_the_same_pending_review(tmp_path, monkeypatch, capsys, extra, expected):
+    path = tmp_path / "review.findings"
+    path.write_text(json.dumps({"findings": [{"file": "f.ts", "line": 2, "comment": "Fix this."}]}))
+    monkeypatch.setattr(post, "pick_review", lambda *args: (str(path), {"sha": "abc"}))
+    monkeypatch.setattr(post, "diff_files", lambda *args: DIFF)
+    monkeypatch.setattr(post, "existing_comment", lambda *args: "Already saved")
+    monkeypatch.setattr(post, "pull_request_with_threads", lambda *args: (
+        {"headRefOid": "abc", "reviews": {"nodes": [{"id": "pending"}]}}, []))
+    calls = []
+    monkeypatch.setattr(post, "graphql", lambda query, **kwargs: calls.append(query))
+    args = ["owner/repo", "42", "--review", str(path), "--pick", "1", "--json", "--event", "COMMENT", *extra]
+    if expected:
+        with pytest.raises(RuntimeError, match=expected):
+            post.main(args)
+        assert not calls
+    else:
+        post.main(args)
+        assert calls == [post.SUBMIT_REVIEW]
+        assert json.loads(capsys.readouterr().out)["submitted"]

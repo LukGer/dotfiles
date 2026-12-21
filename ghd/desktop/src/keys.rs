@@ -24,6 +24,7 @@ pub enum Action {
     Instruct,
     Model(usize),
     Chat,
+    Send,
     MarkRead(bool),
     ReadAll,
     Hide(bool),
@@ -35,6 +36,7 @@ pub enum Action {
     Edit,
     Why,
     Summary,
+    PreviousReview,
     InChanges,
     CheckFlags,
     Post,
@@ -143,16 +145,21 @@ pub fn active(app: &App) -> Vec<Binding> {
     if app.key_sheet {
         return vec![sheet(&["esc", "?", "q"], "Close", Action::Keys)];
     }
+    if app.tab == Tab::Chat {
+        let mut bindings = vec![footer(&["esc"], "Back", Action::Back), footer(&["⌘ enter"], "Send", Action::Send)];
+        bindings.extend(MODELS.iter().zip(&app.models).enumerate().map(|(i, (key, model))| sheet(key, short_model(model), Action::Model(i))));
+        return bindings;
+    }
     if app.posting.is_some() {
         return posting();
     }
     if let Some(draft) = app.pr.as_ref().and_then(|open| open.draft.as_ref()) {
         let save = match draft.target {
-            Target::Comment(_) => "Save",
+            Target::Comment(_) => "Save & keep",
             Target::Lines(_) | Target::Shot(_) => "Flag",
             Target::Instructions => "Review",
         };
-        let mut bindings = vec![sheet(&["⌘ enter"], save, Action::Save), sheet(&["esc"], "Cancel", Action::Back)];
+        let mut bindings = vec![sheet(&["⌘ enter"], save, Action::Save), sheet(&["esc"], "Close", Action::Back)];
         if draft.target == Target::Instructions {
             bindings.extend(MODELS.iter().zip(&app.models).enumerate().map(|(i, (key, model))| sheet(key, short_model(model), Action::Model(i))));
         }
@@ -185,6 +192,7 @@ pub fn page(app: &App) -> Vec<Binding> {
             Tab::Findings => findings(app, open),
             Tab::Changes => changes(open),
             Tab::Screens => screens(app, open),
+            Tab::Chat => vec![],
         },
         _ => inbox(app),
     }
@@ -199,12 +207,12 @@ pub fn everywhere(app: &App) -> Vec<Binding> {
             let keys = if tab == Tab::Changes && !on_finding { &["2", "d"] } else { tab.key() };
             sheet(keys, tab.title(), Action::View(tab))
         }));
+        bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
         bindings.push(sheet(&["o"], "Open on GitHub", Action::GitHub));
-        if let Some(row) = app.inbox_row(&key) {
-            if !row.hidden {
+        if let Some(row) = app.inbox_row(&key)
+            && !row.hidden {
                 bindings.push(sheet(&["m"], if row.unread { "Mark as read" } else { "Mark as unread" }, Action::MarkRead(row.unread)));
             }
-        }
     }
     if app.notifications_off {
         bindings.push(sheet(&["⌘ ,"], "Turn notifications on", Action::AllowNotifications));
@@ -248,10 +256,10 @@ fn inbox(app: &App) -> Vec<Binding> {
         if !app.running(&open.key) {
             bindings.push(sheet(&["i"], "Review with instructions…", Action::Instruct));
         }
-        if open.review.is_some() {
+        if open.review.is_some() && open.submitted.is_none() {
             bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
         }
-        bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+
         if open.unchecked() > 0 && !app.checking.contains(&open.key) {
             let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
             bindings.push(footer(&["c"], label, Action::CheckFlags));
@@ -298,8 +306,8 @@ fn finding_keys(app: &App, open: &OpenPr, index: usize) -> Vec<Binding> {
     if open.place(index).is_some() {
         bindings.push(footer(&["d"], "See in changes", Action::InChanges));
     }
-    if open.findings.findings[index].decision != Some(Decision::Posted) {
-        bindings.push(sheet(&["space", "a"], "Approve", Action::Decide(Decision::Keep)));
+    if open.submitted.is_none() && open.findings.findings[index].decision != Some(Decision::Posted) {
+        bindings.push(sheet(&["space", "a"], "Keep", Action::Decide(Decision::Keep)));
         bindings.push(sheet(&["x"], "Skip", Action::Decide(Decision::Skip)));
         bindings.push(sheet(&["e"], "Rewrite", Action::Edit));
     }
@@ -310,12 +318,12 @@ fn finding_keys(app: &App, open: &OpenPr, index: usize) -> Vec<Binding> {
     bindings.push(sheet(FIRST, "First finding", Action::First));
     bindings.push(sheet(LAST, "Last finding", Action::Last));
     bindings.extend(reading(open));
-    bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+
     if open.unchecked() > 0 && !app.checking.contains(&open.key) {
         let label = if open.unchecked() == 1 { "Check your flag".into() } else { format!("Check your {} flags", open.unchecked()) };
         bindings.push(footer(&["c"], label, Action::CheckFlags));
     }
-    if open.review.is_some() {
+    if open.review.is_some() && open.submitted.is_none() {
         bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
     }
     bindings.extend(reviewing(app));
@@ -329,8 +337,11 @@ fn summary_keys(app: &App, open: &OpenPr) -> Vec<Binding> {
     bindings.push(sheet(FIRST, "First finding", Action::First));
     bindings.extend(reading(open));
     bindings.push(bind(if open.can_undo() { Place::Footer } else { Place::Sheet }, &["u"], "Undo", Action::Undo));
-    bindings.push(sheet(&["enter", "p"], Choice::Post.label(app), Action::Post));
-    bindings.push(sheet(&["t"], "Chat about this PR", Action::Chat));
+    if open.submitted.is_none() {
+        bindings.push(sheet(&["enter"], if open.findings.tally().undecided > 0 { "Continue review".into() } else { Choice::Post.label(app) }, Action::Open));
+        bindings.push(sheet(&["p"], Choice::Post.label(app), Action::Post));
+    }
+
     bindings.extend(reviewing(app));
     bindings
 }

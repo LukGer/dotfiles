@@ -5,7 +5,7 @@ use rune_kit::diff::{DiffRowKind, DiffState, DiffView};
 use rune_kit::markdown::MissingImage;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Kit, Menu, MenuItem, Spinner};
 
-use super::{WRONG, act_here, check, composer, hint, icons, key_cap, label, markdown, option, page, pill_key_cap, pressable, rule, scroller, theme, title_style};
+use super::{WRONG, act_here, check, composer, icons, key_cap, label, markdown, option, page, pill_key_cap, pressable, rule, scroller, theme, title_style};
 use crate::app::{App, OpenPr, Target, short_model};
 use crate::choices::{self, Choice};
 use crate::inbox::age;
@@ -73,7 +73,7 @@ fn walkthrough_header(open: &OpenPr, k: &Kit) -> El {
     let skipped = open.findings.findings.iter().filter(|f| f.decision == Some(Decision::Skip)).count();
     let mut parts = Vec::new();
     if tally.kept > 0 {
-        parts.push(format!("{} approved", tally.kept));
+        parts.push(format!("{} kept", tally.kept));
     }
     if skipped > 0 {
         parts.push(format!("{skipped} skipped"));
@@ -175,7 +175,7 @@ fn progress_strip(open: &OpenPr, k: &Kit) -> El {
         .radius(999.0)
         .hover_fill(k.c.hover)
         .children(is_summary.then(active_bg))
-        .child(text("Post").font(k.ty.small_medium).color(if is_summary { k.c.text_base } else { k.c.text_faint }))
+        .child(text("Summary").font(k.ty.small_medium).color(if is_summary { k.c.text_base } else { k.c.text_faint }))
         .on_press(move |app: &mut App| app.read(summary_step));
     pips.child(el().size(1.0, 12.0).mx(2.0).fill(k.c.border_muted)).child(summary_pip)
 }
@@ -207,7 +207,7 @@ fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
         .child(counter)
         .child(next);
 
-    if let Some(index) = open.current() {
+    if let Some(index) = open.current().filter(|_| open.submitted.is_none()) {
         let decision = open.findings.findings[index].decision;
         bar = bar.child(pill_divider(k));
         if decision == Some(Decision::Posted) {
@@ -218,27 +218,30 @@ fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
             let approve_btn = pill_action(
                 "pill-approve",
                 &icons::CHECK,
-                if approved { "Approved" } else { "Approve" },
+                if approved { "Kept" } else { "Keep" },
                 "space",
                 approved,
-                if approved { Some((k.c.success.icon.alpha(0.16), k.c.success.fg, k.c.success.icon.alpha(0.35))) } else { None },
                 Action::Decide(Decision::Keep),
                 k,
             );
-            let skip_btn = pill_action("pill-skip", &icons::X, if skipped { "Skipped" } else { "Skip" }, "x", skipped, None, Action::Decide(Decision::Skip), k);
-            let rewrite_btn = pill_action("pill-rewrite", &icons::PENCIL, "Rewrite", "e", false, None, Action::Edit, k);
+            let skip_btn = pill_action("pill-skip", &icons::X, if skipped { "Skipped" } else { "Skip" }, "x", skipped, Action::Decide(Decision::Skip), k);
+            let rewrite_btn = pill_action("pill-rewrite", &icons::PENCIL, "Rewrite", "e", false, Action::Edit, k);
             bar = bar.child(approve_btn).child(skip_btn).child(rewrite_btn);
         }
     }
 
     let kept = open.picks().len();
     let undecided = open.findings.tally().undecided;
-    let post_label = if kept > 0 {
+    if open.submitted.is_some() { return bar; }
+    let resume = undecided > 0 && open.is_summary();
+    let post_label = if resume {
+        format!("Continue review · {undecided} left")
+    } else if kept > 0 {
         format!("Post {kept}")
     } else if undecided == 0 {
         "Approve PR".into()
     } else {
-        "Post".into()
+        "Post early…".into()
     };
     let primary = kept > 0 || undecided == 0 || open.is_summary();
     let post_btn = row()
@@ -255,10 +258,10 @@ fn pill_toolbar(open: &OpenPr, k: &Kit) -> El {
         .frame_motion(spring)
         .press_scale(0.97)
         .child(text(post_label).font(k.ty.ui_medium).color(if primary { k.c.text_contrast } else { k.c.text_muted }))
-        .child(pill_key_cap("p", primary, k))
-        .on_press(|app: &mut App, tx: &mut Tx| {
+        .child(pill_key_cap(if resume { "enter" } else { "p" }, primary, k))
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             tx.instant();
-            app.run(Action::Post, tx);
+            app.run(if resume { Action::Open } else { Action::Post }, tx);
         });
     let post_btn = if primary { post_btn.fill(k.c.bg_contrast) } else { post_btn.hover_fill(k.c.hover) };
 
@@ -290,10 +293,10 @@ fn pill_icon_button(key: &'static str, glyph: &'static Icon, label_text: &'stati
     }
 }
 
-fn pill_action(key: &'static str, glyph: &'static Icon, text_label: &'static str, shortcut: &'static str, active: bool, tint: Option<(Color, Color, Color)>, action: Action, k: &Kit) -> El {
-    let (fill, fg, border) = match (active, tint) {
-        (true, Some((bg, fg, bd))) => (bg, fg, Some(bd)),
-        (true, None) => (k.c.pressed, k.c.text_base, None),
+fn pill_action(key: &'static str, glyph: &'static Icon, text_label: &'static str, shortcut: &'static str, active: bool, action: Action, k: &Kit) -> El {
+    let (fill, fg, border) = match (active, action) {
+        (true, Action::Decide(Decision::Keep)) => (k.c.success.icon.alpha(0.16), k.c.success.fg, Some(k.c.success.icon.alpha(0.35))),
+        (true, _) => (k.c.pressed, k.c.text_base, None),
         (false, _) => (Color::TRANSPARENT, k.c.text_base, None),
     };
     let icon_color = if active { fg } else { k.c.text_muted };
@@ -367,6 +370,7 @@ fn review(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let tally = open.findings.tally();
     let state = match (&open.review, tally.total) {
+        _ if open.submitted.is_some() => open.submitted.clone().unwrap(),
         (None, _) => "Not reviewed yet".to_owned(),
         (_, 0) => "Nothing found".to_owned(),
         (_, 1) => "1 finding".to_owned(),
@@ -378,13 +382,13 @@ fn review(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
         let status = match (tally.undecided, tally.kept) {
             (0, kept) if kept > 0 => Some(Badge::new(format!("{kept} ready to post")).variant(BadgeVariant::Success).build(k)),
             (0, 0) => Some(Badge::new("All reviewed").variant(BadgeVariant::Neutral).build(k)),
-            (u, kept) if kept > 0 => Some(Badge::new(format!("{kept} approved · {u} left")).variant(BadgeVariant::Accent).build(k)),
+            (u, kept) if kept > 0 => Some(Badge::new(format!("{kept} kept · {u} left")).variant(BadgeVariant::Accent).build(k)),
             _ => None,
         };
         head = head.children(status);
     }
     let summary = (!open.findings.tldr.is_empty()).then(|| summary(app, open, k));
-    block.child(head).children(summary).child(choices)
+    block.child(head).children(summary).child(review_context(open, k)).child(choices)
 }
 
 /// What you can do with the PR, or the instructions being written for its review.
@@ -400,7 +404,7 @@ fn choice_list(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut list = col().key("choices");
     let primary = choices::chosen(app);
     for (at, choice) in choices::of(app).into_iter().enumerate() {
-        if matches!(choice, Choice::Signal(_) | Choice::AllNews) {
+        if matches!(choice, Choice::Signal(_) | Choice::AllNews | Choice::Progress) {
             continue;
         }
         let is_primary = primary == Some(choice);
@@ -440,7 +444,7 @@ fn choice_row(app: &App, at: usize, choice: Choice, k: &Kit) -> El {
 }
 
 fn progress(app: &App, open: &OpenPr, k: &Kit) -> El {
-    let mut steps = col().w_full().gap(8.0);
+    let mut steps = col().key("review-progress").w_full().gap(8.0);
     let passes = app.store.running.get(&open.key).map_or(&[][..], |running| &running.passes);
     for (name, done) in passes {
         let mark = if *done { check(k.c.text_faint, k) } else { Spinner::new().size(14.0).build(k) };
@@ -508,8 +512,10 @@ fn summary(app: &App, open: &OpenPr, k: &Kit) -> El {
 /// Opens from `trigger`: another review, and the past ones.
 fn reviews(app: &App, open: &OpenPr, trigger: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut menu = Menu::new("reviews-menu").label("Reviews").trigger(trigger).open(app.menu).on_close(|app: &mut App| app.menu = false);
-    for (i, model) in app.models.iter().enumerate() {
-        menu = menu.item(MenuItem::new(format!("Review with {}", short_model(model))).on_select(move |app: &mut App| app.start_review(i, String::new())));
+    let mut models: Vec<_> = app.models.iter().enumerate().collect();
+    models.sort_by_key(|(_, model)| !open.review.as_ref().is_some_and(|saved| saved.meta.model == **model));
+    for (i, model) in models {
+        menu = menu.item(MenuItem::new(format!("Review with {}", short_model(model))).radio(i == app.model).on_select(move |app: &mut App| app.start_review(i, String::new())));
     }
     menu = menu.item(MenuItem::new("Review with instructions…").on_select_tx(|app: &mut App, tx: &mut Tx| {
         app.menu = false;
@@ -534,7 +540,7 @@ fn reader(app: &App, open: &OpenPr, index: usize, k: &Kit) -> El {
         .child(col().w_full().gap(10.0).child(finding_badges(open, finding, k)).child(text(finding.title.clone()).font(title_style(k)).color(k.c.text_base).wrap_anywhere().selectable(true)));
 
     match open.draft.as_ref().filter(|draft| draft.target == Target::Comment(index)) {
-        Some(draft) => body = body.child(composer(draft, "Rewrite comment", WRONG, "Save", k)),
+        Some(draft) => body = body.child(composer(draft, "Rewrite comment", WRONG, "Save & keep", k)),
         None if !finding.comment.trim().is_empty() && finding.comment.trim_end_matches('.') != finding.title => {
             body = body.child(markdown(finding.comment.clone()).key(format!("comment-{index}")).build(k));
         }
@@ -606,7 +612,7 @@ fn confirmation_badge(finding: &Finding, k: &Kit) -> El {
 
 fn finding_badges(open: &OpenPr, finding: &Finding, k: &Kit) -> El {
     let decision = match finding.decision {
-        Some(Decision::Keep) => Some(status_pill(&icons::CHECK, "Approved", k.c.success.bg, k.c.success.fg, k)),
+        Some(Decision::Keep) => Some(status_pill(&icons::CHECK, "Kept", k.c.success.bg, k.c.success.fg, k)),
         Some(Decision::Skip) => Some(Badge::new("Skipped").variant(BadgeVariant::Neutral).build(k)),
         Some(Decision::Posted) => Some(Badge::new("Posted").variant(BadgeVariant::Neutral).build(k)),
         None => None,
@@ -789,19 +795,8 @@ fn summary_page(open: &OpenPr, k: &Kit) -> El {
         }
     }
 
-    let heading = if undecided.is_empty() { "Ready to post" } else { "Review summary" };
-    let subtitle = format!("{} approved · {} skipped{}", approved.len(), skipped.len(), if undecided.is_empty() { String::new() } else { format!(" · {} left", undecided.len()) });
-    let post_cta = if approved.is_empty() { "Approve PR".to_owned() } else { format!("Post {} finding{}", approved.len(), if approved.len() == 1 { "" } else { "s" }) };
-    let actions = row()
-        .gap(10.0)
-        .center_y()
-        .child(key_cap("p", k))
-        .child(Button::new(post_cta).variant(ButtonVariant::Contrast).on_press(|app: &mut App, tx: &mut Tx| app.run(Action::Post, tx)).build(k).key("summary-post"))
-        .child(hint("esc", "Back to overview", k).key("summary-overview").on_press(|app: &mut App, tx: &mut Tx| {
-            tx.instant();
-            app.read(0);
-        }));
-
+    let heading = if let Some(status) = &open.submitted { status.as_str() } else if open.order.is_empty() { "No findings" } else if undecided.is_empty() && !approved.is_empty() { "Ready to post" } else { "Review summary" };
+    let subtitle = format!("{} kept · {} skipped{}", approved.len(), skipped.len(), if undecided.is_empty() { String::new() } else { format!(" · {} left", undecided.len()) });
     let mut page = col()
         .key("review-summary")
         .w_full()
@@ -810,13 +805,16 @@ fn summary_page(open: &OpenPr, k: &Kit) -> El {
             col()
                 .w_full()
                 .gap(6.0)
-                .child(text(heading).font(title_style(k)).color(k.c.text_base))
+                .child(text(heading.to_owned()).font(title_style(k)).color(k.c.text_base))
                 .child(text(subtitle).font(k.ty.ui).color(k.c.text_muted)),
         )
-        .child(actions);
+        .child(review_context(open, k));
+    if !open.findings.tldr.is_empty() {
+        page = page.child(markdown(open.findings.tldr.clone()).build(k));
+    }
 
     if !approved.is_empty() {
-        page = page.child(summary_group("Approved to post", &approved, open, k));
+        page = page.child(summary_group("Kept for posting", &approved, open, k));
     }
     if !undecided.is_empty() {
         page = page.child(summary_group("Still undecided", &undecided, open, k));
@@ -845,10 +843,10 @@ fn summary_group(title: &'static str, rows: &[(usize, usize)], open: &OpenPr, k:
         let muted = matches!(finding.decision, Some(Decision::Skip | Decision::Posted));
         let toggle = match finding.decision {
             Some(Decision::Keep) => Some(("Skip", Decision::Skip)),
-            Some(Decision::Skip) | None => Some(("Approve", Decision::Keep)),
+            Some(Decision::Skip) | None => Some(("Keep", Decision::Keep)),
             Some(Decision::Posted) => None,
         };
-        let toggle_btn = toggle.map(|(lbl, dec)| {
+        let toggle_btn = toggle.filter(|_| open.submitted.is_none()).map(|(lbl, dec)| {
             pressable(k)
                 .key(format!("summary-toggle-{step}"))
                 .role("button")
@@ -886,4 +884,26 @@ fn snippet_of(app: &App) -> &DiffState {
 
 fn snippet_of_mut(app: &mut App) -> &mut DiffState {
     &mut app.pr.as_mut().expect("a finding needs an open PR").snippet
+}
+
+fn review_context(open: &OpenPr, k: &Kit) -> El {
+    let mut details = col().w_full().gap(6.0);
+    let previous = &open.findings.since_last_review;
+    if !previous.is_empty() {
+        let new = open.findings.findings.iter().filter(|f| f.flag.is_none() && !open.findings.reopened(f)).count();
+        let fixed = previous.iter().filter(|old| old.status == "fixed").count();
+        let pending = previous.iter().filter(|old| old.status == "open").count();
+        details = details.child(text(format!("Since your review · {fixed} fixed · {pending} still open · {new} new")).font(k.ty.ui_medium).color(k.c.text_base));
+        for old in previous.iter().filter(|old| old.status == "open" || open.show_previous) {
+            details = details.child(label(&format!("{} · {}  {}", old.status, old.finding, old.note), k).wrap());
+        }
+        if previous.len() > pending {
+            details = details.child(pressable(k).child(label(if open.show_previous { "Hide resolved" } else { "Show previous findings" }, k))
+                .on_press(|app: &mut App, tx: &mut Tx| app.run(Action::PreviousReview, tx)));
+        }
+    }
+    for gap in &open.findings.coverage_gaps {
+        details = details.child(label(&format!("Not covered · {gap}"), k).wrap());
+    }
+    details
 }

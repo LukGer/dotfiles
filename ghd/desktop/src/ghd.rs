@@ -86,12 +86,16 @@ pub struct Post {
     pub findings_file: PathBuf,
     /// Positions in the findings file, counted from 0.
     pub picks: Vec<usize>,
+    pub head: String,
+    pub retry: Option<String>,
     pub submission: Submission,
     pub message: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Posted {
+    pub submitted: bool,
+    pub retry: Option<String>,
     pub message: String,
     /// Positions in the findings file, counted from 1.
     #[serde(default)]
@@ -105,12 +109,17 @@ fn post_command(post: &Post) -> Command {
     // `ghd post` needs a finding to post, so a bare approval goes straight to GitHub.
     if post.picks.is_empty() {
         let mut command = Command::new("gh");
-        command.args(["pr", "review", &number, "-R", &post.key.repo, "--approve", "--body", &post.message]);
+        command.args(["api", &format!("repos/{}/pulls/{number}/reviews", post.key.repo), "-f", "event=APPROVE",
+            "-f", &format!("commit_id={}", post.head), "-f", &format!("body={}", post.message)]);
         return command;
     }
     let mut command = Command::new(paths::ghd());
     let picks: Vec<String> = post.picks.iter().map(|i| (i + 1).to_string()).collect();
     command.args(["post", &post.key.repo, &number, "--json", "--review"]).arg(&post.findings_file).args(["--pick", &picks.join(",")]);
+    command.args(["--expected-head", &post.head]);
+    if let Some(id) = &post.retry {
+        command.args(["--retry-review", id]);
+    }
     let event = match post.submission {
         Submission::Pending => return command,
         Submission::Comment => "COMMENT",
@@ -121,13 +130,28 @@ fn post_command(post: &Post) -> Command {
 }
 
 pub fn post(post: &Post) -> Result<Posted, String> {
+    if post.head.is_empty() {
+        return Err("Refresh the inbox to verify the PR commit before posting.".into());
+    }
+    if post.picks.is_empty() {
+        let head = run(Command::new("gh").args(["pr", "view", &post.key.number.to_string(), "-R", &post.key.repo, "--json", "headRefOid", "-q", ".headRefOid"]))?;
+        if String::from_utf8_lossy(&head).trim() != post.head {
+            return Err("New commits arrived. Refresh before approving.".into());
+        }
+    }
     let output = post_command(post).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     // A partial failure exits 1 and still reports what was posted.
     if let Ok(posted) = serde_json::from_slice::<Posted>(&output.stdout) {
+        if posted.retry.is_some() {
+            return Ok(posted);
+        }
+        if !output.status.success() || (!posted.submitted && post.submission != Submission::Pending) || posted.posted.len() + posted.skipped.len() != post.picks.len() {
+            return Err(posted.message);
+        }
         return Ok(posted);
     }
-    if output.status.success() {
-        return Ok(Posted { message: format!("Approved {}.", post.key.short()), ..Posted::default() });
+    if output.status.success() && post.picks.is_empty() {
+        return Ok(Posted { submitted: true, message: format!("Approved {}.", post.key.short()), ..Posted::default() });
     }
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
@@ -186,9 +210,19 @@ pub fn visual_review(clone: &Path, number: u64) -> Result<(), String> {
 }
 
 /// Opens `ghd chat` about the PR in a terminal window, where it asks for the model.
-pub fn chat(key: &PrKey) -> Result<(), String> {
-    let ghd = paths::ghd();
-    run(Command::new(&ghd).args(["open", "window"]).arg(&ghd).args(["chat", &key.repo, &key.number.to_string()])).map(drop)
+#[derive(Deserialize)]
+pub struct Answer {
+    pub session: String,
+    pub answer: String,
+}
+
+pub fn ask(key: &PrKey, model: &str, question: &str, session: Option<&str>) -> Result<Answer, String> {
+    let mut command = Command::new(paths::ghd());
+    command.args(["chat", &key.repo, &key.number.to_string(), "--model", model]).arg(format!("--ask={question}"));
+    if let Some(session) = session {
+        command.args(["--session", session]);
+    }
+    serde_json::from_slice(&run(&mut command)?).map_err(|error| error.to_string())
 }
 
 const ASSETS: &str = "https://github.com/user-attachments/assets/";
@@ -236,12 +270,12 @@ mod tests {
     #[test]
     fn posting_names_findings_by_their_position_in_the_file() {
         for (picks, submission, expected) in [
-            (vec![0, 2], Submission::Pending, "post o/r 7 --json --review /f --pick 1,3"),
-            (vec![1], Submission::Comment, "post o/r 7 --json --review /f --pick 2 --event COMMENT --message hi"),
-            (vec![1], Submission::Approve, "post o/r 7 --json --review /f --pick 2 --event APPROVE --message hi"),
-            (vec![], Submission::Approve, "pr review 7 -R o/r --approve --body hi"),
+            (vec![0, 2], Submission::Pending, "post o/r 7 --json --review /f --pick 1,3 --expected-head abc"),
+            (vec![1], Submission::Comment, "post o/r 7 --json --review /f --pick 2 --expected-head abc --event COMMENT --message hi"),
+            (vec![1], Submission::Approve, "post o/r 7 --json --review /f --pick 2 --expected-head abc --event APPROVE --message hi"),
+            (vec![], Submission::Approve, "api repos/o/r/pulls/7/reviews -f event=APPROVE -f commit_id=abc -f body=hi"),
         ] {
-            let post = Post { key: PrKey::new("o/r", 7), findings_file: "/f".into(), picks, submission, message: "hi".into() };
+            let post = Post { key: PrKey::new("o/r", 7), findings_file: "/f".into(), picks, head: "abc".into(), retry: None, submission, message: "hi".into() };
             let command = post_command(&post);
             let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
             assert_eq!(args.join(" "), expected);

@@ -136,7 +136,7 @@ const prQuery = `query($q: String!, $after: String) {
       timelineItems(last: 5, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent {
         createdAt requestedReviewer { __typename ... on User { login } ... on Team { slug } }
       } } }
-      commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 40) { nodes {
+      commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state contexts(first: 40) { nodes {
         __typename
         ... on CheckRun { conclusion completedAt }
         ... on StatusContext { state createdAt }
@@ -187,6 +187,7 @@ type prNodeJSON struct {
 	}] `json:"timelineItems"`
 	Commits nodes[struct {
 		Commit struct {
+			Oid               string    `json:"oid"`
 			CommittedDate     time.Time `json:"committedDate"`
 			StatusCheckRollup *struct {
 				State    string `json:"state"`
@@ -297,6 +298,7 @@ func (n prNodeJSON) pr() PR {
 		return pr
 	}
 	head := n.Commits.Nodes[0].Commit
+	pr.HeadSHA = head.Oid
 	pr.HeadCommittedAt = head.CommittedDate
 	if rollup := head.StatusCheckRollup; rollup != nil {
 		pr.ChecksFailed = rollup.State == "FAILURE" || rollup.State == "ERROR"

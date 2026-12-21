@@ -49,6 +49,8 @@ pub struct Meta {
     #[serde(default)]
     pub tool: String,
     #[serde(default)]
+    pub sha: String,
+    #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub at: String,
@@ -167,7 +169,19 @@ pub struct Findings {
     #[serde(default)]
     pub tldr: String,
     #[serde(default)]
+    pub since_last_review: Vec<Previous>,
+    #[serde(default)]
+    pub coverage_gaps: Vec<String>,
+    #[serde(default)]
     pub findings: Vec<Finding>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Previous {
+    pub finding: String,
+    pub status: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// How far the reader is through a review.
@@ -179,6 +193,10 @@ pub struct Tally {
 }
 
 impl Findings {
+    pub fn reopened(&self, finding: &Finding) -> bool {
+        self.since_last_review.iter().any(|old| old.status == "open" && old.finding.trim().eq_ignore_ascii_case(finding.title.trim()))
+    }
+
     pub fn tally(&self) -> Tally {
         let count = |decision| self.findings.iter().filter(|finding| finding.decision == decision).count();
         Tally { total: self.findings.len(), undecided: count(None), kept: count(Some(Decision::Keep)) }

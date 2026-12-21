@@ -168,6 +168,7 @@ type PR struct {
 	Mergeable       string
 	MergeState      string
 	ReviewDecision  string
+	HeadSHA         string
 	HeadCommittedAt time.Time
 	ChecksFailed    bool
 	Checks          []Check

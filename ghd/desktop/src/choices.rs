@@ -12,6 +12,7 @@ pub enum Choice {
     /// Lists the messages that are left out at first.
     AllNews,
     Findings,
+    Progress,
     Post,
     /// Reviews with one of the models.
     Review(usize),
@@ -30,7 +31,7 @@ impl Choice {
             Choice::Instruct => Some(Action::Instruct),
             Choice::Changes => Some(Action::View(Tab::Changes)),
             Choice::Chat => Some(Action::Chat),
-            Choice::Signal(_) | Choice::AllNews | Choice::Findings | Choice::Review(_) => None,
+            Choice::Progress | Choice::Signal(_) | Choice::AllNews | Choice::Findings | Choice::Review(_) => None,
         }
     }
 
@@ -38,13 +39,16 @@ impl Choice {
         match self {
             Choice::Signal(_) => "Open on GitHub".into(),
             Choice::AllNews => format!("{} more", hidden_news(app)).into(),
+            Choice::Progress => "View progress".into(),
             Choice::Findings => {
+                if app.pr.as_ref().is_some_and(|open| open.submitted.is_some()) { return "View submitted review".into() }
                 let tally = app.pr.as_ref().map_or_else(Default::default, |open| open.findings.tally());
                 match (tally.total, tally.undecided) {
+                    (0, _) => "Review summary".into(),
                     (1, 1) => "Review 1 finding".into(),
                     (n, u) if u == n => format!("Review {n} findings").into(),
                     (n, u) if u > 0 => format!("Continue review ({u} of {n} left)").into(),
-                    (n, _) => format!("Review findings ({n})").into(),
+                    (_, _) => "Review summary".into(),
                 }
             }
             Choice::Post => match app.pr.as_ref().map_or(0, |open| open.picks().len()) {
@@ -53,6 +57,7 @@ impl Choice {
             },
             Choice::Review(model) => format!("Review with {}", short_model(&app.models[model])).into(),
             Choice::Instruct => "Review with instructions…".into(),
+            Choice::Reviews if app.pr.as_ref().is_some_and(|open| app.stale(&open.key)) => "Review new changes…".into(),
             Choice::Reviews => {
                 if app.pr.as_ref().is_some_and(|open| open.review.is_some()) {
                     "Review again, or see past reviews…".into()
@@ -86,14 +91,14 @@ pub fn of(app: &App) -> Vec<Choice> {
     }
     if app.running(&open.key) {
         // It is busy: there is nothing to start.
+        choices.push(Choice::Progress);
     } else if open.review.is_none() {
         choices.extend((0..app.models.len()).map(Choice::Review));
         choices.push(Choice::Instruct);
     } else {
-        if !open.order.is_empty() {
-            choices.push(Choice::Findings);
-        }
-        choices.extend([Choice::Post, Choice::Reviews]);
+        choices.push(Choice::Findings);
+        if open.submitted.is_none() { choices.push(Choice::Post); }
+        choices.push(Choice::Reviews);
     }
     choices.extend([Choice::Changes, Choice::Chat]);
     choices
@@ -104,14 +109,12 @@ pub fn of(app: &App) -> Vec<Choice> {
 pub fn chosen(app: &App) -> Option<Choice> {
     let open = app.pr.as_ref()?;
     let choices = of(app);
-    if let Some(choice) = open.choice.filter(|choice| choices.contains(choice)) {
-        return Some(choice);
-    }
+    if app.running(&open.key) { return Some(Choice::Progress) }
     let reviewed = open.review.as_ref().and_then(|saved| saved.saved_at());
     let top = app.inbox_row(&open.key).and_then(|row| row.signals.first());
     let is_next = top.is_some_and(|signal| !signal.asks_for_review() && reviewed.is_none_or(|reviewed| signal.at.map(SystemTime::from) > Some(reviewed)));
-    if !is_next && open.review.is_some() && open.findings.tally().undecided == 0 && choices.contains(&Choice::Post) {
-        return Some(Choice::Post);
+    if !is_next && open.review.is_some() && app.stale(&open.key) {
+        return Some(Choice::Reviews);
     }
     choices.into_iter().find(|choice| is_next || !matches!(choice, Choice::Signal(_) | Choice::AllNews))
 }

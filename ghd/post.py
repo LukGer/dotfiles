@@ -247,6 +247,8 @@ def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo")
     parser.add_argument("pr")
+    parser.add_argument("--retry-review", help="Retry submission only if this pending review is still open")
+    parser.add_argument("--expected-head", help="Stop if the PR changed since confirmation")
     parser.add_argument("--dry", action="store_true")
     parser.add_argument("--json", action="store_true", help="return the posting report and posted finding positions as JSON")
     parser.add_argument("--review", help="use this saved findings file without a review picker")
@@ -257,8 +259,8 @@ def main(argv: list[str]) -> None:
     repo, pr, dry = args.repo, args.pr, args.dry
 
     def report(message: str, posted: list[int] | None = None, skipped: list[int] | None = None,
-               *, submitted: bool = False) -> None:
-        print(json.dumps({"message": message, "posted": posted or [], "skipped": skipped or [], "submitted": submitted},
+               *, submitted: bool = False, retry: str | None = None) -> None:
+        print(json.dumps({"message": message, "posted": posted or [], "skipped": skipped or [], "submitted": submitted, "retry": retry},
                          ensure_ascii=False) if args.json else message)
 
     show_message = pause if args.pick is None else report
@@ -285,7 +287,11 @@ def main(argv: list[str]) -> None:
         pull, existing_threads = pull_request_with_threads(repo, pr)
     except RuntimeError as error:
         raise RuntimeError(f"Checking existing GitHub review threads failed: {error}") from error
+    if args.expected_head and args.expected_head != pull["headRefOid"]:
+        raise RuntimeError("New commits arrived. Refresh and review the new changes before posting.")
     pending = (pull["reviews"]["nodes"] or [None])[0]
+    if args.retry_review and (not pending or pending["id"] != args.retry_review):
+        raise RuntimeError("The pending review changed. Check GitHub before posting again.")
     try:
         diff = diff_files(repo, pr)
     except RuntimeError as error:
@@ -310,6 +316,8 @@ def main(argv: list[str]) -> None:
 
     if pull["headRefOid"] != meta["sha"]:
         notes.append(f"The PR has new commits since the review ({meta['sha'][:7]} -> {pull['headRefOid'][:7]}). Lines were re-placed by anchor.")
+    if args.expected_head and pending and folded:
+        raise RuntimeError("Some comments no longer match the diff. Review them before submitting the pending review.")
     if pending and folded:
         notes.append("Not posted, the pending review's body is left alone. Add these yourself:")
         notes.extend(f"- {f['file']}:{f['line']} {f['comment']}" for f in folded)
@@ -319,7 +327,7 @@ def main(argv: list[str]) -> None:
         notes.append(f"{f['file']} {position(placement)}{note}")
 
     submit_body = "\n\n".join(filter(None, [args.message.strip(), body]))
-    if not threads and not body and args.event != "APPROVE":
+    if not threads and not body and args.event != "APPROVE" and not (args.retry_review and args.event):
         return report("\n".join(["Nothing to post.", *notes]), skipped=skipped)
     if dry:
         payload = {"review": None if pending else {"pullRequestId": pull["id"], "commitOID": pull["headRefOid"], "body": body},
@@ -360,7 +368,7 @@ def main(argv: list[str]) -> None:
         left = " Something failed, so it was left pending." if args.event else ""
         summary = f"{len(posted)} comment(s) added to your pending review.{left} Submit it at {url}/files"
     report("\n\n".join([summary, *notes, *(["Failed:", *failed] if failed else [])]), positions, skipped,
-           submitted=submitted)
+           submitted=submitted, retry=review_id if failed else None)
     if failed:
         raise SystemExit(1)
 

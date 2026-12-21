@@ -352,22 +352,28 @@ Entering review mode (or `Changes` / `Screens`) hides the inbox automatically fo
 focused full-width view, and `esc` returns to the 50/50 split. `?` lists every active
 key, all defined in `desktop/src/keys.rs`.
 
-`enter` acts on the PR's most urgent message and marks it read: a finished review opens
-its findings walkthrough, a review request opens the review menu, and a reply or other
-signal opens its link on GitHub.
+`enter` takes the action shown in the footer, including from search. A single click
+previews a PR and a double click takes the same action as Enter. New commits
+offer a fresh review with the previous model first. A current review resumes
+at the first undecided finding or opens its summary. A newer reply opens on GitHub.
 
 - **Inbox**: matches the terminal inbox's sections (`Reviews ready`, `Reviews running`,
   `Review requests`, `Conversations`, `Reviews on your PRs`, `Your PRs`, `Hidden`), with unread rows
   prominent (blue dot, unread first) and read rows dimmed. `shift+↑`/`shift+↓` jump to the
   previous/next unread PR, `h` (or the row's eye button) hides/unhides a PR to the bottom, `u` toggles unread-only, `/` finds a PR, and `J`/`K` scroll the
   overview.
-- **Review** (`1`): choosing **Review findings** (`enter`) hides the inbox and enters the
-  step-by-step findings walkthrough with a floating bottom pill toolbar (`←`/`→`, Approve,
-  Skip, Rewrite, Post). Each finding shows its `P` value, Tabler category icon,
-  confirmation badge, title, description, code snippet, and verification/reasoning (open
-  by default). `space`/`a` approves, `x` skips, `e` rewrites, `u` undoes, `v` toggles
-  reasoning, `d` jumps to the changes, and `p` posts. After the last finding, a summary
-  screen lists approved and skipped findings before posting.
+- **Review** (`1`) opens findings in a focused walkthrough. `space`/`a` keeps a
+  comment, `x` skips it, and `e` rewrites it. Each decision advances to the next
+  undecided finding. `⌘ Enter` saves a rewrite and keeps it. Escape puts the
+  draft aside until you reopen the same editor in this window. `u` undoes a
+  decision, even from the summary. `v` toggles reasoning and `d` shows the change.
+  `p` opens submission at any point. The summary includes coverage gaps and
+  previous findings when the reviewer supplied them. After submission, Sift
+  returns to the inbox. Failed submissions keep the dialog and message open.
+- **Chat** (`t`) opens a conversation about the PR in Sift. Choose a model,
+  then press `⌘ Enter` to send. Escape returns to where you were. Each PR keeps
+  its own conversation while the window is open. OpenCode reads a fresh PR
+  description and diff on each turn. The terminal command `ghd chat` still works.
 - **Changes** (`2`): one file at a time. `j`/`k` move by line, `J`/`K` by change,
   `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
 - **Screens** (`3`): the repository's `visual-review` captures, before and after.
@@ -385,9 +391,8 @@ where a read-only agent confirms or refutes each new flag and finds the line beh
 a flagged screen. `ghd post` sends a flag in your own words, without the agent's
 signature, and uploads its screenshots to GitHub just before posting.
 
-On the overview, `j`/`k` walk through the choices and then the findings: review with a
-model or with instructions, review again or see a past review (`r`), post (`p`), read
-the changes (`2` or `d`), or chat (`t`), which opens `ghd chat` in a Ghostty window.
+On the overview, `r` lists review models and history, `i` adds instructions,
+`p` opens submission, and `2` or `d` shows the changes.
 
 Not there yet: deployments.
 

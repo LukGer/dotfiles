@@ -234,7 +234,11 @@ fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El
         })
         .on_press(move |app: &mut App, tx: &mut Tx| {
             tx.instant();
-            app.open(key.clone());
+            app.show(key.clone());
+        })
+        .on_double_press(|app: &mut App, tx: &mut Tx| {
+            tx.instant();
+            app.run(Action::Open, tx);
         });
     chosen_fill(line, chosen, true, k)
 }

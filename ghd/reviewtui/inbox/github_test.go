@@ -22,7 +22,7 @@ const prNode = `{
     {"createdAt": "2026-12-01T01:00:00Z", "requestedReviewer": {"__typename": "User", "login": "me"}},
     {"createdAt": "2026-12-01T01:30:00Z", "requestedReviewer": {"__typename": "Team", "slug": "web"}}
   ]},
-  "commits": {"nodes": [{"commit": {"committedDate": "2026-12-01T04:00:00Z", "statusCheckRollup": {"state": "FAILURE", "contexts": {"nodes": [
+  "commits": {"nodes": [{"commit": {"oid": "abc", "committedDate": "2026-12-01T04:00:00Z", "statusCheckRollup": {"state": "FAILURE", "contexts": {"nodes": [
     {"__typename": "CheckRun", "conclusion": "FAILURE", "completedAt": "2026-12-01T05:00:00Z"},
     {"__typename": "CheckRun", "conclusion": "CANCELLED", "completedAt": "2026-12-01T06:00:00Z"},
     {"__typename": "CheckRun", "conclusion": null, "completedAt": null},
@@ -41,7 +41,7 @@ func TestDecodePR(t *testing.T) {
 	want := PR{
 		Repo: "o/r", Number: 7, Title: "Add a thing", URL: "https://github.com/o/r/pull/7", Body: "Why.", Branch: "feat/thing",
 		Author: ada, CreatedAt: hour(0, 0), Mergeable: "MERGEABLE", MergeState: "BLOCKED", ReviewDecision: "REVIEW_REQUIRED",
-		HeadCommittedAt: hour(4, 0), ChecksFailed: true,
+		HeadSHA: "abc", HeadCommittedAt: hour(4, 0), ChecksFailed: true,
 		Checks:         []Check{{Failed: true, At: hour(5, 0)}, {At: hour(6, 0)}, {}, {Failed: true, At: hour(7, 0)}},
 		Reviews:        []Review{{Author: rabbit, State: "COMMENTED", SubmittedAt: hour(2, 0), URL: "r", Body: "Looks off."}},
 		Comments:       []Comment{{Author: bob, CreatedAt: hour(2, 30), URL: "c", Body: "@me ?"}},
