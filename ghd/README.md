@@ -363,8 +363,9 @@ at the first undecided finding or opens its summary. A newer reply opens on GitH
   previous/next unread PR, `h` (or the row's eye button) hides/unhides a PR to the bottom, `u` toggles unread-only, `/` finds a PR, and `J`/`K` scroll the
   overview.
 - **Review** (`1`) opens findings in a focused walkthrough. `space`/`a` keeps a
-  comment, `x` skips it, and `e` rewrites it. Each decision advances to the next
-  undecided finding. `⌘ Enter` saves a rewrite and keeps it. Escape puts the
+  comment, `x` skips it, and `e` rewrites it. Keep and Skip stay on the
+  current finding. Use `←`/`→` to navigate. `⌘ Enter` saves a rewrite, keeps it
+  and advances to the next undecided finding or summary. Escape puts the
   draft aside until you reopen the same editor in this window. `u` undoes a
   decision, even from the summary. `v` toggles reasoning and `d` shows the change.
   `p` opens submission at any point. The summary includes coverage gaps and

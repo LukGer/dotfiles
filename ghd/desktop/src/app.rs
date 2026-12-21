@@ -948,12 +948,6 @@ impl App {
     pub fn decide(&mut self, decision: Decision) {
         let Some(index) = self.pr.as_ref().and_then(OpenPr::current) else { return };
         self.decide_at(index, decision);
-        let Some(open) = &mut self.pr else { return };
-        if open.findings.findings[index].decision == Some(decision) {
-            let at = (open.cursor..open.order.len()).chain(0..open.cursor)
-                .find(|&at| open.findings.findings[open.order[at]].decision.is_none());
-            open.choose(at.unwrap_or(open.order.len()) + 1);
-        }
     }
 
     /// Toggles a finding's decision in place (e.g. from the review summary).
@@ -1018,6 +1012,18 @@ impl App {
         }
     }
 
+    fn keep_rewrite(&mut self, index: usize) {
+        if self.pr.as_ref().is_some_and(|open| open.findings.findings[index].decision != Some(Decision::Keep)) {
+            self.decide_at(index, Decision::Keep);
+        }
+        let Some(open) = &mut self.pr else { return };
+        if open.findings.findings[index].decision == Some(Decision::Keep) {
+            let at = (open.cursor..open.order.len()).chain(0..open.cursor)
+                .find(|&at| open.findings.findings[open.order[at]].decision.is_none());
+            open.choose(at.unwrap_or(open.order.len()) + 1);
+        }
+    }
+
     pub fn save_draft(&mut self) {
         let Some(open) = &mut self.pr else { return };
         let Some(draft) = open.draft.as_mut().filter(|draft| !draft.saving) else { return };
@@ -1031,11 +1037,7 @@ impl App {
                 Ok(()) => {
                     open.findings.findings[index].comment = comment;
                     self.drop_draft();
-                    if self.pr.as_ref().unwrap().findings.findings[index].decision != Some(Decision::Keep) {
-                        self.decide(Decision::Keep);
-                    } else {
-                        self.change_pr(OpenPr::start_review_walkthrough);
-                    }
+                    self.keep_rewrite(index);
                 }
                 Err(error) => self.fail(format!("The comment was not saved: {error}")),
             };
@@ -1202,8 +1204,11 @@ impl App {
     }
 
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        // Inbox and diff keys repeat all day, so nothing they do animates.
-        tx.instant();
+        let in_review = self.tab == Tab::Findings && self.pr.as_ref().is_some_and(OpenPr::in_review);
+        if !in_review {
+            // Inbox and diff keys repeat all day, so nothing they do animates.
+            tx.instant();
+        }
         if self.menu {
             return false;
         }
@@ -1213,6 +1218,9 @@ impl App {
             return true;
         }
         if let Some(binding) = keys::active(self).into_iter().find(|binding| binding.keys.contains(&&*name)) {
+            if !matches!(binding.action, Action::Next | Action::Previous | Action::First | Action::Last | Action::Decide(_) | Action::Undo) {
+                tx.instant();
+            }
             self.run(binding.action, tx);
             return true;
         }
@@ -1302,14 +1310,8 @@ impl App {
                     tx.scroll_page(open.page_key(), if action == Action::ScrollDown { 1 } else { -1 });
                 }
             }
-            Action::Decide(decision) => {
-                self.decide(decision);
-                self.reveal_row(tx);
-            }
-            Action::Undo => {
-                self.undo();
-                self.reveal_row(tx);
-            }
+            Action::Decide(decision) => self.decide(decision),
+            Action::Undo => self.undo(),
             Action::Edit => {
                 if let Some(index) = self.pr.as_ref().and_then(OpenPr::current) {
                     self.write(Target::Comment(index), tx);
@@ -1422,8 +1424,6 @@ impl App {
             }
         }
     }
-
-    fn reveal_row(&self, _tx: &mut Tx) {}
 
     fn enter(&mut self, tx: &mut Tx) {
         if self.search.is_some() {
@@ -2095,21 +2095,21 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_advances_to_the_next_undecided_or_summary() {
+    fn keep_and_skip_toggle_without_moving_even_on_the_last_finding() {
         let mut app = inbox_of(1);
         let open = app.pr.as_mut().unwrap();
         open.findings.findings = vec![finding(None), finding(None)];
         open.order = vec![0, 1];
         open.choose(1);
-        for (row, decision, then, decided) in [
-            (1, Decision::Keep, 2, [Some(Decision::Keep), None]),
-            (2, Decision::Skip, 3, [Some(Decision::Keep), Some(Decision::Skip)]),
-            (1, Decision::Keep, 1, [None, Some(Decision::Skip)]),
+        for (row, decision, decided) in [
+            (1, Decision::Keep, [Some(Decision::Keep), None]),
+            (2, Decision::Skip, [Some(Decision::Keep), Some(Decision::Skip)]),
+            (1, Decision::Keep, [None, Some(Decision::Skip)]),
         ] {
             app.read(row);
-            app.decide(decision);
+            app.run(Action::Decide(decision), &mut Tx::default());
             let open = app.pr.as_ref().unwrap();
-            assert_eq!((open.cursor, open.findings.findings.iter().map(|f| f.decision).collect::<Vec<_>>()), (then, decided.to_vec()));
+            assert_eq!((open.cursor, open.findings.findings.iter().map(|f| f.decision).collect::<Vec<_>>()), (row, decided.to_vec()));
         }
     }
 
