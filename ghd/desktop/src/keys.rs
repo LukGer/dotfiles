@@ -23,6 +23,8 @@ pub enum Action {
     Reviews,
     Instruct,
     Model(usize),
+    OtherModel,
+    UseModel,
     Chat,
     Send,
     MarkRead(bool),
@@ -145,9 +147,12 @@ pub fn active(app: &App) -> Vec<Binding> {
     if app.key_sheet {
         return vec![sheet(&["esc", "?", "q"], "Close", Action::Keys)];
     }
+    if app.picker.is_some() {
+        return vec![sheet(&["enter"], "Use", Action::UseModel), sheet(&["↓"], "Next", Action::Next), sheet(&["↑"], "Previous", Action::Previous), sheet(&["esc"], "Cancel", Action::Back)];
+    }
     if app.tab == Tab::Chat {
         let mut bindings = vec![footer(&["esc"], "Back", Action::Back), footer(&["⌘ enter"], "Send", Action::Send)];
-        bindings.extend(MODELS.iter().zip(&app.models).enumerate().map(|(i, (key, model))| sheet(key, short_model(model), Action::Model(i))));
+        bindings.extend(models(app));
         return bindings;
     }
     if app.posting.is_some() {
@@ -161,7 +166,7 @@ pub fn active(app: &App) -> Vec<Binding> {
         };
         let mut bindings = vec![sheet(&["⌘ enter"], save, Action::Save), sheet(&["esc"], "Close", Action::Back)];
         if draft.target == Target::Instructions {
-            bindings.extend(MODELS.iter().zip(&app.models).enumerate().map(|(i, (key, model))| sheet(key, short_model(model), Action::Model(i))));
+            bindings.extend(models(app));
         }
         return bindings;
     }
@@ -173,7 +178,13 @@ pub fn active(app: &App) -> Vec<Binding> {
     bindings
 }
 
-const MODELS: [&[&str]; 4] = [&["⌘ 1"], &["⌘ 2"], &["⌘ 3"], &["⌘ 4"]];
+const MODELS: [&[&str]; 9] = [&["⌘ 1"], &["⌘ 2"], &["⌘ 3"], &["⌘ 4"], &["⌘ 5"], &["⌘ 6"], &["⌘ 7"], &["⌘ 8"], &["⌘ 9"]];
+
+/// Picks the model of the review or the chat being written.
+fn models(app: &App) -> impl Iterator<Item = Binding> {
+    let listed = MODELS.iter().zip(&app.models).enumerate().map(|(i, (key, model))| sheet(key, short_model(model), Action::Model(i)));
+    listed.chain([sheet(&["⌘ 0"], "Another model…", Action::OtherModel)])
+}
 
 fn posting() -> Vec<Binding> {
     vec![
@@ -284,8 +295,10 @@ fn inbox(app: &App) -> Vec<Binding> {
 fn reviewing(app: &App) -> Vec<Binding> {
     match &app.pr {
         Some(open) if app.running(&open.key) => vec![],
-        Some(open) if open.review.is_some() => vec![sheet(&["r"], "Review again, or see past reviews", Action::Reviews)],
-        Some(_) => vec![footer(&["r"], "Review…", Action::Reviews)],
+        Some(open) => {
+            let reviews = if open.review.is_some() { sheet(&["r"], "Review again, or see past reviews", Action::Reviews) } else { footer(&["r"], "Review…", Action::Reviews) };
+            vec![reviews, sheet(&["R"], "Review with another model…", Action::OtherModel)]
+        }
         None => vec![],
     }
 }

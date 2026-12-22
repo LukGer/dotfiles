@@ -5,11 +5,11 @@ use rune_kit::diff::{DiffRowKind, DiffState, DiffView};
 use rune_kit::markdown::MissingImage;
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Kit, Menu, MenuItem, Spinner};
 
-use super::{WRONG, act_here, check, composer, icons, key_cap, label, markdown, option, page, pill_key_cap, pressable, rule, scroller, theme, title_style};
+use super::{WRONG, act_here, check, composer, icons, key_cap, label, markdown, model_options, page, pill_key_cap, pressable, rule, scroller, theme, title_style};
 use crate::app::{App, OpenPr, Target, short_model};
 use crate::choices::{self, Choice};
 use crate::inbox::age;
-use crate::keys::{Action, active};
+use crate::keys::Action;
 use crate::store::{Confirmation, Decision, Finding, Verification};
 use crate::visual::Picture;
 use crate::{ghd, snippet};
@@ -394,11 +394,7 @@ fn review(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
 /// What you can do with the PR, or the instructions being written for its review.
 fn choice_list(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(draft) = open.draft.as_ref().filter(|draft| draft.target == Target::Instructions) {
-        let models = active(app).into_iter().filter_map(|binding| match binding.action {
-            Action::Model(i) => Some(option(&binding.label, binding.keys[0], i == app.model, binding.action, k)),
-            _ => None,
-        });
-        let models = row().ml(-8.0).gap(4.0).children(models);
+        let models = row().ml(-8.0).flex_wrap().gap(4.0).children(model_options(app, app.model, k));
         return col().key("instructions").w_full().gap(8.0).child(models).child(composer(draft, "Instructions for the review", "What should the review look at?", "Review", k));
     }
     let mut list = col().key("choices");
@@ -413,6 +409,7 @@ fn choice_list(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
             Choice::Post => Some("p"),
             Choice::Reviews => Some("r"),
             Choice::Instruct => Some("i"),
+            Choice::OtherModel => Some("R"),
             Choice::Changes => Some("2"),
             Choice::Chat => Some("t"),
             Choice::Findings if is_primary => Some("enter"),
@@ -517,6 +514,7 @@ fn reviews(app: &App, open: &OpenPr, trigger: El, k: &Kit, layer: &mut Vec<El>) 
     for (i, model) in models {
         menu = menu.item(MenuItem::new(format!("Review with {}", short_model(model))).radio(i == app.model).on_select(move |app: &mut App| app.start_review(i, String::new())));
     }
+    menu = menu.item(MenuItem::new("Review with another model…").on_select_tx(|app: &mut App, tx: &mut Tx| app.run(Action::OtherModel, tx)));
     menu = menu.item(MenuItem::new("Review with instructions…").on_select_tx(|app: &mut App, tx: &mut Tx| {
         app.menu = false;
         app.choose(Choice::Instruct, tx);

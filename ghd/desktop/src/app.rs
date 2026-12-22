@@ -180,6 +180,12 @@ pub struct Chat {
     scroll: bool,
 }
 
+/// Finds a model that is not among the listed ones.
+pub struct ModelPicker {
+    pub search: TextEdit,
+    chosen: Option<String>,
+}
+
 pub struct App {
     pub chats: HashMap<PrKey, Chat>,
     history: Vec<Tab>,
@@ -198,6 +204,10 @@ pub struct App {
     pub checking: BTreeSet<PrKey>,
     pub models: Vec<String>,
     pub model: usize,
+    /// Every model OpenCode lists, once the picker has asked for them.
+    pub catalog: Vec<String>,
+    pub catalog_loading: Loading,
+    pub picker: Option<ModelPicker>,
     pub inbox: Vec<Row>,
     pub inbox_loading: Loading,
     /// Takes the commands of `ghd inbox --watch`.
@@ -246,6 +256,9 @@ impl App {
             checking: BTreeSet::new(),
             models: ghd::models(),
             model: 0,
+            catalog: Vec::new(),
+            catalog_loading: Loading::Ready,
+            picker: None,
             inbox: inbox::cached(),
             inbox_loading: Loading::Ready,
             inbox_commands: None,
@@ -291,7 +304,7 @@ impl App {
     #[cfg(debug_assertions)]
     pub fn show_fixture(&mut self, set: usize) {
         let data = crate::fixtures::read(set);
-        *self = App { images: self.images.take(), fixture: Some(set), inbox: Vec::new(), store: Store::load(&crate::fixtures::store(&data)), ..App::new(None) };
+        *self = App { images: self.images.take(), fixture: Some(set), catalog: crate::fixtures::models(set), inbox: Vec::new(), store: Store::load(&crate::fixtures::store(&data)), ..App::new(None) };
         self.take_update(serde_json::from_value(data).expect("a fixture is an inbox update"));
     }
 
@@ -718,6 +731,7 @@ impl App {
         }
         open.find_visual();
         self.menu = false;
+        self.picker = None;
         self.posting = None;
         if before.is_none() {
             self.history.clear();
@@ -833,6 +847,57 @@ impl App {
                 Err(error) => app.fail(error),
             }
         });
+    }
+
+    fn pick_model(&mut self, tx: &mut Tx) {
+        self.menu = false;
+        self.picker = Some(ModelPicker { search: focused(String::new()), chosen: None });
+        tx.focus("model-search", false);
+        if self.catalog.is_empty() {
+            self.catalog_loading = Loading::Busy;
+        }
+        self.background(ghd::all_models, |app, listed| match listed {
+            Ok(models) => (app.catalog, app.catalog_loading) = (models, Loading::Ready),
+            Err(error) => app.catalog_loading = Loading::Failed(error),
+        });
+    }
+
+    /// The models that have every word of the picker's search.
+    pub fn found_models(&self) -> Vec<&str> {
+        let Some(picker) = &self.picker else { return Vec::new() };
+        self.catalog.iter().map(String::as_str).filter(|model| picker.search.text.split_whitespace().all(|word| contains(model, word))).collect()
+    }
+
+    /// The row of `found_models` that Enter takes.
+    pub fn found_model(&self) -> usize {
+        let chosen = self.picker.as_ref().and_then(|picker| picker.chosen.as_deref());
+        self.found_models().iter().position(|model| Some(*model) == chosen).unwrap_or(0)
+    }
+
+    fn step_model(&mut self, step: Step, tx: &mut Tx) {
+        let found = self.found_models();
+        let Some(model) = found.get(step.from(self.found_model(), found.len())).map(|model| (*model).to_owned()) else { return };
+        tx.scroll_into_view(model_key(&model));
+        if let Some(picker) = &mut self.picker { picker.chosen = Some(model); }
+    }
+
+    /// Adds `model` to the listed ones. It answers the chat or takes the instructions being
+    /// written, or else starts its review.
+    pub fn use_model(&mut self, model: String, tx: &mut Tx) {
+        self.picker = None;
+        let at = self.models.iter().position(|listed| *listed == model).unwrap_or_else(|| {
+            self.models.push(model);
+            self.models.len() - 1
+        });
+        if self.tab == Tab::Chat {
+            self.run(Action::Model(at), tx);
+            tx.focus("question", false);
+        } else if self.pr.as_ref().is_some_and(|open| open.draft.is_some()) {
+            self.run(Action::Model(at), tx);
+            tx.focus("draft", false);
+        } else {
+            self.start_review(at, String::new());
+        }
     }
 
     pub fn chat_mut(&mut self) -> Option<&mut Chat> {
@@ -1173,6 +1238,7 @@ impl App {
 
     /// One step out: dialog → draft → tab → review walkthrough → 50/50 inbox+overview.
     pub fn back(&mut self) {
+        if self.picker.take().is_some() { return }
         if let Some(dialog) = &self.posting {
             if !dialog.sending { self.posting = None; }
             return;
@@ -1238,6 +1304,8 @@ impl App {
         }
         match action {
             Action::Back => self.back(),
+            Action::Next if self.picker.is_some() => self.step_model(Step::Next, tx),
+            Action::Previous if self.picker.is_some() => self.step_model(Step::Previous, tx),
             Action::Next => self.step(Step::Next, tx),
             Action::Previous => self.step(Step::Previous, tx),
             Action::First => self.step(Step::First, tx),
@@ -1275,6 +1343,12 @@ impl App {
                 if let Some(chat) = self.chat_mut() { chat.model = model; }
             }
             Action::Model(model) => self.model = model.min(self.models.len().saturating_sub(1)),
+            Action::OtherModel => self.pick_model(tx),
+            Action::UseModel => {
+                if let Some(model) = self.found_models().get(self.found_model()).map(|model| (*model).to_owned()) {
+                    self.use_model(model, tx);
+                }
+            }
             Action::Chat => {
                 let Some(key) = self.chosen() else { return };
                 self.chats.entry(key).or_insert_with(|| Chat {
@@ -1733,6 +1807,10 @@ fn contains(text: &str, wanted: &str) -> bool {
     text.to_lowercase().contains(&wanted.to_lowercase())
 }
 
+pub fn model_key(model: &str) -> String {
+    format!("model-{model}")
+}
+
 /// `claude-agent/opus#high` reads as `opus high`.
 pub fn short_model(model: &str) -> String {
     model.rsplit('/').next().unwrap_or(model).replace('#', " ")
@@ -1837,6 +1915,44 @@ mod tests {
             app.run(Action::Open, &mut Tx::default());
             assert_eq!((app.menu, app.pr.unwrap().is_summary()), (menu, summary));
             assert!(app.posting.is_none());
+        }
+    }
+
+    #[test]
+    fn another_model_reviews_the_pr_or_takes_the_instructions_or_chat_in_progress() {
+        for (opened, search, steps, used, reviews) in [
+            (None, "", 0, "claude-agent/opus", true),
+            (None, "", 2, "vercel/alibaba/qwen3.8-max", true),
+            (None, "MAX vercel", 0, "vercel/alibaba/qwen3.8-max", true),
+            (Some(Action::Instruct), "fast", 0, "openai/gpt-6.3-astra-fast", false),
+            (Some(Action::Chat), "fast", 0, "openai/gpt-6.3-astra-fast", false),
+        ] {
+            let mut app = inbox_of(1);
+            let mut tx = Tx::default();
+            app.models = vec!["claude-agent/opus#high".into()];
+            app.catalog = ["claude-agent/opus", "openai/gpt-6.3-astra-fast", "vercel/alibaba/qwen3.8-max"].map(String::from).into();
+            let key = app.chosen().unwrap();
+            if let Some(action) = opened { app.run(action, &mut tx); }
+            let other = keys::active(&app).into_iter().find(|binding| binding.action == Action::OtherModel).expect("a key leads to the other models");
+            app.run(other.action, &mut tx);
+            app.picker.as_mut().unwrap().search.text = search.into();
+            for _ in 0..steps { app.run(Action::Next, &mut tx); }
+            app.run(Action::UseModel, &mut tx);
+            let model = if opened == Some(Action::Chat) { app.chats[&key].model } else { app.model };
+            assert_eq!((app.models[model].as_str(), app.running(&key), app.picker.is_none()), (used, reviews, true), "{opened:?} {search}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_model_picker_or_finding_nothing_starts_no_review() {
+        for (search, action, open) in [("", Action::Back, false), ("no such model", Action::UseModel, true)] {
+            let mut app = inbox_of(1);
+            let mut tx = Tx::default();
+            app.catalog = vec!["claude-agent/opus".into()];
+            app.run(Action::OtherModel, &mut tx);
+            app.picker.as_mut().unwrap().search.text = search.into();
+            app.run(action, &mut tx);
+            assert_eq!((app.picker.is_some(), app.running(&app.chosen().unwrap())), (open, false), "{search}");
         }
     }
 

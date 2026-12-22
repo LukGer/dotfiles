@@ -159,7 +159,13 @@ pub fn post(post: &Post) -> Result<Posted, String> {
 pub fn models() -> Vec<String> {
     let favorites = fs::read_to_string(paths::favorite_models()).unwrap_or_default();
     let favorites: Vec<String> = favorites.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
-    if favorites.is_empty() { vec!["openai/gpt-6.2-sol#high".into(), "claude-agent/opus#high".into()] } else { favorites }
+    if favorites.is_empty() { vec!["claude-agent/opus#medium".into(), "openai/gpt-6.3-astra#high".into()] } else { favorites }
+}
+
+/// Every model OpenCode can review with.
+pub fn all_models() -> Result<Vec<String>, String> {
+    let listed = run(Command::new("opencode").arg("models"))?;
+    Ok(String::from_utf8_lossy(&listed).split_whitespace().map(str::to_owned).collect())
 }
 
 /// Runs a review to its end. It is in its own process group, so it outlives the app.

@@ -3,6 +3,7 @@ mod findings;
 mod icons;
 mod inbox;
 mod keys;
+mod models;
 mod post;
 mod screens;
 pub mod theme;
@@ -49,6 +50,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let window = window.children(app.fixture.map(|set| crate::fixtures::switch(set, &k)));
     if let (Some(open), Some(dialog)) = (&app.pr, &app.posting) {
         post::view(open, dialog, &k, &mut layer);
+    }
+    if let Some(picker) = &app.picker {
+        models::view(app, picker, &k, &mut layer);
     }
     if app.key_sheet {
         keys::view(app, &k, &mut layer);
@@ -177,6 +181,12 @@ fn option(name: &str, key: &'static str, shown: bool, action: Action, k: &Kit) -
     if shown { item.fill(k.c.pressed) } else { item }
 }
 
+/// The models to pick from, with `picked` marked, and the way to all others.
+fn model_options(app: &App, picked: usize, k: &Kit) -> Vec<El> {
+    active(app).into_iter().filter(|binding| matches!(binding.action, Action::Model(_) | Action::OtherModel))
+        .map(|binding| option(&binding.label, binding.keys[0], binding.action == Action::Model(picked), binding.action, k)).collect()
+}
+
 fn label(label: &str, k: &Kit) -> El {
     text(label.to_owned()).font(k.ty.small).color(k.c.text_muted)
 }
@@ -276,14 +286,10 @@ fn conversation(app: &App, chat: &crate::app::Chat, k: &Kit) -> El {
     let input = TextArea::new(&chat.input).label("Question").placeholder("Ask a question…").width(None)
         .auto_grow(2, 8).return_inserts_newline(true).on_key_preview(App::key)
         .on_edit_opt(|app: &mut App| app.chat_mut().map(|chat| &mut chat.input)).build(k).key("question");
-    let models = active(app).into_iter().filter_map(|binding| match binding.action {
-        Action::Model(i) => Some(option(&binding.label, binding.keys[0], i == chat.model, binding.action, k)),
-        _ => None,
-    });
     let send = Button::new("Send").variant(ButtonVariant::Contrast).disabled(chat.waiting.is_some() || chat.input.text.trim().is_empty())
         .on_press(App::send).build(k);
     let composer = col().w_full().max_w(PAGE).gap(8.0).pb(16.0).child(input)
-        .child(row().w_full().center_y().children(models).child(el().grow(1.0)).child(send));
+        .child(row().w_full().center_y().child(row().flex_wrap().gap(4.0).grow(1.0).min_w(0.0).children(model_options(app, chat.model, k))).child(send));
     let messages = col().w_full().items_center().child(thread.w_full().max_w(PAGE).py(24.0));
     col().w_full().items_center().child(scroller("conversation", k, messages).min_h(0.0)).child(composer)
 }

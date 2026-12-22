@@ -392,8 +392,13 @@ where a read-only agent confirms or refutes each new flag and finds the line beh
 a flagged screen. `ghd post` sends a flag in your own words, without the agent's
 signature, and uploads its screenshots to GitHub just before posting.
 
-On the overview, `r` lists review models and history, `i` adds instructions,
-`p` opens submission, and `2` or `d` shows the changes.
+On the overview, `r` lists review models and history, `R` finds any other model,
+`i` adds instructions, `p` opens submission, and `2` or `d` shows the changes.
+
+Sift offers `claude-agent/opus#medium` and `openai/gpt-6.3-astra#high` until
+`~/.config/ghd/favorite-models` exists. **Another model…** (`R`, or `⌘ 0` while writing
+instructions or a chat) searches everything `opencode models` lists. A model picked there
+stays listed until the window closes.
 
 Not there yet: deployments.
 

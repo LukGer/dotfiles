@@ -16,6 +16,8 @@ pub enum Choice {
     Post,
     /// Reviews with one of the models.
     Review(usize),
+    /// Reviews with a model that is not listed.
+    OtherModel,
     Instruct,
     Reviews,
     Changes,
@@ -29,6 +31,7 @@ impl Choice {
             Choice::Post => Some(Action::Post),
             Choice::Reviews => Some(Action::Reviews),
             Choice::Instruct => Some(Action::Instruct),
+            Choice::OtherModel => Some(Action::OtherModel),
             Choice::Changes => Some(Action::View(Tab::Changes)),
             Choice::Chat => Some(Action::Chat),
             Choice::Progress | Choice::Signal(_) | Choice::AllNews | Choice::Findings | Choice::Review(_) => None,
@@ -56,6 +59,7 @@ impl Choice {
                 n => format!("Post {n}…").into(),
             },
             Choice::Review(model) => format!("Review with {}", short_model(&app.models[model])).into(),
+            Choice::OtherModel => "Review with another model…".into(),
             Choice::Instruct => "Review with instructions…".into(),
             Choice::Reviews if app.pr.as_ref().is_some_and(|open| app.stale(&open.key)) => "Review new changes…".into(),
             Choice::Reviews => {
@@ -94,7 +98,7 @@ pub fn of(app: &App) -> Vec<Choice> {
         choices.push(Choice::Progress);
     } else if open.review.is_none() {
         choices.extend((0..app.models.len()).map(Choice::Review));
-        choices.push(Choice::Instruct);
+        choices.extend([Choice::OtherModel, Choice::Instruct]);
     } else {
         choices.push(Choice::Findings);
         if open.submitted.is_none() { choices.push(Choice::Post); }

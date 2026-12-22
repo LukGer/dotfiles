@@ -32,6 +32,18 @@ pub fn read(set: usize) -> Value {
     data
 }
 
+/// What `opencode models` would list.
+pub fn models(set: usize) -> Vec<String> {
+    let listed: &[&str] = match SETS[set].0 {
+        "empty" => &[],
+        "one" => &["claude-agent/opus"],
+        "worst" => &["a/b", "openrouter/some-very-long-organisation-name/an-experimental-model-with-an-unreasonably-long-identifier-20261222-preview"],
+        _ => &["claude-agent/fable", "claude-agent/haiku", "claude-agent/opus", "claude-agent/sonnet", "openai/gpt-6.3-astra", "openai/gpt-6.3-astra-fast"],
+    };
+    let copies = if SETS[set].0 == "huge" { 100 } else { 1 };
+    (0..copies).flat_map(|i| listed.iter().map(move |model| if i == 0 { (*model).to_owned() } else { format!("{model}-{i}") })).collect()
+}
+
 fn huge() -> Value {
     let mut data: Value = serde_json::from_str(include_str!("../fixtures/demo.json")).expect("the demo is JSON");
     let first = data["rows"][0].clone();
