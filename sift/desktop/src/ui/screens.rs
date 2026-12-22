@@ -61,10 +61,10 @@ const LOG_LINE: f32 = 22.0;
 fn output(log: &Log, k: &Kit) -> El {
     let slide = Spring::new(0.4, 0.0);
     let height = LOG_LINE * Log::KEPT as f32;
-    let lines = log.lines.iter().enumerate().map(|(i, line)| {
+    let lines = log.lines.iter().enumerate().map(|(i, (number, line))| {
         let age = log.lines.len() - 1 - i;
         text(line.clone())
-            .key(format!("log-{}", log.earlier + i))
+            .key(format!("log-{number}"))
             .font(k.ty.mono)
             .color(k.c.text_base)
             .w_full()
@@ -72,7 +72,7 @@ fn output(log: &Log, k: &Kit) -> El {
             .truncate()
             .opacity((1.0 - age as f32 * 0.17).max(0.15))
             .opacity_motion(slide)
-            .transition(Transition::offset(0.0, LOG_LINE).combined(Transition::opacity()))
+            .transition(Transition::asymmetric(Transition::offset(0.0, LOG_LINE), Transition::offset(0.0, -LOG_LINE)).combined(Transition::opacity()))
             .transition_motion(slide, slide)
     });
     col().key("visual-log").w_full().h(height).justify_end().items_start().clip_fade(0.0, LOG_LINE, 0.0, 0.0).motion(slide).children(lines)

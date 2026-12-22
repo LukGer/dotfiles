@@ -387,11 +387,16 @@ impl App {
         let Some(handle) = self.handle.clone() else { return };
         thread::spawn(move || {
             let mut seen = None;
+            let mut steps = 0;
             loop {
-                thread::sleep(Duration::from_millis(250));
+                thread::sleep(if steps > 0 { LINE_BY_LINE } else { Duration::from_millis(250) });
                 let visual = visual_run::load(&paths::store());
                 if seen.as_ref() != Some(&visual) {
                     seen = Some(visual.clone());
+                    steps = Log::KEPT;
+                }
+                if steps > 0 {
+                    steps -= 1;
                     handle.update(|app, tx| {
                         // No input caused this, so its motion would be skipped.
                         tx.animated();
@@ -490,12 +495,18 @@ impl App {
         }
     }
 
-    fn take_visual(&mut self, visual: BTreeMap<PrKey, Status>) {
+    /// Takes the latest state of every run, but only the next line of its output.
+    fn take_visual(&mut self, mut visual: BTreeMap<PrKey, Status>) {
         let stopped: Vec<(PrKey, &str)> = visual.iter().filter(|(key, _)| self.capturing(key)).filter_map(|(key, status)| match status {
             Status::Running(_) => None,
             Status::Waiting(_) => Some((key.clone(), "The visual review needs you")),
             Status::Done => Some((key.clone(), "Your visual review is ready")),
         }).collect();
+        for (key, status) in &mut visual {
+            if let (Status::Running(latest), Some(Status::Running(shown))) = (status, self.store.visual.remove(key)) {
+                *latest = shown.follow(latest);
+            }
+        }
         self.store.visual = visual;
         for (key, news) in stopped {
             self.cancelling.remove(&key);
@@ -1898,6 +1909,9 @@ pub fn model_key(model: &str) -> String {
 pub fn short_model(model: &str) -> String {
     model.rsplit('/').next().unwrap_or(model).replace('#', " ")
 }
+
+/// Between the lines of a visual review's output that came together.
+const LINE_BY_LINE: Duration = Duration::from_millis(80);
 
 /// How long to stay on a PR before its changes and pictures are fetched.
 const REST: Duration = Duration::from_millis(250);

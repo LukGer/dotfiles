@@ -31,9 +31,8 @@ pub enum Status {
 /// The latest output of a run.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Log {
-    /// How many lines came before the ones kept.
-    pub earlier: usize,
-    pub lines: Vec<String>,
+    /// Each with its number in the whole output.
+    pub lines: Vec<(usize, String)>,
 }
 
 impl Log {
@@ -41,10 +40,24 @@ impl Log {
     const WIDEST: usize = 300;
 
     fn add(&mut self, text: &str) {
-        self.lines.extend(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(|line| line.chars().take(Self::WIDEST).collect::<String>()));
-        let gone = self.lines.len().saturating_sub(Self::KEPT);
-        self.lines.drain(..gone);
-        self.earlier += gone;
+        let next = self.lines.last().map_or(0, |(number, _)| number + 1);
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty()).map(|line| line.chars().take(Self::WIDEST).collect());
+        self.lines.extend((next..).zip(lines));
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        self.lines.drain(..self.lines.len().saturating_sub(Self::KEPT));
+    }
+
+    /// This log one line closer to the latest, so that lines which came together still move in one
+    /// by one. `KEPT` steps always catch up.
+    pub fn follow(mut self, latest: &Log) -> Log {
+        let last = self.lines.last().map(|(number, _)| *number);
+        let Some(next) = latest.lines.iter().find(|(number, _)| Some(*number) > last) else { return latest.clone() };
+        self.lines.push(next.clone());
+        self.trim();
+        self
     }
 }
 
@@ -248,11 +261,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_log_keeps_the_latest_lines_and_counts_the_others() {
+    fn a_log_keeps_the_latest_lines_and_their_numbers() {
         let mut log = Log::default();
-        for (text, earlier, lines) in [("one\n\n  two ", 0, &["one", "two"][..]), ("3\n4\n5\n6\n7", 1, &["two", "3", "4", "5", "6", "7"]), ("", 1, &["two", "3", "4", "5", "6", "7"]), ("a\nb\nc\nd\ne\nf\ng", 8, &["b", "c", "d", "e", "f", "g"])] {
+        for (text, first, lines) in [("one\n\n  two ", 0, &["one", "two"][..]), ("3\n4\n5\n6\n7", 1, &["two", "3", "4", "5", "6", "7"]), ("", 1, &["two", "3", "4", "5", "6", "7"]), ("a\nb\nc\nd\ne\nf\ng", 8, &["b", "c", "d", "e", "f", "g"])] {
             log.add(text);
-            assert_eq!((log.earlier, log.lines.iter().map(String::as_str).collect::<Vec<_>>()), (earlier, lines.to_vec()), "{text}");
+            assert_eq!(log.lines, (first..).zip(lines.iter().map(|line| line.to_string())).collect::<Vec<_>>(), "{text}");
+        }
+    }
+
+    #[test]
+    fn lines_that_came_together_are_followed_one_by_one() {
+        let log = |numbers: &[usize]| Log { lines: numbers.iter().map(|n| (*n, n.to_string())).collect() };
+        for (shown, latest, steps) in [
+            (&[][..], &[0, 1][..], &[&[0][..], &[0, 1], &[0, 1]][..]),
+            (&[0, 1], &[0, 1, 2, 3], &[&[0, 1, 2], &[0, 1, 2, 3]]),
+            // Lines that came and went between two looks are skipped.
+            (&[0, 1, 2, 3, 4, 5], &[20, 21, 22, 23, 24, 25], &[&[1, 2, 3, 4, 5, 20], &[2, 3, 4, 5, 20, 21], &[3, 4, 5, 20, 21, 22], &[4, 5, 20, 21, 22, 23], &[5, 20, 21, 22, 23, 24], &[20, 21, 22, 23, 24, 25]]),
+            // A new run counts from the start.
+            (&[7, 8], &[0], &[&[0]]),
+        ] {
+            let mut shown = log(shown);
+            for step in steps {
+                shown = shown.follow(&log(latest));
+                assert_eq!(shown, log(step), "towards {latest:?}");
+            }
         }
     }
 
