@@ -1,5 +1,11 @@
 #!/bin/zsh
 #
-# Sift: native macOS PR inbox and review walkthrough for ghd.
+# Sift: native macOS PR inbox and review walkthrough. `dot` builds and installs
+# it. See sift/README.md.
 
-exec ${0:A:h}/ghd app "$@"
+app=~/Applications/Sift.app/Contents/MacOS/Sift
+if [[ ! -x $app ]]; then
+  print -u2 'Sift is not installed. Run: dot'
+  exit 1
+fi
+exec $app "$@"

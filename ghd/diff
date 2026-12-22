@@ -1,4 +1,0 @@
-#!/bin/zsh
-# Usage: ghd diff <owner/repo> <pr>
-
-gh pr diff $2 --repo $1 | delta --side-by-side --line-numbers --navigate --paging=always

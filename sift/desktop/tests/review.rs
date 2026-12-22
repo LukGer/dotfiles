@@ -1,0 +1,283 @@
+//! Runs `sift review` whole, on real git repositories, with stand-ins for `gh` and `opencode`.
+use serde_json::Value;
+use std::fs::{self, File};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const GH: &str = r#"#!/bin/sh
+head=$(cat "$WORLD/head")
+case "$*" in
+  "pr view"*-q*) printf 'Fix it\tann\t%s\tmain\n' "$head" ;;
+  "pr view"*) printf '{"title":"Fix it","author":{"login":"ann"},"headRefOid":"%s","baseRefName":"main"}' "$head" ;;
+  "pr diff"*) printf 'diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-one\n+two\n' ;;
+  *pulls/7) printf '%s' '[{"title":"Fix it","body":"mode: tricky\n## Diff\n","user":{"login":"ann"},"head":{"ref":"fix"},"base":{"ref":"main"}}]' ;;
+  *pulls/7/comments) [ -e "$WORLD/offline" ] && { echo "no network" >&2; exit 1; }; echo '[[]]' ;;
+  *pulls/7/commits) printf '[[{"sha":"%s","commit":{"message":"change"}}]]' "$head" ;;
+  *pulls/7/files) echo '[[{"filename":"a.txt","status":"modified","additions":1,"deletions":1}]]' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+"#;
+
+const OPENCODE: &str = r#"#!/bin/sh
+[ "$1" = models ] && { cat "$WORLD/models"; exit; }
+for brief; do :; done
+printf '%s' "$brief" > "$WORLD/brief"
+printf '%s\n' "$@" > "$WORLD/args"
+echo "$PWD" > "$WORLD/pwd"
+ls > "$WORLD/listing"
+review=$(printf '%s\n' "$brief" | sed -n 's/^review_file: //p')
+findings=$(printf '%s\n' "$brief" | sed -n 's/^findings_file: //p')
+case $(cat "$WORLD/agent") in
+  good) echo '# Review' > "$review"; echo '{"tldr":"Fine","findings":[]}' > "$findings" ;;
+  invalid) echo '# Review' > "$review"; echo '{"findings":[]}' > "$findings" ;;
+  expired) echo '{"type":"error","error":{"message":"Token expired"}}' ;;
+  crashed) exit 3 ;;
+  silent) ;;
+esac
+"#;
+
+const MODELS: &str = "openai/gpt-6.2-sol\nopenai/gpt-6.1-terra\nopenai/gpt-6-luna\n";
+
+struct World(PathBuf);
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+impl World {
+    /// PR 7 of `o/r`, one commit ahead of main, with a clone beside it.
+    fn new() -> World {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("sift-review-test-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+        for part in ["bin", "origin/o/r", "code", "store", "cache"] {
+            fs::create_dir_all(dir.join(part)).unwrap();
+        }
+        let world = World(dir.canonicalize().unwrap());
+        for (name, script) in [("gh", GH), ("opencode", OPENCODE)] {
+            let file = world.0.join("bin").join(name);
+            fs::write(&file, script).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        git(&world.origin(), &["init", "-q", "-b", "main"]);
+        world.commit("one\n");
+        git(&world.0.join("code"), &["clone", "-q", &world.origin().to_string_lossy(), "r"]);
+        git(&world.origin(), &["checkout", "-q", "-b", "fix"]);
+        world.push("two\n");
+        world.set("agent", "good");
+        world.set("models", MODELS);
+        world
+    }
+
+    fn origin(&self) -> PathBuf {
+        self.0.join("origin/o/r")
+    }
+
+    fn clone_dir(&self) -> PathBuf {
+        self.0.join("code/r")
+    }
+
+    fn commit(&self, content: &str) -> String {
+        fs::write(self.origin().join("a.txt"), content).unwrap();
+        git(&self.origin(), &["add", "."]);
+        git(&self.origin(), &["commit", "-qm", "change"]);
+        git(&self.origin(), &["rev-parse", "HEAD"])
+    }
+
+    fn push(&self, content: &str) -> String {
+        let head = self.commit(content);
+        git(&self.origin(), &["update-ref", "refs/pull/7/head", &head]);
+        self.set("head", &head);
+        head
+    }
+
+    fn set(&self, name: &str, content: &str) {
+        fs::write(self.0.join(name), content).unwrap();
+    }
+
+    fn get(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap_or_default()
+    }
+
+    fn review(&self, args: &[&str]) -> Output {
+        let path = format!("{}:{}", self.0.join("bin").display(), std::env::var("PATH").unwrap());
+        let mut command = match std::env::var("SIFT_REVIEW_UNDER_TEST") {
+            Ok(script) => Command::new(script),
+            Err(_) => {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_sift"));
+                command.arg("review").env("XDG_CACHE_HOME", self.0.join("cache"));
+                command
+            }
+        };
+        command
+            .args(["o/r", "7", "opencode"])
+            .args(args)
+            .env("PATH", path)
+            .env("WORLD", &self.0)
+            .env("SIFT_STORE", self.0.join("store"))
+            .env("SIFT_CODE_DIR", self.0.join("code"))
+            .env_remove("SIFT_PATH")
+            .env_remove("SIFT_MIDDLE_MODEL")
+            .env_remove("SIFT_VERIFY_MODEL")
+            .output()
+            .unwrap()
+    }
+
+    /// The saved files' names, oldest review first.
+    fn saved(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.0.join("store")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort_unstable();
+        names
+    }
+
+    fn extensions(&self) -> Vec<String> {
+        self.saved().iter().map(|name| name.split_once('.').unwrap().1.to_owned()).collect()
+    }
+
+    fn meta(&self) -> (PathBuf, Value) {
+        let file = self.0.join("store").join(self.saved().iter().rfind(|name| name.ends_with(".json")).unwrap());
+        (file.clone(), serde_json::from_slice(&fs::read(file).unwrap()).unwrap())
+    }
+
+    fn worktrees(&self) -> usize {
+        git(&self.clone_dir(), &["worktree", "list"]).lines().count() - 1
+    }
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn a_review_runs_in_a_worktree_and_is_saved() {
+    let world = World::new();
+    let output = world.review(&["openai/gpt-6.2-sol#high", "--instructions", "Look at a.txt\nonly"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(world.extensions(), ["findings", "json", "md", "packet.md"]);
+    assert_eq!(world.worktrees(), 0);
+    assert_eq!(world.get("listing"), "a.txt\n");
+
+    let (file, meta) = world.meta();
+    let base = file.to_string_lossy().strip_suffix(".json").unwrap().to_owned();
+    let (head, merge_base) = (world.get("head"), git(&world.origin(), &["rev-parse", "main"]));
+    for (key, value) in [
+        ("repo", "o/r"), ("tool", "opencode"), ("model", "openai/gpt-6.2-sol#high"), ("sha", &head), ("title", "Fix it"),
+        ("instructions", "Look at a.txt\nonly"), ("middle_model", "openai/gpt-6.1-terra#high"), ("verification_model", "openai/gpt-6-luna"),
+        ("mode", "single"), ("merge_base", &merge_base), ("cwd", world.get("pwd").trim()),
+    ] {
+        assert_eq!(meta[key], value, "{key}");
+    }
+    assert!(meta["pr"] == 7 && meta["seconds"].is_u64(), "{meta}");
+    let session = meta["session"].as_str().unwrap();
+    assert!(session.starts_with("ses_sift") && world.get("args").contains(&format!("--session\n{session}\n")));
+
+    let packet = fs::read_to_string(format!("{base}.packet.md")).unwrap();
+    let brief = world.get("brief");
+    let lines: usize = brief.lines().find_map(|line| line.strip_prefix("packet_context_lines: ")).unwrap().parse().unwrap();
+    assert!(packet.lines().nth(lines).unwrap() == "## Diff", "{lines} of\n{packet}");
+    for expected in [
+        "o/r#7\nbase: main\n".to_owned(),
+        format!("\nmerge_base: {merge_base}\nhead: {head}\nreview_file: {base}.md\nfindings_file: {base}.findings\n"),
+        format!("\ncheck: sift check {base}.findings --head {head}\npacket: {base}.packet.md\n"),
+        "\nmode: single\nreview_skill: ".to_owned(),
+        "/ai/skills/pr-review/SKILL.md\nmiddle_model: openai/gpt-6.1-terra#high\nverification_model: openai/gpt-6-luna\n".to_owned(),
+        "/sift/review/verification.md\nspecialist_checklists: ".to_owned(),
+        "\ntool: opencode\nFor GitHub API reads, use gh api --method GET <endpoint>.\n".to_owned(),
+    ] {
+        assert!(brief.contains(&expected), "{expected:?} in\n{brief}");
+    }
+    assert!(brief.ends_with("\nInstructions from the human who requested this review:\nLook at a.txt\nonly"), "{brief}");
+}
+
+#[test]
+fn a_repository_without_a_clone_is_reviewed_from_its_diff() {
+    let world = World::new();
+    fs::remove_dir_all(world.clone_dir()).unwrap();
+    let output = world.review(&[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let brief = world.get("brief");
+    assert!(brief.contains("\nmerge_base: none, no checkout: read the PR with gh pr diff\n") && !brief.contains("--head"), "{brief}");
+    assert_eq!((world.get("listing").as_str(), &world.meta().1["merge_base"]), ("", &Value::from("")));
+}
+
+#[test]
+fn a_rereview_names_the_previous_review_and_its_delta() {
+    let world = World::new();
+    assert!(world.review(&[]).status.success());
+    let (previous, first) = (world.meta().0, world.get("head"));
+    world.push("three\n");
+    // Names hold the second a review started in.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(world.review(&[]).status.success());
+    let base = previous.to_string_lossy().strip_suffix(".json").unwrap().to_owned();
+    let brief = world.get("brief");
+    assert!(brief.contains(&format!("\nprevious_review: {base}.md\nprevious_findings: {base}.findings\nprevious_sha: {first}\n")), "{brief}");
+    let packet = fs::read_to_string(world.meta().0.with_extension("packet.md")).unwrap();
+    assert!(packet.contains(&format!("previous: {first} (1 reviewable files, 2 changed lines since)")), "{packet}");
+}
+
+#[test]
+fn an_agent_that_fails_leaves_what_a_later_run_needs() {
+    for (agent, error, left) in [
+        ("expired", "Token expired", &["json", "packet.md"][..]),
+        ("crashed", "OpenCode review failed.", &["json", "packet.md"]),
+        ("silent", "opencode did not save the review and findings.", &["json", "packet.md"]),
+        ("invalid", "opencode saved invalid findings; kept as ", &["findings.invalid", "json", "md", "packet.md"]),
+    ] {
+        let world = World::new();
+        world.set("agent", agent);
+        let output = world.review(&[]);
+        assert!(!output.status.success() && stderr(&output).contains(error), "{agent}: {}", stderr(&output));
+        assert_eq!(world.extensions(), left, "{agent}");
+        assert_eq!(world.worktrees(), 0, "{agent}");
+    }
+}
+
+#[test]
+fn an_unfinished_review_resumes_unless_it_is_running_or_no_longer_fits() {
+    for (case, resumes) in [("same", true), ("running", false), ("new commit", false), ("other model", false)] {
+        let world = World::new();
+        world.set("agent", "silent");
+        world.review(&[]);
+        let (file, before) = world.meta();
+        let running = File::open(&file).unwrap();
+        world.set("agent", "good");
+        let mut model = "openai/gpt-6.2-sol#high";
+        match case {
+            "running" => running.lock().unwrap(),
+            "new commit" => drop(world.push("three\n")),
+            "other model" => model = "openai/gpt-6-luna",
+            _ => {}
+        }
+        let output = world.review(&[model]);
+        assert!(output.status.success(), "{case}: {}", stderr(&output));
+        assert_eq!(world.get("brief").starts_with("This review was interrupted."), resumes, "{case}");
+        assert_eq!(world.get("args").contains(before["session"].as_str().unwrap()), resumes, "{case}");
+        assert_eq!(world.saved().iter().filter(|name| name.ends_with(".json")).count(), if resumes { 1 } else { 2 }, "{case}");
+    }
+}
+
+#[test]
+fn a_review_that_cannot_start_leaves_nothing_behind() {
+    for (name, content, error) in [
+        ("models", "anthropic/opus\n", "OpenCode has no openai models. Log in with: opencode auth login openai"),
+        ("models", "openai/gpt-6.2-sol\n", "openai/gpt-6.1-terra#high is not in `opencode models`."),
+        ("offline", "", "Could not gather the packet for o/r#7."),
+    ] {
+        let world = World::new();
+        world.set(name, content);
+        let output = world.review(&[]);
+        assert!(!output.status.success() && stderr(&output).contains(error), "{error}: {}", stderr(&output));
+        assert_eq!(world.saved(), [""; 0], "{error}");
+        assert_eq!(world.worktrees(), 0, "{error}");
+    }
+}

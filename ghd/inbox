@@ -1,3 +1,0 @@
-#!/bin/sh
-# Usage: ghd inbox [--json|--watch]
-exec "$(dirname -- "$0")/tui" inbox "$@"

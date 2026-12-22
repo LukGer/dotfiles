@@ -54,8 +54,8 @@ to upgrade them too.
 | `ai/` | global `AGENTS.md` (shared) + `CLAUDE.md` import, Claude Code settings, skill lock file |
 | `config/` | Ghostty, lsd, gh, mise defaults, GUI git-hook toolchain |
 | `npm/` | `~/.npmrc` template (private registry token) |
-| `bin/` | `dot`, `e`, `ghd`, and a few git helpers; added to `PATH` |
-| `ghd/` | the `ghd` PR inbox: what needs you, plus agent reviews posted as pending GitHub reviews ([README](ghd/README.md)) |
+| `bin/` | `dot`, `e`, `sift`, and a few git helpers; added to `PATH` |
+| `sift/` | Sift, the PR inbox: what needs you, plus agent reviews posted as pending GitHub reviews ([README](sift/README.md)) |
 
 ### bin
 
@@ -63,7 +63,7 @@ to upgrade them too.
 | --- | --- |
 | `dot` | pull, `brew update`, re-run installers; `dot upgrade` also upgrades Homebrew packages |
 | `e` | open a path in the editor (defaults to `.`) |
-| `ghd` | PR inbox with agent reviews; see [`ghd/README.md`](ghd/README.md) |
+| `sift` | opens Sift, the PR inbox with agent reviews, which `dot` builds into `~/Applications`; see [`sift/README.md`](sift/README.md) |
 | `git-nuke` | delete a branch locally and on origin; refuses the default branch |
 | `git-bclean` | delete local branches whose upstream is gone (`--force` to commit to it) |
 | `git-credit` | add a co-author trailer to the last commit |

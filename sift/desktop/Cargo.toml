@@ -1,0 +1,18 @@
+[package]
+name = "sift"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a28b993e98f93a9c9a3f2f28b20d20f19d5b2f14" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a28b993e98f93a9c9a3f2f28b20d20f19d5b2f14", default-features = false, features = ["syntax", "markdown"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a28b993e98f93a9c9a3f2f28b20d20f19d5b2f14" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# Dependencies are optimised in debug builds too, so `--snap` runs stay quick.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

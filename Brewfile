@@ -25,11 +25,6 @@ brew "ripgrep"
 # --- Git and GitHub ---
 brew "gh"
 
-# --- PR dashboard (bin/ghd) ---
-brew "git-delta"
-brew "glow"
-brew "tmux"
-
 # --- Mobile development (Expo / React Native) ---
 brew "cocoapods"
 brew "fastlane"
