@@ -1,10 +1,11 @@
-use rune::{Align, Color, Cursor, El, Tx, col, el, row, text};
+use rune::{Align, Color, Cursor, El, ScrollSpec, Spring, Transition, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Kit, SegmentedControl, Spinner};
 
 use super::{WRONG, act_here, composer, label, markdown, panes, scroller};
 use crate::app::{App, Compare, OpenPr, Target};
 use crate::keys::Action;
 use crate::visual::{Picture, Shot, Source, Verdict};
+use crate::visual_run::{Log, Status};
 
 /// Screenshots are taken at twice their size on screen.
 const SCALE: f32 = 2.0;
@@ -15,14 +16,66 @@ const TALLEST: f32 = 480.0;
 
 pub fn view(app: &App, open: &OpenPr, k: &Kit) -> El {
     let Some(shot) = open.shots().get(open.shot) else {
-        return no_run(open, k);
+        return match going_on(app, open, k) {
+            Some(status) => scroller("visual-status", k, col().w_full().items_center().px(20.0).py(40.0).child(status)),
+            None => no_run(open, k),
+        };
     };
     let mut stage_pane = col().key("stage-pane").child(bar(app, shot, k));
+    stage_pane = stage_pane.children(going_on(app, open, k).map(|status| col().w_full().px(20.0).pb(12.0).child(status)));
     if let Some(draft) = open.draft.as_ref().filter(|draft| draft.target == Target::Shot(open.shot)) {
         stage_pane = stage_pane.child(col().w_full().max_w(760.0).px(20.0).pb(12.0).child(composer(draft, "Flag this screen", WRONG, "Flag", k)));
     }
     stage_pane = stage_pane.child(scroller(&format!("stage-{}", open.shot), k, stage(app, shot, k)));
     panes("shots", shots(app, open, k), stage_pane, k)
+}
+
+/// What the visual review is doing, or what it asks.
+fn going_on(app: &App, open: &OpenPr, k: &Kit) -> Option<El> {
+    let block = col().key("going-on").w_full().max_w(760.0).gap(8.0);
+    match app.store.visual.get(&open.key)? {
+        Status::Done => None,
+        Status::Running(log) => {
+            let title = text("Running visual review").font(k.ty.body_medium).color(k.c.text_base);
+            let cancelling = app.cancelling.contains(&open.key);
+            let cancel = Button::new(if cancelling { "Cancelling…" } else { "Cancel" }).variant(ButtonVariant::Ghost).disabled(cancelling).on_press(App::cancel_visual_review).build(k).key("cancel-visual");
+            let title = row().w_full().gap(10.0).center_y().child(Spinner::new().size(14.0).build(k)).child(title.grow(1.0)).child(cancel);
+            Some(block.child(title).child(label("It keeps going if you leave or close the window.", k)).child(output(log, k)))
+        }
+        Status::Waiting(said) => {
+            let title = text("The visual review needs you").font(k.ty.body_medium).color(k.c.text_base);
+            // A long question scrolls, so the reply stays in reach.
+            let question = col().w_full().max_h(280.0).scroll(ScrollSpec::default()).child(markdown(said.clone()).build(k)).key("question");
+            let reply = match open.draft.as_ref().filter(|draft| draft.target == Target::Answer) {
+                Some(draft) => composer(draft, "Reply to the visual review", "Answer, or say how to go on", "Send", k),
+                None => row().ml(-8.0).flex_wrap().gap(4.0).children(act_here(app, Action::Answer, "Reply", k)).children(act_here(app, Action::VisualReview, "Start over", k)),
+            };
+            Some(block.child(title).child(question).child(reply))
+        }
+    }
+}
+
+const LOG_LINE: f32 = 22.0;
+
+/// The latest output. A new line slides in from below and pushes the others up, where they fade.
+fn output(log: &Log, k: &Kit) -> El {
+    let slide = Spring::new(0.4, 0.0);
+    let height = LOG_LINE * Log::KEPT as f32;
+    let lines = log.lines.iter().enumerate().map(|(i, line)| {
+        let age = log.lines.len() - 1 - i;
+        text(line.clone())
+            .key(format!("log-{}", log.earlier + i))
+            .font(k.ty.mono)
+            .color(k.c.text_base)
+            .w_full()
+            .h(LOG_LINE)
+            .truncate()
+            .opacity((1.0 - age as f32 * 0.17).max(0.15))
+            .opacity_motion(slide)
+            .transition(Transition::offset(0.0, LOG_LINE).combined(Transition::opacity()))
+            .transition_motion(slide, slide)
+    });
+    col().key("visual-log").w_full().h(height).justify_end().items_start().clip_fade(0.0, LOG_LINE, 0.0, 0.0).motion(slide).children(lines)
 }
 
 fn run_button(label: &str, variant: ButtonVariant, k: &Kit) -> El {

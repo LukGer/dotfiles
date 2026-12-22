@@ -57,7 +57,7 @@ build_app() {
 }
 
 link_opencode() {
-  for agent in pr-review sift-reviewer sift-verifier sift-chat; do
+  for agent in pr-review sift-reviewer sift-verifier sift-chat sift-visual; do
     link "$SIFT/review/agents/$agent.md" "$OPENCODE/agents/$agent.md" "opencode agent $agent"
   done
   link "$SIFT/review/plugin.ts" "$OPENCODE/plugins/sift-review.ts" "opencode plugin sift-review"

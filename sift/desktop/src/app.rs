@@ -1,5 +1,6 @@
 //! The window's state and everything that changes it.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -15,6 +16,7 @@ use crate::inbox::{self, Pr, Row, Section, Signal, SignalTone, Update};
 use crate::keys::{self, Action};
 use crate::store::{Attached, Decision, Finding, Findings, PrKey, Saved, Store, Tally};
 use crate::visual::{self, Picture, Run, Shot};
+use crate::visual_run::{self, Log, Start, Status};
 use crate::words::{file_names, headline};
 use crate::{notify, paths, snippet, words};
 
@@ -62,6 +64,8 @@ pub enum Target {
     Shot(usize),
     /// What the next review should look at.
     Instructions,
+    /// The reply to a visual review that waits for one.
+    Answer,
 }
 
 pub struct Draft {
@@ -203,6 +207,8 @@ pub struct App {
     starting: BTreeSet<PrKey>,
     ready_reviews: BTreeSet<PrKey>,
     pub checking: BTreeSet<PrKey>,
+    /// PRs whose visual review was told to stop.
+    pub cancelling: BTreeSet<PrKey>,
     pub models: Vec<String>,
     pub model: usize,
     /// Every model OpenCode lists, once the picker has asked for them.
@@ -255,6 +261,7 @@ impl App {
             starting: BTreeSet::new(),
             ready_reviews: BTreeSet::new(),
             checking: BTreeSet::new(),
+            cancelling: BTreeSet::new(),
             models: commands::models(),
             model: 0,
             catalog: Vec::new(),
@@ -295,6 +302,7 @@ impl App {
             None => self.show_first(),
         }
         self.watch_store();
+        self.watch_visual();
         self.watch_inbox();
         if let Some(handle) = self.handle.clone() {
             notify::start(handle);
@@ -369,6 +377,26 @@ impl App {
                 if seen.as_ref() != Some(&now) {
                     seen = Some(now);
                     handle.update(|app, _| app.adopt(store));
+                }
+            }
+        });
+    }
+
+    /// Looks more often than at the reviews, so the log flows.
+    fn watch_visual(&self) {
+        let Some(handle) = self.handle.clone() else { return };
+        thread::spawn(move || {
+            let mut seen = None;
+            loop {
+                thread::sleep(Duration::from_millis(250));
+                let visual = visual_run::load(&paths::store());
+                if seen.as_ref() != Some(&visual) {
+                    seen = Some(visual.clone());
+                    handle.update(|app, tx| {
+                        // No input caused this, so its motion would be skipped.
+                        tx.animated();
+                        app.take_visual(visual);
+                    });
                 }
             }
         });
@@ -462,9 +490,25 @@ impl App {
         }
     }
 
-    fn adopt(&mut self, store: Store) {
+    fn take_visual(&mut self, visual: BTreeMap<PrKey, Status>) {
+        let stopped: Vec<(PrKey, &str)> = visual.iter().filter(|(key, _)| self.capturing(key)).filter_map(|(key, status)| match status {
+            Status::Running(_) => None,
+            Status::Waiting(_) => Some((key.clone(), "The visual review needs you")),
+            Status::Done => Some((key.clone(), "Your visual review is ready")),
+        }).collect();
+        self.store.visual = visual;
+        for (key, news) in stopped {
+            self.cancelling.remove(&key);
+            self.show_captures(&key);
+            self.alert(&key, news);
+        }
+    }
+
+    fn adopt(&mut self, mut store: Store) {
         let path = |store: &Store, key: &PrKey| store.newest(key).map(|saved| saved.base.clone());
         let newer = self.pr.as_ref().map(|open| open.key.clone()).filter(|key| path(&self.store, key) != path(&store, key));
+        self.take_visual(mem::take(&mut store.visual));
+        store.visual = mem::take(&mut self.store.visual);
         self.store = store;
         self.count();
         let busy = self.in_detail_mode() || self.posting.is_some() || self.pr.as_ref().is_some_and(|open| open.draft.is_some());
@@ -956,13 +1000,53 @@ impl App {
         }
     }
 
+    /// Whether a visual review of this PR is going on.
+    pub fn capturing(&self, key: &PrKey) -> bool {
+        matches!(self.store.visual.get(key), Some(Status::Running(_)))
+    }
+
     pub fn start_visual_review(&mut self) {
-        let Some(open) = &self.pr else { return };
-        let (clone, number) = (paths::clone_of(&open.key.repo), open.key.number);
-        self.background(move || commands::visual_review(&clone, number), |app, result| match result {
-            Ok(()) => app.tell("Visual review opened in a terminal. Press ⌘ R here when it is done."),
-            Err(error) => app.fail(error),
+        let Some(model) = self.models.get(self.model).cloned() else { return };
+        self.run_visual_review(Start::New { model });
+    }
+
+    fn run_visual_review(&mut self, start: Start) {
+        let Some(key) = self.chosen().filter(|key| !self.capturing(key)) else { return };
+        self.store.visual.insert(key.clone(), Status::Running(Log::default()));
+        self.background(move || (commands::visual_review(&key, start), Store::load(&paths::store())), |app, (result, store)| {
+            app.adopt(store);
+            if let Err(error) = result {
+                app.fail(error);
+            }
         });
+    }
+
+    /// Shows a PR's new screens. A run writes over the files of the one before it.
+    fn show_captures(&mut self, key: &PrKey) {
+        let captures = paths::clone_of(&key.repo).join(".reviews");
+        self.pictures.retain(|path, image| {
+            let old = path.starts_with(&captures);
+            if let Some(images) = self.images.as_ref().filter(|_| old) {
+                images.evict(image.id());
+            }
+            !old
+        });
+        if let Some(open) = self.open_mut(key) {
+            open.find_visual();
+        }
+        self.load_pictures();
+    }
+
+    pub fn cancel_visual_review(&mut self) {
+        let Some(key) = self.chosen().filter(|key| self.capturing(key)) else { return };
+        if self.cancelling.insert(key.clone()) {
+            self.background(move || (visual_run::cancel(&paths::store(), &key), key), |app, (result, key)| {
+                if let Err(error) = result {
+                    app.cancelling.remove(&key);
+                    app.fail(format!("The visual review was not cancelled: {error}"));
+                }
+            });
+        }
     }
 
     pub fn reload(&mut self) {
@@ -1053,7 +1137,7 @@ impl App {
             Target::Lines(range) if range.end.side == Side::Old || range.start.side == Side::Old => {
                 return self.fail("GitHub only takes comments from Sift on lines of the new version.");
             }
-            Target::Lines(_) | Target::Shot(_) | Target::Instructions => String::new(),
+            Target::Lines(_) | Target::Shot(_) | Target::Instructions | Target::Answer => String::new(),
         };
         let base = open.review.as_ref().map(|saved| saved.base.clone());
         let text = self.drafts.iter().position(|(key, review, kind, _)| *key == open.key && *review == base && *kind == target)
@@ -1104,6 +1188,10 @@ impl App {
         if target == Target::Instructions {
             self.drop_draft();
             return self.start_review(self.model, comment);
+        }
+        if target == Target::Answer {
+            self.drop_draft();
+            return self.run_visual_review(Start::Reply(comment));
         }
         draft.saving = true;
         let flag = open.flag(target, comment);
@@ -1415,6 +1503,8 @@ impl App {
             Action::SlideLeft => self.split = (self.split - SLIDE).max(0.0),
             Action::SlideRight => self.split = (self.split + SLIDE).min(1.0),
             Action::VisualReview => self.start_visual_review(),
+            Action::CancelVisual => self.cancel_visual_review(),
+            Action::Answer => self.write(Target::Answer, tx),
             Action::View(tab) => self.go_to(tab),
             Action::GitHub => {
                 if let Some(key) = self.chosen() {
@@ -1728,7 +1818,7 @@ impl OpenPr {
                     flag.pictures = [("Before", &shot.before), ("After", &shot.after)].into_iter().filter_map(|(label, picture)| attached(label, picture.as_ref()?)).collect();
                 }
             }
-            Target::Comment(_) | Target::Instructions => {}
+            Target::Comment(_) | Target::Instructions | Target::Answer => {}
         }
         flag
     }
@@ -1865,6 +1955,33 @@ fn post_summary(key: &PrKey, submission: Submission, posted: &commands::Posted) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visual_review_says_once_that_it_stopped_and_takes_a_reply() {
+        let (key, other) = (PrKey::new("o/r", 1), PrKey::new("o/r", 2));
+        let store = |status: Status| Store { visual: [(key.clone(), status), (other.clone(), Status::Waiting("old".into()))].into(), ..Store::default() };
+        for (status, news) in [
+            (Status::Running(Log::default()), None),
+            (Status::Waiting("Stop it?".into()), Some("The visual review needs you: t")),
+            (Status::Done, Some("Your visual review is ready: t")),
+        ] {
+            let mut app = inbox_of(1);
+            app.notifications_off = true;
+            app.start_visual_review();
+            assert!(app.capturing(&key));
+            app.adopt(store(status.clone()));
+            assert_eq!(app.notice.take().map(|notice| notice.text).as_deref(), news);
+            app.adopt(store(status));
+            assert!(app.notice.is_none());
+        }
+        let mut app = inbox_of(1);
+        app.adopt(store(Status::Waiting("Stop it?".into())));
+        app.go_to(Tab::Screens);
+        app.run(Action::Answer, &mut Tx::default());
+        app.pr.as_mut().unwrap().draft.as_mut().unwrap().edit = TextEdit::new("Yes");
+        app.save_draft();
+        assert!(app.capturing(&key) && app.pr.unwrap().draft.is_none());
+    }
 
     #[test]
     fn stepping_stops_at_the_ends() {

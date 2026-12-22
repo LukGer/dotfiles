@@ -114,5 +114,18 @@
    "description": "",
    "diff": "diff --git a/src/billing/total.ts b/src/billing/total.ts\n--- a/src/billing/total.ts\n+++ b/src/billing/total.ts\n@@ -1,4 +1,5 @@\n export function total(items: Item[]) {\n-  return items.length;\n+  const paid = items.filter((item) => item.paid);\n+  return paid.reduce((sum, item) => sum + item.price, 0);\n }\n // end\n"
   }
+ ],
+ "visual": [
+  {
+   "repo": "RideAmigosCorp/unity",
+   "pr": 8,
+   "said": "Starting both stacks.\nWaiting for hub.localhost\nhttps://pr-8.hub.localhost\nPlanning the shots.\nCapturing Date picker, 3 of 8\nCapturing Date picker, 4 of 8\nCapturing Date picker, 5 of 8",
+   "running": true
+  },
+  {
+   "repo": "RideAmigosCorp/unity",
+   "pr": 9,
+   "said": "Another checkout already serves this PR's URL. Should I stop it?"
+  }
  ]
 }

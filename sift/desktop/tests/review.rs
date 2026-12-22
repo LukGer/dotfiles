@@ -1,4 +1,4 @@
-//! Runs `sift review` whole, on real git repositories, with stand-ins for `gh` and `opencode`.
+//! Runs `sift review` and `sift visual` whole, on real git repositories, with stand-ins for `gh` and `opencode`.
 use serde_json::Value;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
@@ -34,6 +34,9 @@ case $(cat "$WORLD/agent") in
   invalid) echo '# Review' > "$review"; echo '{"findings":[]}' > "$findings" ;;
   expired) echo '{"type":"error","error":{"message":"Token expired"}}' ;;
   crashed) exit 3 ;;
+  asks) echo '{"type":"text","part":{"text":"Looking."}}'; echo '{"type":"text","part":{"text":"Stop the other stack?"}}' ;;
+  captures) mkdir -p .reviews/pr-7-visual; echo '{"rows":[]}' > .reviews/pr-7-visual/states.json; echo '{"type":"text","part":{"text":"All done.\\nVISUAL REVIEW FINISHED"}}' ;;
+  slow) trap "exit 130" INT; touch "$WORLD/started"; while [ ! -e "$WORLD/go" ]; do sleep 0.05; done ;;
   silent) ;;
 esac
 "#;
@@ -109,27 +112,47 @@ impl World {
     }
 
     fn review(&self, args: &[&str]) -> Output {
-        let path = format!("{}:{}", self.0.join("bin").display(), std::env::var("PATH").unwrap());
         let mut command = match std::env::var("SIFT_REVIEW_UNDER_TEST") {
             Ok(script) => Command::new(script),
             Err(_) => {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_sift"));
-                command.arg("review").env("XDG_CACHE_HOME", self.0.join("cache"));
+                command.arg("review");
                 command
             }
         };
+        self.prepare(command.args(["o/r", "7", "opencode"]).args(args)).output().unwrap()
+    }
+
+    fn visual(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sift"));
+        self.prepare(command.args(["visual", "o/r", "7"]).args(args));
         command
-            .args(["o/r", "7", "opencode"])
-            .args(args)
+    }
+
+    /// What Sift knows of the visual review: what was said last, and whether it is done.
+    fn visual_state(&self) -> (String, bool, String) {
+        let state: Value = serde_json::from_str(&self.get("store/visual/o_r__7.json")).unwrap();
+        let text = |name: &str| state[name].as_str().unwrap().to_owned();
+        (text("said"), state["done"] == true, text("session"))
+    }
+
+    fn add_visual_skill(&self) {
+        let skill = self.clone_dir().join(".agents/skills/visual-review");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "Capture.").unwrap();
+    }
+
+    fn prepare<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        let path = format!("{}:{}", self.0.join("bin").display(), std::env::var("PATH").unwrap());
+        command
             .env("PATH", path)
+            .env("XDG_CACHE_HOME", self.0.join("cache"))
             .env("WORLD", &self.0)
             .env("SIFT_STORE", self.0.join("store"))
             .env("SIFT_CODE_DIR", self.0.join("code"))
             .env_remove("SIFT_PATH")
             .env_remove("SIFT_MIDDLE_MODEL")
             .env_remove("SIFT_VERIFY_MODEL")
-            .output()
-            .unwrap()
     }
 
     /// The saved files' names, oldest review first.
@@ -280,4 +303,73 @@ fn a_review_that_cannot_start_leaves_nothing_behind() {
         assert_eq!(world.saved(), [""; 0], "{error}");
         assert_eq!(world.worktrees(), 0, "{error}");
     }
+}
+
+#[test]
+fn a_visual_review_waits_with_its_question_and_a_reply_continues_the_session() {
+    let world = World::new();
+    world.add_visual_skill();
+    world.set("agent", "asks");
+    assert!(world.visual(&["a/b#high"]).status().unwrap().success());
+    let (said, done, session) = world.visual_state();
+    assert_eq!((said.as_str(), done), ("Stop the other stack?", false));
+    assert!(world.get("brief").contains("https://github.com/o/r/pull/7 as reviewer"), "{}", world.get("brief"));
+    assert_eq!(world.get("pwd").trim(), world.clone_dir().to_string_lossy());
+
+    world.set("agent", "captures");
+    assert!(world.visual(&["--reply", "--yes, stop it"]).status().unwrap().success());
+    assert_eq!(world.visual_state(), ("All done.\nVISUAL REVIEW FINISHED".into(), true, session.clone()));
+    assert_eq!(world.get("brief"), "--yes, stop it");
+    assert!(world.get("args").contains(&format!("--model\na/b#high\n--session\n{session}\n")), "{}", world.get("args"));
+}
+
+#[test]
+fn a_visual_review_without_new_screens_is_not_done() {
+    for (agent, says) in [("expired", "Token expired"), ("crashed", "opencode: exit status: 3"), ("silent", "It stopped without saying why."), ("asks", "Stop the other stack?")] {
+        let world = World::new();
+        world.add_visual_skill();
+        world.set("agent", "captures");
+        assert!(world.visual(&["a/b"]).status().unwrap().success());
+        world.set("agent", agent);
+        assert!(world.visual(&["a/b"]).status().unwrap().success());
+        let (said, done, _) = world.visual_state();
+        assert_eq!((said.as_str(), done), (says, false), "{agent}");
+    }
+}
+
+#[test]
+fn a_visual_review_needs_the_skill_a_question_and_no_other_run() {
+    let world = World::new();
+    let refused = |args: &[&str], why: &str| {
+        let output = world.visual(args).output().unwrap();
+        assert!(!output.status.success() && stderr(&output).contains(why), "{args:?}: {}", stderr(&output));
+    };
+    refused(&["a/b"], "has no visual-review skill");
+    world.add_visual_skill();
+    refused(&["--reply", "yes"], "waiting for a reply");
+    world.set("agent", "slow");
+    let mut first = world.visual(&["a/b"]).spawn().unwrap();
+    while !world.0.join("started").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    refused(&["a/b"], "already running");
+    world.set("go", "");
+    first.wait().unwrap();
+}
+
+#[test]
+fn a_cancelled_visual_review_waits_for_a_reply() {
+    let world = World::new();
+    world.add_visual_skill();
+    world.set("agent", "slow");
+    let mut run = world.visual(&["a/b"]).spawn().unwrap();
+    while !world.0.join("started").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let state: Value = serde_json::from_str(&world.get("store/visual/o_r__7.json")).unwrap();
+    world.set("store/visual/o_r__7.cancelled", "");
+    assert!(Command::new("kill").args(["-INT", &state["process"].to_string()]).status().unwrap().success());
+    run.wait().unwrap();
+    let (said, done, _) = world.visual_state();
+    assert!(said.starts_with("You cancelled it.") && !done, "{said}");
 }

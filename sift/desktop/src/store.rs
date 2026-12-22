@@ -7,7 +7,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::words;
+use crate::{visual_run, words};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PrKey {
@@ -86,6 +86,7 @@ pub struct Store {
     /// Finished reviews per PR, newest first.
     pub finished: BTreeMap<PrKey, Vec<Saved>>,
     pub running: BTreeMap<PrKey, Running>,
+    pub visual: BTreeMap<PrKey, visual_run::Status>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -292,7 +293,7 @@ const STALLED: Duration = Duration::from_secs(15 * 60);
 
 impl Store {
     pub fn load(dir: &Path) -> Store {
-        let mut store = Store::default();
+        let mut store = Store { visual: visual_run::load(dir), ..Store::default() };
         let mut bases: Vec<PathBuf> = fs::read_dir(dir)
             .into_iter()
             .flatten()

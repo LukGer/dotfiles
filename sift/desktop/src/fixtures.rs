@@ -9,6 +9,8 @@ use rune_kit::{Kit, SegmentedControl};
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::store::PrKey;
+use crate::visual_run;
 
 pub const SETS: [(&str, &str); 5] = [("demo", "Demo data"), ("worst", "Worst case"), ("empty", "Empty"), ("one", "One"), ("huge", "1,000 rows")];
 
@@ -95,6 +97,10 @@ pub fn store(data: &Value) -> PathBuf {
         write(format!("run-{i}.json"), json!({"repo": run["repo"], "pr": run["pr"], "model": "claude-agent/opus#high"}).to_string());
         let passes = run["passes"].as_array().into_iter().flatten();
         write(format!("run-{i}.progress"), passes.map(|label| json!({"kind": "agent_start", "label": label}).to_string() + "\n").collect());
+    }
+    for run in data["visual"].as_array().into_iter().flatten() {
+        let key = PrKey::new(run["repo"].as_str().unwrap_or_default(), run["pr"].as_u64().unwrap_or_default());
+        visual_run::pretend(&dir, &key, run["said"].as_str().unwrap_or_default(), run["running"] == true);
     }
     dir
 }

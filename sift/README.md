@@ -58,7 +58,9 @@ at the first undecided finding or opens its summary. A newer reply opens on GitH
   `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
 - **Screens** (`3`): the repository's `visual-review` captures, before and after.
   `f` flags one. Runs come from the clone's `.reviews/`, else the PR description.
-  `r` starts one in a terminal window; press `cmd+R` when it is done.
+  `r` runs the skill here with the selected review model and shows its latest
+  output. `x` cancels it. When the agent needs you, its question appears here and
+  `a` replies. The new screens load by themselves.
 
 Entering a PR marks it read, here and on GitHub. `m` switches that and
 `M` marks everything read. The inbox refreshes and alerts by the rules
@@ -258,6 +260,18 @@ metadata and review.
 To save an additional review from a separate agent conversation, use
 `sift save <repo> <pr> <tool> <markdown file> <findings file>`.
 
+## Visual reviews
+
+Sift runs `sift visual <owner/repo> <pr> <provider/model#variant>`. It starts
+OpenCode's `sift-visual` agent in your clone, on the clone's own `visual-review`
+skill, so pull the clone to get a newer one. It always runs in the skill's
+reviewer mode, which leaves your checkout alone. It never writes to GitHub.
+
+The run outlives the window. Its state is in `visual/` in the review store. An
+agent that needs you ends its turn with a question; `sift visual <owner/repo> <pr>
+--reply <text>` continues the same session. A failed or cancelled run waits for a
+reply too. It is done when the agent says so and `states.json` is new.
+
 ## Posting
 
 Submission posts the picked findings of a saved review, which must belong to
@@ -281,13 +295,13 @@ the PR:
 
 | File | Role |
 | --- | --- |
-| `../bin/sift` | opens the installed Sift; `sift review`, `sift check` and `sift save` run its binary without a window |
-| `desktop/` | the app: a rune program with its own `cargo test` suite; `desktop/src/inbox/` decides which open PRs need you, how urgently, and whether you have read what changed; `post.rs` posts reviews, `verify.rs` checks flags, `pictures.rs` hosts screenshots, `check.rs` validates findings for the agents, the OpenCode plugin and `review`, `save.rs` saves ad-hoc reviews, `review.rs` runs a review (worktree, packet, agent launch, cleanup), `packet.rs` gathers its packet, `opencode.rs` runs OpenCode and renders its events into the review log, `open.rs` opens a Rex, Ghostty or Terminal.app window; `desktop/tests/review.rs` runs whole reviews with stand-ins for `gh` and `opencode` |
+| `../bin/sift` | opens the installed Sift; `sift review`, `sift visual`, `sift check` and `sift save` run its binary without a window |
+| `desktop/` | the app: a rune program with its own `cargo test` suite; `desktop/src/inbox/` decides which open PRs need you, how urgently, and whether you have read what changed; `post.rs` posts reviews, `verify.rs` checks flags, `pictures.rs` hosts screenshots, `check.rs` validates findings for the agents, the OpenCode plugin and `review`, `save.rs` saves ad-hoc reviews, `review.rs` runs a review (worktree, packet, agent launch, cleanup), `packet.rs` gathers its packet, `visual_run.rs` runs the `visual-review` skill, `opencode.rs` runs OpenCode and renders its events into the log; `desktop/tests/review.rs` runs whole reviews and visual reviews with stand-ins for `gh` and `opencode` |
 | `review/lib.ts` | shared validation, verification budget and markdown helpers, tested with `node --test` |
 | `review/specialists/`, `review/verification.md` | generic specialist checklists and the bounded verification contract |
 | `review/plugin.ts` | validated review persistence and read-only guards for OpenCode |
 | `review/progress.ts` | the OpenCode plugin that records progress events in `<review>.progress` |
-| `review/agents/` | the OpenCode agents: `pr-review`, which a review launches, its specialist and verifier, and the PR chat |
+| `review/agents/` | the OpenCode agents: `pr-review`, which a review launches, its specialist and verifier, the visual review and the PR chat |
 | `install.sh` | on `dot` runs, builds and installs the app, links the OpenCode agents and plugins, and registers Atlassian MCP |
 
 Tests: `mise exec -- cargo test` in `desktop/`, then `node --test review/*.test.ts`

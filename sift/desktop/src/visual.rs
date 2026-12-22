@@ -4,6 +4,7 @@
 //! the block the skill writes into the PR description is parsed, so a colleague's run shows too.
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Deserialize;
 
@@ -95,10 +96,21 @@ pub fn find(clone: &Path, number: u64, branch: &str, description: &str) -> Optio
     local_run(clone, number, branch).or_else(|| from_description(description))
 }
 
+/// Whether a run for this PR finished composing its screens after `start`.
+pub fn captured_since(clone: &Path, number: u64, start: SystemTime) -> bool {
+    let states = clone.join(".reviews").join(reviewer_run(number)).join("states.json");
+    fs::metadata(states).and_then(|states| states.modified()).is_ok_and(|written| written >= start)
+}
+
+/// The skill names reviewer runs after the PR.
+fn reviewer_run(number: u64) -> String {
+    format!("pr-{number}-visual")
+}
+
 fn local_run(clone: &Path, number: u64, branch: &str) -> Option<Run> {
     let reviews = clone.join(".reviews");
-    // The skill names reviewer runs after the PR and author runs after the branch's last segment.
-    let mut names = vec![format!("pr-{number}-visual")];
+    // The skill names author runs after the branch's last segment.
+    let mut names = vec![reviewer_run(number)];
     if let Some(last) = branch.rsplit('/').next().filter(|last| !last.is_empty()) {
         names.push(format!("local-{last}-visual"));
     }

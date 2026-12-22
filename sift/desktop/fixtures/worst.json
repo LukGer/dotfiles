@@ -598,5 +598,18 @@
     "Verification of every finding against the checked-out source tree"
    ]
   }
+ ],
+ "visual": [
+  {
+   "repo": "RideAmigosCorp/unity",
+   "pr": 7,
+   "said": "Another checkout already serves `https://pr-5.hub.localhost`:\n\n`/Users/someone/.cache/unity-stacks/worktrees/a-very-long-worktree-name-that-does-not-break-anywhere-at-all-in-the-window`\n\nIt has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. It has been running for three hours and has uncommitted changes. \n\nShould I stop it?"
+  },
+  {
+   "repo": "RideAmigosCorp/unity",
+   "pr": 5,
+   "said": "Capturing_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "running": true
+  }
  ]
 }

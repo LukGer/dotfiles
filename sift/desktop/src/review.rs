@@ -264,7 +264,7 @@ fn review(request: &Request) -> Result<(), String> {
 
     let started = Instant::now();
     let args = ["run", "--format", "json", "--agent", "pr-review", "--model", model, "--session", &run.session, "--title", &format!("#{} review", key.number), &brief];
-    opencode::render_run(opencode::command(checkout.dir()).args(args)).map_err(|error| format!("{error}\nOpenCode review failed."))?;
+    opencode::render_run(opencode::command(checkout.dir()).args(args), |_| {}).map_err(|error| format!("{error}\nOpenCode review failed."))?;
     finish(&run, &checkout, &pull.head_ref_oid, started.elapsed().as_secs())
 }
 

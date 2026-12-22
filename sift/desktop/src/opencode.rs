@@ -13,13 +13,19 @@ pub fn command(dir: &Path) -> Command {
     command
 }
 
-/// Runs OpenCode to its end, printing what a person wants to see of its events.
-pub fn render_run(command: &mut Command) -> Result<(), String> {
+/// Runs OpenCode to its end, printing what a person wants to see of its events, which `on_event`
+/// gets too.
+pub fn render_run(command: &mut Command, mut on_event: impl FnMut(Event)) -> Result<(), String> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|e| format!("opencode: {e}"))?;
+    on_event(Event::Started(child.id()));
     let mut out = std::io::stdout();
     let mut error = None;
     for line in BufReader::new(child.stdout.take().expect("piped stdout")).split(b'\n').map_while(Result::ok) {
-        error = render(&String::from_utf8_lossy(&line), &mut out).or(error);
+        match render(&String::from_utf8_lossy(&line), &mut out) {
+            Some(Ok(event)) => on_event(event),
+            Some(Err(message)) => error = Some(message),
+            None => {}
+        }
     }
     let status = child.wait().map_err(|e| format!("opencode: {e}"))?;
     match error {
@@ -47,8 +53,16 @@ fn detail(args: &Value) -> String {
     if first.chars().count() > 100 { format!("{}…", first.chars().take(100).collect::<String>()) } else { first.to_owned() }
 }
 
-/// Writes what a person wants to see of one event, and returns the error it reports, if any.
-fn render(line: &str, out: &mut impl Write) -> Option<String> {
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// OpenCode runs, as this process.
+    Started(u32),
+    Text(String),
+    Tool { label: String, output: String },
+}
+
+/// Writes what a person wants to see of one event, and returns it, or the error it reports.
+fn render(line: &str, out: &mut impl Write) -> Option<Result<Event, String>> {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         let _ = writeln!(out, "{line}");
         return None;
@@ -56,15 +70,23 @@ fn render(line: &str, out: &mut impl Write) -> Option<String> {
     let part = &event["part"];
     match event["type"].as_str() {
         Some("text") => {
-            let _ = writeln!(out, "{}", part["text"].as_str().unwrap_or_default());
+            let text = part["text"].as_str().unwrap_or_default();
+            let _ = writeln!(out, "{text}");
+            let _ = out.flush();
+            return Some(Ok(Event::Text(text.to_owned())));
         }
         Some("tool_use") => {
-            let _ = writeln!(out, "\n{}: {}", part["tool"].as_str().unwrap_or("tool"), detail(&part["state"]["input"]));
+            let (tool, state) = (part["tool"].as_str().unwrap_or("tool"), &part["state"]);
+            let detail = detail(&state["input"]);
+            let _ = writeln!(out, "\n{tool}: {detail}");
+            let _ = out.flush();
+            let output = [&state["error"], &state["output"]].into_iter().find_map(Value::as_str).unwrap_or_default();
+            return Some(Ok(Event::Tool { label: if detail.is_empty() { tool.to_owned() } else { detail }, output: output.to_owned() }));
         }
         Some("error") => {
             let error = &event["error"];
             let message = [&error["message"], &error["data"]["message"]].into_iter().find_map(|message| message.as_str().filter(|m| !m.is_empty()));
-            return Some(message.unwrap_or("OpenCode reported an error").to_owned());
+            return Some(Err(message.unwrap_or("OpenCode reported an error").to_owned()));
         }
         _ => {}
     }
@@ -80,19 +102,20 @@ mod tests {
     #[test]
     fn events_render_text_tools_and_provider_errors() {
         let long = "x".repeat(120);
+        let tool = |label: &str, output: &str| Some(Ok(Event::Tool { label: label.into(), output: output.into() }));
         let cases = [
-            (json!({"type": "text", "part": {"text": "Reading"}}), "Reading\n".to_owned(), None),
+            (json!({"type": "text", "part": {"text": "Reading"}}), "Reading\n".to_owned(), Some(Ok(Event::Text("Reading".into())))),
             (json!({"type": "reasoning", "part": {"text": "Thinking"}}), String::new(), None),
-            (json!({"type": "tool_use", "part": {"tool": "subagent", "state": {"input": {"description": "Security pass"}}}}), "\nsubagent: Security pass\n".to_owned(), None),
-            (json!({"type": "tool_use", "part": {"tool": "shell", "state": {"input": {"title": "", "command": format!("{long}\nmore")}}}}), format!("\nshell: {}…\n", &long[..100]), None),
-            (json!({"type": "tool_use", "part": {"state": {"input": {"line": 3}}}}), "\ntool: \n".to_owned(), None),
-            (json!({"type": "error", "error": {"message": "Token expired"}}), String::new(), Some("Token expired")),
-            (json!({"type": "error", "error": {"data": {"message": "Unavailable"}}}), String::new(), Some("Unavailable")),
-            (json!({"type": "error", "error": {}}), String::new(), Some("OpenCode reported an error")),
+            (json!({"type": "tool_use", "part": {"tool": "subagent", "state": {"input": {"description": "Security pass"}, "output": "ok"}}}), "\nsubagent: Security pass\n".to_owned(), tool("Security pass", "ok")),
+            (json!({"type": "tool_use", "part": {"tool": "shell", "state": {"input": {"title": "", "command": format!("{long}\nmore")}}}}), format!("\nshell: {}…\n", &long[..100]), tool(&format!("{}…", &long[..100]), "")),
+            (json!({"type": "tool_use", "part": {"state": {"input": {"line": 3}}}}), "\ntool: \n".to_owned(), tool("tool", "")),
+            (json!({"type": "error", "error": {"message": "Token expired"}}), String::new(), Some(Err("Token expired".into()))),
+            (json!({"type": "error", "error": {"data": {"message": "Unavailable"}}}), String::new(), Some(Err("Unavailable".into()))),
+            (json!({"type": "error", "error": {}}), String::new(), Some(Err("OpenCode reported an error".into()))),
         ];
-        for (event, printed, error) in cases {
+        for (event, printed, said) in cases {
             let mut out = Vec::new();
-            assert_eq!(render(&event.to_string(), &mut out).as_deref(), error, "{event}");
+            assert_eq!(render(&event.to_string(), &mut out), said, "{event}");
             assert_eq!(String::from_utf8(out).unwrap(), printed, "{event}");
         }
     }

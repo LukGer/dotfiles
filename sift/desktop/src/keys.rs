@@ -7,6 +7,7 @@ use crate::app::{short_model, App, Compare, Loading, OpenPr, Tab, Target};
 use crate::choices::{self, Choice};
 use crate::commands::Submission;
 use crate::store::Decision;
+use crate::visual_run::Status;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -58,6 +59,9 @@ pub enum Action {
     SlideLeft,
     SlideRight,
     VisualReview,
+    /// Replies to the visual review.
+    Answer,
+    CancelVisual,
     View(Tab),
     GitHub,
     AllowNotifications,
@@ -163,6 +167,7 @@ pub fn active(app: &App) -> Vec<Binding> {
             Target::Comment(_) => "Save & keep",
             Target::Lines(_) | Target::Shot(_) => "Flag",
             Target::Instructions => "Review",
+            Target::Answer => "Send",
         };
         let mut bindings = vec![sheet(&["⌘ enter"], save, Action::Save), sheet(&["esc"], "Close", Action::Back)];
         if draft.target == Target::Instructions {
@@ -398,7 +403,12 @@ fn screens(app: &App, open: &OpenPr) -> Vec<Binding> {
         }
         bindings.push(main(&["f", "enter"], "Flag this screen", Action::Flag));
     }
-    if open.can_run_visual {
+    if matches!(app.store.visual.get(&open.key), Some(Status::Waiting(_))) {
+        bindings.push(main(&["a"], "Reply to the visual review", Action::Answer));
+    }
+    if app.capturing(&open.key) {
+        bindings.push(sheet(&["x"], "Cancel the visual review", Action::CancelVisual));
+    } else if open.can_run_visual {
         let label = if open.shots().is_empty() { "Run visual review" } else { "Run visual review again" };
         bindings.push(sheet(&["r"], label, Action::VisualReview));
     }

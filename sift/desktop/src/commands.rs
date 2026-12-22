@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use crate::paths;
 use crate::store::{Finding, PrKey, READER};
+use crate::visual_run::Start;
 
 pub fn run(command: &mut Command) -> Result<Vec<u8>, String> {
     run_with_input(command, "")
@@ -132,21 +133,34 @@ pub fn all_models() -> Result<Vec<String>, String> {
     Ok(String::from_utf8_lossy(&listed).split_whitespace().map(str::to_owned).collect())
 }
 
-/// Runs a review to its end. It is in its own process group, so it outlives the app.
+/// Runs a review to its end.
 pub fn review(key: &PrKey, model: &str, instructions: &str) -> Result<(), String> {
+    let args = ["review", &key.repo, &key.number.to_string(), "opencode", model, "--instructions", instructions];
+    run_apart(&args, &format!("desktop-review-{}.log", key.number), &format!("The review of {}", key.short()))
+}
+
+/// Runs a visual review until it is done or needs an answer.
+pub fn visual_review(key: &PrKey, start: Start) -> Result<(), String> {
+    let (number, start) = (key.number.to_string(), start.args());
+    let args: Vec<&str> = ["visual", &key.repo, &number].into_iter().chain(start.iter().map(String::as_str)).collect();
+    run_apart(&args, &format!("desktop-visual-{}.log", key.number), &format!("The visual review of {}", key.short()))
+}
+
+/// Runs a `sift` command in its own process group, so it outlives the app.
+fn run_apart(args: &[&str], log: &str, what: &str) -> Result<(), String> {
     let cache = paths::cache();
     fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
-    let path = cache.join(format!("desktop-review-{}.log", key.number));
+    let path = cache.join(log);
     let log = File::create(&path).map_err(|e| e.to_string())?;
     let status = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-        .args(["review", &key.repo, &key.number.to_string(), "opencode", model, "--instructions", instructions])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log)
         .process_group(0)
         .status()
         .map_err(|e| e.to_string())?;
-    if status.success() { Ok(()) } else { Err(format!("The review of {} failed. Its output is in {}", key.short(), path.display())) }
+    if status.success() { Ok(()) } else { Err(format!("{what} failed. Its output is in {}", path.display())) }
 }
 
 /// Saves the first flag on a PR that has no review yet, as a review of its own.
@@ -157,12 +171,6 @@ pub fn save_flag(key: &PrKey, flag: &Finding) -> Result<(), String> {
 
 pub fn has_visual_review(clone: &Path) -> bool {
     clone.join(".agents/skills/visual-review/SKILL.md").exists()
-}
-
-/// Opens Claude Code in a terminal window on the repository's visual-review skill. The skill asks
-/// before it stops a running stack, so it needs somewhere to talk.
-pub fn visual_review(clone: &Path, number: u64) -> Result<(), String> {
-    crate::open::open(&["claude", &format!("/visual-review {number}")], clone)
 }
 
 /// What an agent answered about a PR, and the OpenCode session to continue it in.

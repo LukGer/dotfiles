@@ -9,7 +9,6 @@ mod commands;
 mod inbox;
 mod keys;
 mod notify;
-mod open;
 mod opencode;
 mod packet;
 mod paths;
@@ -22,6 +21,7 @@ mod store;
 mod ui;
 mod verify;
 mod visual;
+mod visual_run;
 mod words;
 
 use app::App;
@@ -32,6 +32,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("check") => std::process::exit(check::main(&args[1..])),
         Some("save") => std::process::exit(save::main(&args[1..])),
+        Some("visual") => std::process::exit(visual_run::main(&args[1..])),
         Some("review") => std::process::exit(review::main(&args[1..])),
         _ => {}
     }
