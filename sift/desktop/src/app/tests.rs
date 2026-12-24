@@ -208,7 +208,8 @@ fn rewrite_survives_escape_and_undo_returns_from_summary() {
     app.back();
     app.run(Action::Edit, &mut tx);
     app.save_draft();
-    assert!(app.pr.as_ref().unwrap().is_summary());
+    assert_eq!(app.pr.as_ref().unwrap().current(), Some(0));
+    app.run(Action::Last, &mut tx);
     app.undo();
     let open = app.pr.unwrap();
     assert_eq!(open.current(), Some(0));
@@ -382,19 +383,19 @@ fn only_an_empty_comment_is_left_behind() {
 }
 
 #[test]
-fn keep_and_skip_go_on_and_taking_them_back_stays() {
+fn keep_and_skip_stay_on_the_finding_and_can_be_taken_back() {
     let mut app = inbox_of(1);
     let _review = reviewed(&mut app, &[None, None], 0);
-    for (row, decision, then, decided) in [
-        (1, Decision::Keep, 2, [Some(Decision::Keep), None]),
-        (2, Decision::Skip, 3, [Some(Decision::Keep), Some(Decision::Skip)]),
-        (1, Decision::Keep, 1, [None, Some(Decision::Skip)]),
-        (2, Decision::Keep, 1, [None, Some(Decision::Keep)]),
+    for (row, decision, decided) in [
+        (1, Decision::Keep, [Some(Decision::Keep), None]),
+        (2, Decision::Skip, [Some(Decision::Keep), Some(Decision::Skip)]),
+        (1, Decision::Keep, [None, Some(Decision::Skip)]),
+        (2, Decision::Keep, [None, Some(Decision::Keep)]),
     ] {
         app.read(row);
         app.run(Action::Decide(decision), &mut Tx::default());
         let open = app.pr.as_ref().unwrap();
-        assert_eq!((open.cursor, open.findings.findings.iter().map(|f| f.decision).collect::<Vec<_>>()), (then, decided.to_vec()));
+        assert_eq!((open.cursor, open.findings.findings.iter().map(|f| f.decision).collect::<Vec<_>>()), (row, decided.to_vec()));
     }
 }
 
@@ -469,14 +470,17 @@ fn a_review_is_one_walk_through_findings_screens_and_summary() {
         (Previous, (Tab::Screens, 0, 1)),
         (Previous, (Tab::Screens, 0, 0)),
         (Previous, (Tab::Findings, 1, 0)),
-        // Deciding and looking lead to what is left.
-        (Decide(Decision::Skip), (Tab::Screens, 0, 0)),
+        // Deciding and looking stay where they are.
+        (Decide(Decision::Skip), (Tab::Findings, 1, 0)),
+        (Next, (Tab::Screens, 0, 0)),
+        (Look, (Tab::Screens, 0, 0)),
+        (Next, (Tab::Screens, 0, 1)),
         (Look, (Tab::Screens, 0, 1)),
-        (Look, (Tab::Findings, 2, 1)),
+        (Next, (Tab::Findings, 2, 1)),
         (Undo, (Tab::Findings, 1, 1)),
-        (Decide(Decision::Skip), (Tab::Findings, 2, 1)),
+        (Decide(Decision::Skip), (Tab::Findings, 1, 1)),
+        (Last, (Tab::Findings, 2, 1)),
         (Previous, (Tab::Screens, 0, 1)),
-        // Taking a look back stays.
         (Look, (Tab::Screens, 0, 1)),
         (First, (Tab::Screens, 0, 0)),
         (Last, (Tab::Screens, 0, 1)),
@@ -503,11 +507,11 @@ fn the_inbox_counts_each_decision_at_once() {
     let key = app.chosen().unwrap();
     app.read(1);
     let mut seen = Vec::new();
-    for action in [Action::Decide(Decision::Skip), Action::Decide(Decision::Skip), Action::Undo] {
+    for action in [Action::Decide(Decision::Skip), Action::Next, Action::Decide(Decision::Skip), Action::Undo] {
         app.run(action, &mut Tx::default());
         seen.push(app.tallies[&key].undecided);
     }
-    assert_eq!(seen, [1, 0, 1]);
+    assert_eq!(seen, [1, 1, 0, 1]);
 }
 
 #[test]
@@ -537,7 +541,7 @@ fn flagging_a_screen_counts_as_looking_at_it() {
     app.pr.as_mut().unwrap().draft.as_mut().unwrap().edit = TextEdit::new("Too tight");
     app.save_draft();
     let open = app.pr.as_ref().unwrap();
-    assert_eq!((open.unlooked(), place(&app).2, open.findings.findings[0].comment.as_str()), (1, 1, "Too tight"));
+    assert_eq!((open.unlooked(), place(&app).2, open.findings.findings[0].comment.as_str()), (1, 0, "Too tight"));
 }
 
 #[test]

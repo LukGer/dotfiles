@@ -483,12 +483,7 @@ impl App {
                 }
                 self.write(Target::Answer, tx);
             }
-            Action::Look => {
-                self.look();
-                if let Some(open) = self.pr.as_ref().filter(|_| self.tab == Tab::Screens) {
-                    tx.scroll_into_view(element::shot(open.shot));
-                }
-            }
+            Action::Look => self.look(),
             Action::View(tab) => {
                 self.go_to(tab);
                 let Some(open) = self.pr.as_ref().filter(|open| tab == Tab::Findings && !open.in_review()) else { return };

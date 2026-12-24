@@ -14,30 +14,24 @@ impl App {
         }
     }
 
-    /// Marks the chosen finding and goes on. The same decision again takes it back.
+    /// Marks the chosen finding. The same decision again takes it back.
     pub fn decide(&mut self, decision: Decision) {
         let Some((index, open)) = self.pr.as_ref().and_then(|open| Some((open.current()?, open))) else { return };
-        if open.findings.findings[index].decision == Some(decision) {
-            self.decide_at(index, None);
-        } else if self.decide_at(index, Some(decision)) {
-            self.go_on();
-        }
+        let taken_back = open.findings.findings[index].decision == Some(decision);
+        self.decide_at(index, (!taken_back).then_some(decision));
     }
 
-    /// Returns whether the finding now has this decision.
-    pub fn decide_at(&mut self, index: usize, decision: Option<Decision>) -> bool {
-        let Some(open) = self.pr.as_mut().filter(|open| open.can_decide(index)) else { return false };
+    pub fn decide_at(&mut self, index: usize, decision: Option<Decision>) {
+        let Some(open) = self.pr.as_mut().filter(|open| open.can_decide(index)) else { return };
         let was = open.findings.findings[index].decision;
         if was == decision {
-            return true;
+            return;
         }
         if let Err(error) = open.set_decision(index, decision) {
-            self.fail(error);
-            return false;
+            return self.fail(error);
         }
         open.decided.push((index, was));
         self.recount_open();
-        true
     }
 
     pub(super) fn undo(&mut self) {

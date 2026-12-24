@@ -52,9 +52,8 @@ only once all of it is done.
   overview.
 - **Findings** (`1`) opens findings in a focused walkthrough. `space`/`a` keeps a
   comment, `x` skips it, and `e` rewrites it, which `⌘ Enter` saves and keeps. Each
-  goes on to the next undecided finding, then to the screens that are left, then to
-  the summary. The same key again takes a decision back and stays. Use `←`/`→` to
-  navigate. Escape puts the
+  stays on the finding, and the same key again takes the decision back. `←`/`→` lead
+  through the findings, then the screens, then the summary. Escape puts the
   draft aside until you reopen the same editor in this window. `u` undoes a
   decision, even from the summary. `v` toggles reasoning and `d` shows the change.
   `p` opens submission from anywhere, also without an agent's review: comment, approve
@@ -70,7 +69,7 @@ only once all of it is done.
   `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
 - **Screens** (`3`): the repository's `visual-review` captures, before and after.
   `b` flips between the two in place and `s` shows them side by side. `←`/`→` lead on.
-  `space` marks one as right and goes on, and `f` flags one. Sift remembers both until
+  `space` marks one as right, and `f` flags one. Sift remembers both until
   the screens are captured again. Runs come from the clone's `.reviews/`, else the PR description.
   `v` runs the skill here with the selected review model and shows its latest
   output. `x` cancels it. When the agent needs you, the inbox and the overview say so,

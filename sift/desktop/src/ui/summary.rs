@@ -99,7 +99,7 @@ fn summary_group(title: &'static str, rows: &[(usize, usize)], open: &OpenPr, k:
                 .h(26.0)
                 .px(8.0)
                 .child(text(lbl).font(k.ty.small).color(k.c.text_muted))
-                .on_press(move |app: &mut App| { app.decide_at(index, Some(dec)); })
+                .on_press(move |app: &mut App| app.decide_at(index, Some(dec)))
         });
         let item = row()
             .key(format!("summary-row-{step}"))

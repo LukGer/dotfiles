@@ -186,18 +186,14 @@ impl App {
         self.store.dir.as_ref().map(|dir| visual_run::looked(dir, key)).unwrap_or_default()
     }
 
-    /// Marks the chosen screen as looked at and goes on, or takes that back.
+    /// Marks the chosen screen as looked at, or takes that back.
     pub(super) fn look(&mut self) {
         let Some(open) = &mut self.pr else { return };
         let Some(id) = open.shots().get(open.shot).map(|shot| shot.id.clone()) else { return };
-        let looked = !open.looked.remove(&id);
-        if looked {
+        if !open.looked.remove(&id) {
             open.looked.insert(id);
         }
         self.save_looked();
-        if looked {
-            self.next_screen();
-        }
     }
 
     pub(super) fn save_looked(&mut self) {
@@ -207,13 +203,6 @@ impl App {
         let saved = self.store.dir.as_ref().map_or(Ok(()), |dir| visual_run::set_looked(dir, &open.key, &open.looked));
         self.report("Sift could not save that you looked at this screen", saved);
         self.recount_open();
-    }
-
-    pub(super) fn next_screen(&mut self) {
-        match self.pr.as_ref().and_then(OpenPr::next_shot) {
-            Some(shot) => self.show_shot(shot),
-            None => self.go_on(),
-        }
     }
 
     pub fn show_side(&mut self, before: bool) {

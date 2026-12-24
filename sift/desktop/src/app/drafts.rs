@@ -89,9 +89,7 @@ impl App {
                 Ok(()) => {
                     open.findings.findings[index].comment = comment;
                     self.drop_draft();
-                    if self.decide_at(index, Some(Decision::Keep)) {
-                        self.go_on();
-                    }
+                    self.decide_at(index, Some(Decision::Keep));
                 }
                 Err(error) => self.fail(format!("The comment was not saved: {error}")),
             };
@@ -130,7 +128,6 @@ impl App {
                 if let Some(Target::Shot(shot)) = target {
                     self.change_pr(|open| open.looked.extend(open.shots().get(shot).map(|shot| shot.id.clone())));
                     self.save_looked();
-                    self.next_screen();
                 }
                 self.tell("Flagged. It is in your findings.");
             }
