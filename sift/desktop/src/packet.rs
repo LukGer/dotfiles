@@ -7,12 +7,12 @@
 //! review mode follows the reviewable size, or the size since `previous`. With
 //! `previous_base`, that delta replays the previous review's changes onto
 //! the current merge base first, so rebasing a stack adds nothing to it.
-use crate::commands::{run, run_with_input};
-use crate::store::PrKey;
+use crate::pr::PrKey;
+use crate::{git, github};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const THREAD_BODY: usize = 200;
 const LOCKFILES: [&str; 14] = [
@@ -33,11 +33,41 @@ pub struct Packet {
     pub context_lines: usize,
 }
 
-/// Gathers the packet of a PR checked out in `dir`.
+/// The parts of a saved packet the app shows.
+#[derive(Debug, Default, PartialEq)]
+pub struct Shown {
+    pub description: String,
+    pub diff: String,
+}
+
+const DESCRIPTION: &str = "## Description";
+const COMMITS: &str = "## Commits";
+const DIFF: &str = "## Diff";
+
+/// Reads back what `gather` wrote. Without a packet there is nothing to show.
+pub fn read(file: &Path) -> Shown {
+    fs::read_to_string(file).map(|text| shown(&text)).unwrap_or_default()
+}
+
+fn shown(text: &str) -> Shown {
+    let heading = |heading: &str| format!("\n{heading}\n");
+    // PR descriptions have headings of their own, so the diff is the last one.
+    let (context, diff) = text.rsplit_once(&heading(DIFF)).unwrap_or((text, ""));
+    let diff = diff.trim_start().strip_prefix("```diff\n").unwrap_or(diff);
+    let diff = diff.trim_end().strip_suffix("```").unwrap_or(diff);
+    let description = context.split_once(&heading(DESCRIPTION)).map_or("", |(_, rest)| rest);
+    let description = description.rsplit_once(&heading(COMMITS)).map_or(description, |(body, _)| body);
+    Shown { description: description.trim().into(), diff: diff.into() }
+}
+
+/// A packet with nothing but what the app shows.
+#[cfg(debug_assertions)]
+pub fn pretend(description: &str, diff: &str) -> String {
+    format!("# t\n{DESCRIPTION}\n{description}\n{COMMITS}\n\n{DIFF}\n```diff\n{diff}```\n")
+}
+
 pub fn gather(key: &PrKey, window: &Window, dir: &Path) -> Result<Packet, String> {
-    let number = key.number.to_string();
-    let diff = || diff_text(Command::new("gh").args(["pr", "diff", &number, "--repo", &key.repo]));
-    build(&key.repo, &number, window, dir, &gh_api, &diff)
+    build(key, window, dir, &gh_api, &|| github::diff_bytes(key))
 }
 
 /// The commits a packet covers: the PR, and what changed since the previous review.
@@ -52,7 +82,7 @@ pub struct Window<'a> {
 type Api<'a> = dyn Fn(&str) -> Result<Value, String> + 'a;
 
 fn gh_api(endpoint: &str) -> Result<Value, String> {
-    let out = run(Command::new("gh").args(["api", "--method", "GET", "--paginate", "--slurp", endpoint]))?;
+    let out = github::gh(&["api", "--method", "GET", "--paginate", "--slurp", endpoint])?;
     let pages: Vec<Value> = serde_json::from_slice(&out).map_err(|e| e.to_string())?;
     Ok(match pages.first() {
         Some(Value::Array(_)) => Value::Array(pages.into_iter().flat_map(|page| page.as_array().cloned().unwrap_or_default()).collect()),
@@ -60,15 +90,7 @@ fn gh_api(endpoint: &str) -> Result<Value, String> {
     })
 }
 
-fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    run(Command::new("git").current_dir(cwd).args(args)).map(|out| String::from_utf8_lossy(&out).into_owned())
-}
-
 /// A diff as text, with bytes that are not UTF-8 written as `\xNN` so the rest survives.
-fn diff_text(command: &mut Command) -> Result<String, String> {
-    Ok(lossless(&run(command)?))
-}
-
 fn lossless(bytes: &[u8]) -> String {
     bytes.utf8_chunks().fold(String::new(), |mut text, chunk| {
         text.push_str(chunk.valid());
@@ -77,7 +99,6 @@ fn lossless(bytes: &[u8]) -> String {
     })
 }
 
-/// Each file's part of a patch, in patch order.
 fn file_diffs(patch: &str) -> Vec<(String, String)> {
     let mut blocks: Vec<(String, String)> = Vec::new();
     for line in patch.split_inclusive('\n') {
@@ -101,8 +122,7 @@ fn marked_generated(cwd: &Path, paths: &[&str]) -> Result<HashSet<String>, Strin
     if paths.is_empty() {
         return Ok(HashSet::new());
     }
-    let out = run_with_input(Command::new("git").current_dir(cwd).args(["check-attr", "--stdin", "-z", "linguist-generated"]), &paths.join("\0"))?;
-    let out = String::from_utf8_lossy(&out);
+    let out = git::text_with_input(cwd, &["check-attr", "--stdin", "-z", "linguist-generated"], &paths.join("\0"))?;
     let fields: Vec<&str> = out.split('\0').collect();
     Ok(fields.as_chunks::<3>().0.iter().filter(|[_, _, value]| matches!(*value, "set" | "true")).map(|[path, ..]| (*path).to_owned()).collect())
 }
@@ -129,7 +149,7 @@ fn numstat(cwd: &Path, start: &str, end: &str, paths: &[&str]) -> Result<Vec<(St
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let out = git(cwd, &[&["diff", "--numstat", start, end, "--"], paths].concat())?;
+    let out = git::text(cwd, &[&["diff", "--numstat", start, end, "--"], paths].concat())?;
     // A binary file counts `-` lines.
     let count = |field: &str| field.parse().unwrap_or(0);
     Ok(out
@@ -139,16 +159,6 @@ fn numstat(cwd: &Path, start: &str, end: &str, paths: &[&str]) -> Result<Vec<(St
             Some((path.to_owned(), count(added), count(deleted)))
         })
         .collect())
-}
-
-fn replayed(cwd: &Path, previous_base: &str, base: &str, previous: &str) -> Result<String, String> {
-    let merge_base = format!("--merge-base={previous_base}");
-    let out = Command::new("git").current_dir(cwd).args(["merge-tree", "--write-tree", &merge_base, base, previous]).output().map_err(|e| e.to_string())?;
-    // Exit 1 means conflicts: the tree still exists, with markers in the conflicted files.
-    if !matches!(out.status.code(), Some(0 | 1)) {
-        return Err(format!("git merge-tree: {}", String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().to_owned())
 }
 
 fn mode(lines: usize) -> &'static str {
@@ -204,17 +214,18 @@ fn thread_line(thread: &Value) -> String {
     format!("- {}:{line} {}: {body}", text(&thread["path"]), text(&thread["user"]["login"]))
 }
 
-fn build(repo: &str, pr: &str, window: &Window, cwd: &Path, gh: &Api, diff: &dyn Fn() -> Result<String, String>) -> Result<Packet, String> {
+fn build(key: &PrKey, window: &Window, cwd: &Path, gh: &Api, diff: &dyn Fn() -> Result<Vec<u8>, String>) -> Result<Packet, String> {
+    let PrKey { repo, number: pr } = key;
     let view = gh(&format!("repos/{repo}/pulls/{pr}"))?;
     let threads = gh(&format!("repos/{repo}/pulls/{pr}/comments"))?;
     let head = window.head;
     let (range, commits, files, names, patch): (String, Vec<String>, Vec<String>, Vec<String>, String) = match window.merge_base {
         Some(base) => (
             format!("git diff {base} {head}"),
-            git(cwd, &["log", "--format=%h %s", &format!("{base}..{head}")])?.lines().map(str::to_owned).collect(),
-            git(cwd, &["diff", "--stat=120", base, head])?.trim_end().lines().map(str::to_owned).collect(),
-            git(cwd, &["diff", "--name-only", base, head])?.lines().map(str::to_owned).collect(),
-            diff_text(Command::new("git").current_dir(cwd).args(["diff", base, head]))?,
+            git::text(cwd, &["log", "--format=%h %s", &format!("{base}..{head}")])?.lines().map(str::to_owned).collect(),
+            git::text(cwd, &["diff", "--stat=120", base, head])?.trim_end().lines().map(str::to_owned).collect(),
+            git::text(cwd, &["diff", "--name-only", base, head])?.lines().map(str::to_owned).collect(),
+            lossless(&git::bytes(cwd, &["diff", base, head])?),
         ),
         None => {
             let commits = gh(&format!("repos/{repo}/pulls/{pr}/commits"))?;
@@ -226,7 +237,7 @@ fn build(repo: &str, pr: &str, window: &Window, cwd: &Path, gh: &Api, diff: &dyn
                 commits.as_array().map(Vec::as_slice).unwrap_or_default().iter().map(commit).collect(),
                 changed.iter().map(|f| format!(" {} | {} +{} -{}", text(&f["filename"]), text(&f["status"]), f["additions"], f["deletions"])).collect(),
                 changed.iter().map(|f| text(&f["filename"]).to_owned()).collect(),
-                diff()?,
+                lossless(&diff()?),
             )
         }
     };
@@ -240,7 +251,7 @@ fn build(repo: &str, pr: &str, window: &Window, cwd: &Path, gh: &Api, diff: &dyn
     let reviewable: Vec<(&str, &str)> = blocks.iter().map(|(path, block)| (path.as_str(), block.as_str())).filter(|(path, _)| !excluded.iter().any(|(gone, ..)| gone == path)).collect();
     let mut size: usize = reviewable.iter().map(|(_, block)| changed_lines(block)).sum();
     let mut lines = vec![
-        format!("# {repo}#{pr} {}", text(&view["title"])),
+        format!("# {} {}", key.id(), text(&view["title"])),
         format!("author: {}  branch: {} -> {}", text(&view["user"]["login"]), text(&view["head"]["ref"]), text(&view["base"]["ref"])),
         format!("window: {range}"),
         format!("head: {head}"),
@@ -250,7 +261,7 @@ fn build(repo: &str, pr: &str, window: &Window, cwd: &Path, gh: &Api, diff: &dyn
     let mut since = Vec::new();
     if let (Some(previous), Some(base)) = (window.previous, window.merge_base) {
         let start = match window.previous_base {
-            Some(previous_base) => replayed(cwd, previous_base, base, previous)?,
+            Some(previous_base) => git::merged_tree(cwd, previous_base, base, previous)?,
             None => previous.to_owned(),
         };
         let delta: Vec<_> = numstat(cwd, &start, head, &reviewable.iter().map(|(path, _)| *path).collect::<Vec<_>>())?.into_iter().filter(|(_, added, deleted)| added + deleted > 0).collect();
@@ -268,7 +279,7 @@ fn build(repo: &str, pr: &str, window: &Window, cwd: &Path, gh: &Api, diff: &dyn
     if !flagged.is_empty() {
         lines.push(format!("review instructions changed: {flagged}"));
     }
-    lines.extend(["".to_owned(), "## Description".to_owned(), if body.is_empty() { "(empty)".to_owned() } else { body.to_owned() }, String::new(), "## Commits".to_owned()]);
+    lines.extend(["".to_owned(), DESCRIPTION.to_owned(), if body.is_empty() { "(empty)".to_owned() } else { body.to_owned() }, String::new(), COMMITS.to_owned()]);
     lines.extend(commits);
     lines.extend([String::new(), "## Files".to_owned()]);
     lines.extend(files);
@@ -290,16 +301,15 @@ fn build(repo: &str, pr: &str, window: &Window, cwd: &Path, gh: &Api, diff: &dyn
     let diff: String = reviewable.iter().map(|(_, block)| *block).collect();
     lines.push(String::new());
     let context_lines = lines.iter().map(|line| line.split('\n').count()).sum();
-    lines.extend(["## Diff".to_owned(), "```diff".to_owned(), diff.trim_end().to_owned(), "```".to_owned(), String::new()]);
+    lines.extend([DIFF.to_owned(), "```diff".to_owned(), diff.trim_end().to_owned(), "```".to_owned(), String::new()]);
     Ok(Packet { text: lines.join("\n"), mode, context_lines })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::Scratch;
+    use crate::git::tests::Repo;
     use serde_json::json;
-    use std::fs;
 
     fn pr() -> Value {
         json!({"title": "Fix ABC-12 login", "body": "Closes DEF-7.\n\nDetails.", "user": {"login": "ann"}, "head": {"ref": "feature/ABC-12-login"}, "base": {"ref": "main"}})
@@ -313,47 +323,32 @@ mod tests {
         })
     }
 
-    fn no_diff() -> Result<String, String> {
+    fn no_diff() -> Result<Vec<u8>, String> {
         Err("no diff without a checkout".to_owned())
     }
 
     /// A repository whose second commit changes `a.txt` and adds `CLAUDE.md`.
-    struct Repo {
-        dir: Scratch,
+    struct World {
+        repo: Repo,
         base: String,
         head: String,
     }
 
-    impl Repo {
-        fn new() -> Repo {
-            let dir = Scratch::new("packet").unwrap();
-            let mut repo = Repo { dir, base: String::new(), head: String::new() };
-            repo.git(&["init", "-q"]);
-            repo.base = repo.commit(&[("a.txt", b"first\nsecond\n")], "base");
-            repo.head = repo.commit(&[("a.txt", b"first\nchanged\n"), ("CLAUDE.md", b"obey\n")], "GHI-3 change second line");
-            repo
-        }
-
-        fn git(&self, args: &[&str]) -> String {
-            let out = Command::new("git").current_dir(&self.dir.0).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    impl World {
+        fn new() -> World {
+            let repo = Repo::new();
+            let base = repo.commit(&[("a.txt", b"first\nsecond\n")], "base");
+            let head = repo.commit(&[("a.txt", b"first\nchanged\n"), ("CLAUDE.md", b"obey\n")], "GHI-3 change second line");
+            World { repo, base, head }
         }
 
         fn commit(&self, files: &[(&str, &[u8])], message: &str) -> String {
-            for (name, content) in files {
-                let file = self.dir.0.join(name);
-                fs::create_dir_all(file.parent().unwrap()).unwrap();
-                fs::write(file, content).unwrap();
-            }
-            self.git(&["add", "."]);
-            self.git(&["commit", "-qm", message]);
-            self.git(&["rev-parse", "HEAD"])
+            self.repo.commit(files, message)
         }
 
         fn packet(&self, base: &str, head: &str, previous: Option<&str>, previous_base: Option<&str>) -> String {
             let window = Window { merge_base: Some(base), head, previous, previous_base };
-            build("o/r", "7", &window, &self.dir.0, &fake_gh, &no_diff).unwrap().text
+            build(&PrKey::new("o/r", 7), &window, self.repo.dir(), &fake_gh, &no_diff).unwrap().text
         }
     }
 
@@ -363,12 +358,12 @@ mod tests {
 
     #[test]
     fn a_packet_from_a_checkout_names_window_files_threads_and_tickets() {
-        let repo = Repo::new();
-        let text = repo.packet(&repo.base, &repo.head, None, None);
+        let world = World::new();
+        let text = world.packet(&world.base, &world.head, None, None);
         for expected in [
             "# o/r#7 Fix ABC-12 login\n",
             "author: ann  branch: feature/ABC-12-login -> main\n",
-            &format!("window: git diff {} {}\n", repo.base, repo.head),
+            &format!("window: git diff {} {}\n", world.base, world.head),
             "GHI-3 change second line",
             "Jira: ABC-12, DEF-7, GHI-3\n",
             "- a.txt:2 bob: Why second?\n",
@@ -390,11 +385,26 @@ mod tests {
                 _ => pr(),
             })
         };
-        let diff = || Ok("diff --git a/a.txt b/a.txt\n-second\n+changed\n".to_owned());
+        let diff = || Ok(b"diff --git a/a.txt b/a.txt\n-second\n+changed\n".to_vec());
         let window = Window { merge_base: None, head: "0123456789", previous: None, previous_base: None };
-        let text = build("o/r", "7", &window, Path::new("."), &gh, &diff).unwrap().text;
+        let text = build(&PrKey::new("o/r", 7), &window, Path::new("."), &gh, &diff).unwrap().text;
         for expected in ["window: gh pr diff 7 (no checkout)\n", "\n0123456 GHI-3 change second line\n", " a.txt | modified +1 -1\n", "Jira: ABC-12, DEF-7, GHI-3\n", "+changed\n", "## Existing review threads\nnone\n"] {
             assert!(text.contains(expected), "{expected:?} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_app_reads_back_what_a_packet_holds() {
+        let world = World::new();
+        let real = shown(&world.packet(&world.base, &world.head, None, None));
+        assert_eq!(real.description, "Closes DEF-7.\n\nDetails.");
+        assert!(real.diff.starts_with("diff --git ") && real.diff.contains("-second\n+changed"), "{}", real.diff);
+        for (text, description, diff) in [
+            (pretend("Hi\n\n## Summary\nmore", "diff --git a/a b/a\n"), "Hi\n\n## Summary\nmore", "diff --git a/a b/a\n"),
+            (pretend("Hi\n## Diff\nfake", "real\n"), "Hi\n## Diff\nfake", "real\n"),
+            ("nothing".into(), "", ""),
+        ] {
+            assert_eq!(shown(&text), Shown { description: description.into(), diff: diff.into() });
         }
     }
 
@@ -423,9 +433,9 @@ mod tests {
 
     #[test]
     fn a_diff_keeps_bytes_that_are_not_utf8() {
-        let repo = Repo::new();
-        let head = repo.commit(&[("legacy.txt", b"caf\xe9 and \xe2\x80\x99\n")], "change");
-        assert!(repo.packet(&repo.head, &head, None, None).contains("+caf\\xe9 and ’\n"));
+        let world = World::new();
+        let head = world.commit(&[("legacy.txt", b"caf\xe9 and \xe2\x80\x99\n")], "change");
+        assert!(world.packet(&world.head, &head, None, None).contains("+caf\\xe9 and ’\n"));
     }
 
     #[test]
@@ -443,11 +453,11 @@ mod tests {
             ("go.sum", Some("lockfile")),
             ("src/huge.ts", Some("diff over 100 KB")),
         ] {
-            let repo = Repo::new();
-            let base = repo.commit(&[(".gitattributes", b"marked/** linguist-generated\n")], "attributes");
+            let world = World::new();
+            let base = world.commit(&[(".gitattributes", b"marked/** linguist-generated\n")], "attributes");
             let content = "x = 1;\n".repeat(if path.contains("huge") { 20_000 } else { 1 });
-            let head = repo.commit(&[(path, content.as_bytes())], "change");
-            let text = repo.packet(&base, &head, None, None);
+            let head = world.commit(&[(path, content.as_bytes())], "change");
+            let text = world.packet(&base, &head, None, None);
             let diff = text.split_once("## Diff").unwrap().1;
             assert_eq!(diff.contains(&format!("diff --git a/{path}")), reason.is_none(), "{path}");
             assert_eq!(text.contains(&format!("- {path} ({}", reason.unwrap_or("-"))), reason.is_some(), "{path}");
@@ -458,9 +468,9 @@ mod tests {
     #[test]
     fn the_mode_follows_the_reviewable_size() {
         for (lines, mode) in [(1, "single"), (200, "single"), (201, "specialists")] {
-            let repo = Repo::new();
-            let head = repo.commit(&[("src/app.ts", "x\n".repeat(lines).as_bytes()), ("pnpm-lock.yaml", "y\n".repeat(1000).as_bytes())], "change");
-            let text = repo.packet(&repo.head, &head, None, None);
+            let world = World::new();
+            let head = world.commit(&[("src/app.ts", "x\n".repeat(lines).as_bytes()), ("pnpm-lock.yaml", "y\n".repeat(1000).as_bytes())], "change");
+            let text = world.packet(&world.head, &head, None, None);
             assert!(text.contains(&format!("reviewable: 1 files, {lines} changed lines")), "{lines}");
             assert!(text.contains(&format!("\nmode: {mode}\n")), "{lines}");
         }
@@ -469,10 +479,10 @@ mod tests {
     #[test]
     fn a_rereview_scopes_mode_and_delta_to_changes_since_the_previous_review() {
         for (lines, mode) in [(5, "single"), (300, "specialists")] {
-            let repo = Repo::new();
-            let previous = repo.commit(&[("src/app.ts", "x\n".repeat(500).as_bytes())], "previous");
-            let head = repo.commit(&[("src/new.ts", "y\n".repeat(lines).as_bytes()), ("pnpm-lock.yaml", "z\n".repeat(1000).as_bytes())], "change");
-            let text = repo.packet(&repo.base, &head, Some(&previous), None);
+            let world = World::new();
+            let previous = world.commit(&[("src/app.ts", "x\n".repeat(500).as_bytes())], "previous");
+            let head = world.commit(&[("src/new.ts", "y\n".repeat(lines).as_bytes()), ("pnpm-lock.yaml", "z\n".repeat(1000).as_bytes())], "change");
+            let text = world.packet(&world.base, &head, Some(&previous), None);
             assert!(text.contains(&format!("previous: {previous} (1 reviewable files, {lines} changed lines since)")), "{text}");
             let since = between(&text, "## Since previous review", "## Diff");
             assert!(since.contains(&format!("git diff {previous} {head} --")) && since.contains("- src/new.ts +"), "{since}");
@@ -484,17 +494,17 @@ mod tests {
     #[test]
     fn a_rereview_after_a_stack_rebase_ignores_changes_from_the_lower_layer() {
         for (rebase_aware, mode) in [(true, "single"), (false, "specialists")] {
-            let repo = Repo::new();
+            let world = World::new();
             let original: Vec<String> = (0..1000).map(|i| format!("a{i}")).collect();
             let lower: Vec<String> = original.iter().enumerate().map(|(i, line)| if i < 300 { format!("lower{i}") } else { line.clone() }).collect();
             let mine = |lines: &[String]| lines.iter().enumerate().map(|(i, line)| if i >= 900 { format!("pr{i}\n") } else { format!("{line}\n") }).collect::<String>();
-            let old_base = repo.commit(&[("src/app.ts", (original.join("\n") + "\n").as_bytes())], "old base");
-            let previous = repo.commit(&[("src/app.ts", mine(&original).as_bytes())], "previous");
-            repo.git(&["checkout", "-q", &old_base]);
-            let base = repo.commit(&[("src/app.ts", (lower.join("\n") + "\n").as_bytes())], "lower layer moved");
-            repo.commit(&[("src/app.ts", mine(&lower).as_bytes())], "rebased onto the lower layer");
-            let head = repo.commit(&[("src/new.ts", "y\n".repeat(5).as_bytes())], "change");
-            let text = repo.packet(&base, &head, Some(&previous), rebase_aware.then_some(old_base.as_str()));
+            let old_base = world.commit(&[("src/app.ts", (original.join("\n") + "\n").as_bytes())], "old base");
+            let previous = world.commit(&[("src/app.ts", mine(&original).as_bytes())], "previous");
+            world.repo.git(&["checkout", "-q", &old_base]);
+            let base = world.commit(&[("src/app.ts", (lower.join("\n") + "\n").as_bytes())], "lower layer moved");
+            world.commit(&[("src/app.ts", mine(&lower).as_bytes())], "rebased onto the lower layer");
+            let head = world.commit(&[("src/new.ts", "y\n".repeat(5).as_bytes())], "change");
+            let text = world.packet(&base, &head, Some(&previous), rebase_aware.then_some(old_base.as_str()));
             let since = between(&text, "## Since previous review", "## Diff");
             assert!(since.contains("- src/new.ts +5 -0"), "{since}");
             assert_eq!(since.contains("src/app.ts"), !rebase_aware, "{since}");

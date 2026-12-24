@@ -2,18 +2,19 @@
 #![forbid(unsafe_code)]
 mod app;
 mod check;
-mod choices;
 #[cfg(debug_assertions)]
 mod fixtures;
-mod commands;
+mod git;
+mod github;
 mod inbox;
-mod keys;
+mod models;
 mod notify;
 mod opencode;
 mod packet;
 mod paths;
-mod pictures;
 mod post;
+mod pr;
+mod process;
 mod review;
 mod save;
 mod snippet;

@@ -5,7 +5,7 @@
 //!
 //! When the agent needs the reader, it ends its turn with a question. The run then waits until a
 //! reply continues its session.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,12 +14,11 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::commands::{has_visual_review, run};
-use crate::store::{PrKey, beside};
 use crate::opencode::{self, Event};
+use crate::pr::PrKey;
+use crate::process::{exit_code, hold, is_held, replace_file, run, run_sift, unique_id};
 use crate::{paths, visual};
 
-/// Where a visual review stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Running(Log),
@@ -28,7 +27,13 @@ pub enum Status {
     Done,
 }
 
-/// The latest output of a run.
+impl Status {
+    /// Whether the agent is stuck without you. A run that you cancelled is not.
+    pub fn needs_answer(&self) -> bool {
+        matches!(self, Status::Waiting(said) if said != CANCELLED)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Log {
     /// Each with its number in the whole output.
@@ -64,10 +69,12 @@ impl Log {
 /// The agent ends its last message with this, so that a question after the captures still waits.
 const FINISHED: &str = "VISUAL REVIEW FINISHED";
 
+const CANCELLED: &str = "You cancelled it. Reply to go on from here, or start over.";
+
 #[derive(Serialize, Deserialize)]
 struct Saved {
-    repo: String,
-    pr: u64,
+    #[serde(flatten)]
+    key: PrKey,
     model: String,
     session: String,
     started: SystemTime,
@@ -78,18 +85,23 @@ struct Saved {
     done: bool,
 }
 
+impl Saved {
+    fn new(key: &PrKey, model: String, session: String) -> Saved {
+        Saved { key: key.clone(), model, session, started: SystemTime::now(), said: String::new(), log: Log::default(), process: None, done: false }
+    }
+}
+
 pub fn main(args: &[String]) -> i32 {
     let Some((key, start)) = parse(args) else {
         eprintln!("usage: sift visual <owner/repo> <pr> (<provider/model#variant> | --reply <text>)");
         return 2;
     };
-    match review(&key, start) {
-        Ok(()) => 0,
-        Err(error) => {
-            eprintln!("{error}");
-            1
-        }
-    }
+    exit_code(review(&key, start))
+}
+
+/// Runs `sift visual` apart from this process, until it is done or needs an answer.
+pub fn launch(key: &PrKey, start: Start) -> Result<(), String> {
+    run_sift("visual", "visual review", key, &args(key, start))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,14 +110,13 @@ pub enum Start {
     Reply(String),
 }
 
-impl Start {
-    /// The arguments that `parse` reads back.
-    pub fn args(self) -> Vec<String> {
-        match self {
-            Start::New { model } => vec![model],
-            Start::Reply(text) => vec!["--reply".into(), text],
-        }
-    }
+/// What `parse` reads back.
+fn args(key: &PrKey, start: Start) -> Vec<String> {
+    let start = match start {
+        Start::New { model } => vec![model],
+        Start::Reply(text) => vec!["--reply".into(), text],
+    };
+    [key.repo.clone(), key.number.to_string()].into_iter().chain(start).collect()
 }
 
 fn parse(args: &[String]) -> Option<(PrKey, Start)> {
@@ -117,73 +128,114 @@ fn parse(args: &[String]) -> Option<(PrKey, Start)> {
     Some((PrKey::new(repo, number.parse().ok()?), start))
 }
 
-fn dir(store: &Path) -> PathBuf {
-    store.join("visual")
+struct Files(PathBuf);
+
+impl Files {
+    fn of(store: &Path, key: &PrKey) -> Files {
+        Files(store.join("visual").join(key.file_name()))
+    }
+
+    fn named(&self, extension: &str) -> PathBuf {
+        self.0.with_added_extension(extension)
+    }
+
+    /// Exists from when you cancel the run until it stops.
+    fn cancelled(&self) -> PathBuf {
+        self.named("cancelled")
+    }
+
+    fn looked(&self) -> PathBuf {
+        self.named("looked")
+    }
+
+    fn create_dir(&self) -> Result<(), String> {
+        self.0.parent().map_or(Ok(()), fs::create_dir_all).map_err(|e| e.to_string())
+    }
+
+    /// Held while the run goes on.
+    fn lock(&self) -> PathBuf {
+        self.named("lock")
+    }
+
+    fn read(&self) -> Option<Saved> {
+        serde_json::from_slice(&fs::read(self.named("json")).ok()?).ok()
+    }
+
+    fn write(&self, saved: &Saved) -> Result<(), String> {
+        replace_file(&self.named("json"), serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())?)
+    }
 }
 
-/// The path of a PR's run without an extension.
-fn base(store: &Path, key: &PrKey) -> PathBuf {
-    dir(store).join(format!("{}__{}", key.repo.replace('/', "_"), key.number))
+pub fn looked(store: &Path, key: &PrKey) -> BTreeSet<String> {
+    fs::read(Files::of(store, key).looked()).ok().and_then(|saved| serde_json::from_slice(&saved).ok()).unwrap_or_default()
+}
+
+pub fn set_looked(store: &Path, key: &PrKey, looked: &BTreeSet<String>) -> Result<(), String> {
+    let files = Files::of(store, key);
+    files.create_dir()?;
+    fs::write(files.looked(), serde_json::json!(looked).to_string()).map_err(|e| e.to_string())
 }
 
 fn review(key: &PrKey, start: Start) -> Result<(), String> {
-    let clone = paths::clone_of(&key.repo);
-    if !has_visual_review(&clone) {
+    let clone = paths::clone_of(key);
+    if !visual::can_capture(&clone) {
         return Err(format!("{} has no visual-review skill.", clone.display()));
     }
-    let base = base(&paths::store(), key);
-    fs::create_dir_all(dir(&paths::store())).map_err(|e| e.to_string())?;
-    let _lock = hold(&base).ok_or_else(|| format!("A visual review of {} is already running.", key.short()))?;
+    let files = Files::of(&paths::store(), key);
+    files.create_dir()?;
+    let _lock = hold(&files.lock()).ok_or_else(|| format!("A visual review of {} is already running.", key.short()))?;
 
     let (mut saved, message) = match start {
-        Start::New { model } => {
-            let id = run(&mut Command::new("uuidgen"))?;
-            let session = format!("ses_visual{}", String::from_utf8_lossy(&id).trim().to_lowercase().replace('-', ""));
-            (Saved { repo: key.repo.clone(), pr: key.number, model, session, started: SystemTime::now(), said: String::new(), log: Log::default(), process: None, done: false }, brief(key))
-        }
+        Start::New { model } => (Saved::new(key, model, format!("ses_visual{}", unique_id()?)), brief(key)),
         Start::Reply(text) => {
-            let saved = read(&base).ok_or_else(|| format!("No visual review of {} is waiting for a reply.", key.short()))?;
+            let saved = files.read().ok_or_else(|| format!("No visual review of {} is waiting for a reply.", key.short()))?;
             (Saved { said: String::new(), process: None, done: false, ..saved }, text)
         }
     };
-    let _ = fs::remove_file(beside(&base, "cancelled"));
-    write(&base, &saved)?;
+    let _ = fs::remove_file(files.cancelled());
+    files.write(&saved)?;
+    let ended = capture(&files, &mut saved, &clone, &message)?;
+    saved.done = ended.is_ok() && saved.said.ends_with(FINISHED) && visual::captured_since(&clone, key.number, saved.started);
+    if fs::remove_file(files.cancelled()).is_ok() {
+        saved.said = CANCELLED.into();
+    } else if let Err(error) = ended {
+        saved.said = error;
+    } else if saved.said.is_empty() {
+        saved.said = "It stopped without saying why.".into();
+    }
+    files.write(&saved)
+}
 
-    let mut command = opencode::command(&clone);
-    command.args(["run", "--format", "json", "--agent", "sift-visual", "--model", &saved.model, "--session", &saved.session, "--title", &format!("#{} visual review", key.number), "--", &message]);
-    let ended = opencode::render_run(&mut command, |event| {
+/// Has the agent take its turn, and returns how that ended. It does nothing when the run is
+/// cancelled before it.
+fn capture(files: &Files, saved: &mut Saved, clone: &Path, message: &str) -> Result<Result<(), String>, String> {
+    let Some(_turn) = turn(files, saved)? else { return Ok(Ok(())) };
+    let mut agent = opencode::agent(clone, "sift-visual", &saved.model);
+    agent.args(["--session", &saved.session, "--title", &format!("#{} visual review", saved.key.number), "--", message]);
+    Ok(opencode::follow(&mut agent, |event| {
         match &event {
             Event::Started(process) => saved.process = Some(*process),
             Event::Text(text) => {
                 saved.log.add(text);
                 saved.said = text.trim().to_owned();
             }
-            Event::Tool { label, output } => saved.log.add(if output.trim().is_empty() { label } else { output }),
+            Event::Tool { name, detail, output } => saved.log.add([output, detail, name].into_iter().find(|text| !text.trim().is_empty()).unwrap_or(name)),
         }
-        if let Err(error) = write(&base, &saved) {
+        if let Err(error) = files.write(saved) {
             eprintln!("{error}");
         }
         // It was cancelled before there was a process to interrupt.
-        if let (Event::Started(process), true) = (&event, beside(&base, "cancelled").exists()) {
+        if let (Event::Started(process), true) = (&event, files.cancelled().exists()) {
             let _ = interrupt(*process);
         }
-    });
-    saved.done = ended.is_ok() && saved.said.ends_with(FINISHED) && visual::captured_since(&clone, key.number, saved.started);
-    if fs::remove_file(beside(&base, "cancelled")).is_ok() {
-        saved.said = "You cancelled it. Reply to go on from here, or start over.".into();
-    } else if let Err(error) = ended {
-        saved.said = error;
-    } else if saved.said.is_empty() {
-        saved.said = "It stopped without saying why.".into();
-    }
-    write(&base, &saved)
+    }))
 }
 
 /// Interrupts a run, which then waits for a reply.
 pub fn cancel(store: &Path, key: &PrKey) -> Result<(), String> {
-    let base = base(store, key);
-    fs::write(beside(&base, "cancelled"), "").map_err(|e| e.to_string())?;
-    read(&base).filter(|_| held(&base)).and_then(|saved| saved.process).map_or(Ok(()), interrupt)
+    let files = Files::of(store, key);
+    fs::write(files.cancelled(), "").map_err(|e| e.to_string())?;
+    files.read().filter(|_| is_held(&files.lock())).and_then(|saved| saved.process).map_or(Ok(()), interrupt)
 }
 
 fn interrupt(process: u32) -> Result<(), String> {
@@ -191,53 +243,42 @@ fn interrupt(process: u32) -> Result<(), String> {
 }
 
 fn brief(key: &PrKey) -> String {
-    format!("Run the visual-review skill, .agents/skills/visual-review/SKILL.md, for {} as reviewer.", key.url())
+    format!("Run the visual-review skill, {}, for {} as reviewer.", visual::SKILL, key.url())
 }
 
-/// Marks the run as going on for as long as the file lives. Sift takes the same lock for a moment
-/// to see whether anyone holds it, so this tries more than once.
-fn hold(base: &Path) -> Option<File> {
-    let lock = File::create(beside(base, "lock")).ok()?;
-    for _ in 0..20 {
-        if lock.try_lock().is_ok() {
-            return Some(lock);
-        }
-        thread::sleep(Duration::from_millis(25));
+/// Waits until no other run is capturing, because each starts the whole product. `None` when it is
+/// cancelled before that.
+fn turn(files: &Files, saved: &mut Saved) -> Result<Option<File>, String> {
+    let queue = File::create(files.0.with_file_name("queue.lock")).map_err(|e| e.to_string())?;
+    if queue.try_lock().is_ok() {
+        return Ok(Some(queue));
     }
-    None
+    saved.log.add("Waiting for the screens of another PR.");
+    files.write(saved)?;
+    while queue.try_lock().is_err() {
+        if files.cancelled().exists() {
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    Ok(Some(queue))
 }
 
-fn held(base: &Path) -> bool {
-    File::open(beside(base, "lock")).is_ok_and(|lock| lock.try_lock_shared().is_err())
-}
-
-fn read(base: &Path) -> Option<Saved> {
-    serde_json::from_slice(&fs::read(beside(base, "json")).ok()?).ok()
-}
-
-/// Replaces the file in one step, because Sift reads it while the run goes on.
-fn write(base: &Path, saved: &Saved) -> Result<(), String> {
-    let (file, partial) = (beside(base, "json"), beside(base, "json.tmp"));
-    let json = serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())?;
-    fs::write(&partial, json).and_then(|()| fs::rename(&partial, &file)).map_err(|e| format!("{}: {e}", file.display()))
-}
-
-/// Every PR's latest run.
 pub fn load(store: &Path) -> BTreeMap<PrKey, Status> {
-    let files = fs::read_dir(dir(store)).into_iter().flatten().flatten().map(|entry| entry.path());
+    let files = fs::read_dir(store.join("visual")).into_iter().flatten().flatten().map(|entry| entry.path());
     files
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
         .filter_map(|path| {
-            let base = path.with_extension("");
+            let files = Files(path.with_extension(""));
             // Looked at before the file: a run writes its last word before it lets go.
-            let running = held(&base);
-            let saved = read(&base)?;
+            let running = is_held(&files.lock());
+            let saved = files.read()?;
             let status = match (running, saved.done) {
                 (true, _) => Status::Running(saved.log),
                 (false, true) => Status::Done,
                 (false, false) => Status::Waiting(saved.said),
             };
-            Some((PrKey::new(saved.repo, saved.pr), status))
+            Some((saved.key, status))
         })
         .collect()
 }
@@ -245,20 +286,23 @@ pub fn load(store: &Path) -> BTreeMap<PrKey, Status> {
 /// Saves a made-up run. One that is going on stays so until Sift quits.
 #[cfg(debug_assertions)]
 pub fn pretend(store: &Path, key: &PrKey, said: &str, running: bool) {
-    fs::create_dir_all(dir(store)).expect("the temporary directory is writable");
-    let base = base(store, key);
-    let mut log = Log::default();
-    log.add(said);
-    let saved = Saved { repo: key.repo.clone(), pr: key.number, model: "a/b".into(), session: "ses_visual".into(), started: SystemTime::now(), said: said.into(), log, process: None, done: false };
-    write(&base, &saved).expect("the temporary directory is writable");
+    let files = Files::of(store, key);
+    let mut saved = Saved { said: said.into(), ..Saved::new(key, "a/b".into(), "ses_visual".into()) };
+    saved.log.add(said);
+    files.create_dir().and_then(|()| files.write(&saved)).expect("the temporary directory is writable");
     if running {
-        std::mem::forget(hold(&base));
+        std::mem::forget(hold(&files.lock()));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_is_told_how_to_finish() {
+        assert!(include_str!("../../review/agents/sift-visual.md").contains(&format!("the line `{FINISHED}`")));
+    }
 
     #[test]
     fn a_log_keeps_the_latest_lines_and_their_numbers() {
@@ -291,8 +335,8 @@ mod tests {
     #[test]
     fn arguments_survive_the_trip_to_the_command() {
         for start in [Start::New { model: "a/b#high".into() }, Start::Reply("--yes, stop it".into())] {
-            let args: Vec<String> = ["o/r".to_owned(), "7".to_owned()].into_iter().chain(start.clone().args()).collect();
-            assert_eq!(parse(&args), Some((PrKey::new("o/r", 7), start)));
+            let key = PrKey::new("o/r", 7);
+            assert_eq!(parse(&args(&key, start.clone())), Some((key, start)));
         }
         for wrong in [&["o/r", "x", "a/b"][..], &["o/r", "7"], &["o/r", "7", "a/b", "c"]] {
             assert_eq!(parse(&wrong.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>()), None, "{wrong:?}");

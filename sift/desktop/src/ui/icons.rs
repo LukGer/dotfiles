@@ -11,7 +11,6 @@ macro_rules! tabler {
     };
 }
 
-// Navigation & actions
 tabler!(
     ARROW_LEFT,
     "tabler-arrow-left",
@@ -80,7 +79,6 @@ tabler!(
     r#"<path d="M5 21v-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 );
 
-// Verification status
 tabler!(
     CIRCLE_CHECK,
     "tabler-circle-check",
@@ -116,7 +114,6 @@ tabler!(
     r#"<path d="M15.44 3.69a9 9 0 0 0 -3.44 -.69" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 );
 
-// Finding categories
 tabler!(
     BUG,
     "tabler-bug",
@@ -194,5 +191,15 @@ pub fn category(name: &str) -> &'static Icon {
         "design" => &PALETTE,
         "completeness" => &LIST_CHECK,
         _ => &INFO_CIRCLE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_category_has_an_icon() {
+        assert_eq!(crate::check::CATEGORIES.map(|name| std::ptr::eq(category(name), category("unknown"))), [false; 6]);
     }
 }

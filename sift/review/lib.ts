@@ -6,9 +6,9 @@ export const SEVERITIES = ["P0", "P1", "P2", "P3"] as const;
 export const VERDICTS = ["confirmed", "refuted", "uncertain"] as const;
 export type Verification = { model: string; verdict: typeof VERDICTS[number]; reason: string };
 
-export function verificationBudget(cheap: string, strong: string) {
+export function verificationBudget() {
   let initial = false, escalated = false;
-  return (model: string) => {
+  return (model: string, cheap: string, strong: string) => {
     if (!initial) {
       if (model !== cheap) throw new Error(`Use the cheap verification model: ${cheap}`);
       initial = true;
@@ -28,7 +28,7 @@ export function specialistError(mode: string | undefined, model: string | undefi
 
 export type Finding = {
   file: string; line: number; start_line?: number; anchor: string;
-  category: string; severity: string; title: string; comment: string; detail?: string; specialist?: string; verification?: Verification[];
+  category: string; severity: string; title: string; comment: string; detail?: string; verification?: Verification[];
 };
 export type Review = {
   tldr: string;
@@ -38,7 +38,7 @@ export type Review = {
   passes?: { specialist: string; status: string; note?: string }[];
   coverage_gaps?: string[];
 };
-export type Meta = { repo: string; pr: number | string; title: string; tool: string; model: string; sha: string; instructions?: string; verification_model?: string; middle_model?: string; mode?: string };
+export type Meta = { repo: string; pr: number | string; title: string; tool: string; model: string; sha: string; instructions?: string; verification_model: string; middle_model?: string; mode?: string };
 
 const GIT_WRITES = /\bgit\s+(-[^\s]+\s+)*(add|am|apply|branch\s+(-[dDmM]|--delete)|checkout|cherry-pick|clean|commit|fetch|merge|mv|pull|push|rebase|reset|restore|revert|rm|stash|switch|tag\s+-d|worktree)\b/;
 const FILE_WRITES = /\brm\s|\bmv\s|\btee\b|(^|[^&<>0-9])>>?(?!\s*(&|\/dev\/null))/;

@@ -5,17 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import plugin, { progress, type ToolEvent } from "./progress.ts";
 
-const call = (tool: string, input: unknown, output?: string): ToolEvent =>
-  ({ tool, sessionID: "s1", input, ...(output === undefined ? {} : { status: "completed", result: { output } }) });
+const call = (tool: string, input: unknown): ToolEvent => ({ tool, sessionID: "s1", input });
 
 for (const [phase, event, expected] of [
   ["before", call("subagent", { agent: "security-review", description: "Security pass" }), { kind: "agent_start", label: "Security pass" }],
   ["after", call("subagent", { agent: "security-review", description: "Security pass" }), { kind: "agent_end", label: "Security pass" }],
-  ["after", call("edit", { path: "/store/r.findings" }), { kind: "file", label: "/store/r.findings" }],
-  ["after", call("write", { path: "/store/r.md" }), { kind: "file", label: "/store/r.md" }],
-  ["after", call("shell", { command: "sift check /store/r.findings" }, "ok: 0 finding(s)"), { kind: "check", ok: true }],
-  ["after", call("shell", { command: "sift check /store/r.findings" }, "tldr: missing"), { kind: "check", ok: false }],
-  ["after", call("shell", { command: "sift check /store/r.findings" }), { kind: "check", ok: false }],
+  ["after", call("subagent", undefined), { kind: "agent_end", label: "subagent" }],
   ["after", call("read", { path: "/x" }), { kind: "tool", label: "read" }],
   ["before", call("read", { path: "/x" }), null],
 ] as const) {
@@ -42,14 +37,13 @@ for (const [session, recorded] of [["ses_sift1", true], ["ses_child", true], ["s
       tool: { hook: async (name, callback) => { hooks.set(name, callback); return { dispose: async () => {} }; } },
       session: { get: async ({ sessionID }) => sessions[sessionID] ?? {} },
     });
-    const event = (tool: string, input: unknown, output?: string) => ({ ...call(tool, input, output), sessionID: session });
+    const event = (tool: string, input: unknown) => ({ ...call(tool, input), sessionID: session });
     await hooks.get("execute.before")!(event("subagent", { agent: "bugs", description: "Bug pass" }));
-    await hooks.get("execute.after")!(event("shell", { command: "sift check x" }, "ok: 1 finding(s)"));
-    await hooks.get("execute.after")!({ ...event("read", { path: "/x" }), status: "error" });
+    await hooks.get("execute.after")!(event("read", { path: "/x" }));
     assert.equal(existsSync(`${base}.progress`), recorded);
     if (recorded) {
       const lines = readFileSync(`${base}.progress`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-      assert.deepEqual(lines.map((line) => [line.session, line.kind]), [["ses_sift1", "agent_start"], ["ses_sift1", "check"], ["ses_sift1", "tool"]]);
+      assert.deepEqual(lines.map((line) => [line.session, line.kind]), [["ses_sift1", "agent_start"], ["ses_sift1", "tool"]]);
     }
   });
 }

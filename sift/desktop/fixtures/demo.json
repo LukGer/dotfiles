@@ -7,15 +7,14 @@
     "Title": "Show invoice totals",
     "Body": "Adds the total under the invoice table.\n\n- Sums paid items\n- Formats the amount",
     "Branch": "topic-7",
-    "Author": "ada"
+    "Author": {"login": "ada"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "ada",
      "at": "ago:90",
-     "url": "",
-     "text": "ada asked for your review"
+     "url": ""
     }
    ],
    "unread": true,
@@ -28,15 +27,14 @@
     "Title": "Fix the date picker",
     "Body": "Closes on escape.",
     "Branch": "topic-8",
-    "Author": "grace"
+    "Author": {"login": "grace"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "grace",
      "at": "ago:300",
-     "url": "",
-     "text": "grace asked for your review"
+     "url": ""
     }
    ],
    "unread": false,
@@ -49,18 +47,38 @@
     "Title": "Add a search box",
     "Body": "Searches by name.",
     "Branch": "topic-9",
-    "Author": "alan"
+    "Author": {"login": "alan"}
    },
    "signals": [
     {
      "kind": "reply",
      "who": "alan",
      "at": "ago:20",
-     "url": "https://example.com/t",
-     "text": "alan replied in your thread"
+     "url": "https://example.com/t"
     }
    ],
    "unread": true,
+   "last_read": "ago:100000"
+  },
+  {
+   "pr": {
+    "Repo": "RideAmigosCorp/unity",
+    "Number": 10,
+    "Title": "Round prices up",
+    "Body": "Rounds every price.",
+    "Branch": "topic-10",
+    "Author": {"login": "me"}
+   },
+   "signals": [
+    {
+     "kind": "changes requested",
+     "who": "grace",
+     "at": "ago:40",
+     "url": "https://example.com/r"
+    }
+   ],
+   "unread": true,
+   "mine": true,
    "last_read": "ago:100000"
   }
  ],
@@ -112,7 +130,7 @@
     ]
    },
    "description": "",
-   "diff": "diff --git a/src/billing/total.ts b/src/billing/total.ts\n--- a/src/billing/total.ts\n+++ b/src/billing/total.ts\n@@ -1,4 +1,5 @@\n export function total(items: Item[]) {\n-  return items.length;\n+  const paid = items.filter((item) => item.paid);\n+  return paid.reduce((sum, item) => sum + item.price, 0);\n }\n // end\n"
+   "diff": "diff --git a/src/billing/total.ts b/src/billing/total.ts\n--- a/src/billing/total.ts\n+++ b/src/billing/total.ts\n@@ -1,4 +1,5 @@\n export function total(items: Item[]) {\n-  return items.length;\n+  const paid = items.filter((item) => item.paid);\n+  return paid.reduce((sum, item) => sum + item.price, 0);\n }\n // end\ndiff --git a/src/billing/InvoiceFooter.tsx b/src/billing/InvoiceFooter.tsx\n--- a/src/billing/InvoiceFooter.tsx\n+++ b/src/billing/InvoiceFooter.tsx\n@@ -1,3 +1,3 @@\n export function InvoiceFooter({ items }: Props) {\n-  return <footer>{items.length}</footer>;\n+  return <footer>{total(items)}</footer>;\n }\n"
   }
  ],
  "visual": [

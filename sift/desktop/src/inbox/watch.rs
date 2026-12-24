@@ -7,9 +7,10 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use super::github::{self, Gh};
-use super::rows;
-use super::{Row, cache_file};
-use crate::store::PrKey;
+use super::Row;
+use super::rows::{self, Marking};
+use crate::paths;
+use crate::pr::PrKey;
 
 /// GitHub's X-Poll-Interval for notifications.
 const POLL: Duration = Duration::from_secs(60);
@@ -19,14 +20,10 @@ fn sweep() -> chrono::Duration {
     chrono::Duration::minutes(5)
 }
 
-/// What the window asks of the inbox.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Reload,
-    Read(Vec<PrKey>),
-    Unread(Vec<PrKey>),
-    Hide(Vec<PrKey>),
-    Unhide(Vec<PrKey>),
+    Mark(Marking, Vec<PrKey>),
 }
 
 /// The inbox as it now is. `rows` is `None` until a load has succeeded.
@@ -36,6 +33,8 @@ pub struct Update {
     /// The PRs that newly need you.
     pub alerts: Vec<Alert>,
     pub error: String,
+    /// Whether the rows are new from GitHub, not only marked.
+    pub reloaded: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -47,7 +46,7 @@ pub struct Alert {
 /// Keeps the inbox current until `commands` closes, telling `update` every change.
 pub fn watch(commands: Receiver<Command>, update: impl FnMut(Update)) {
     let gh: Box<Gh<'static>> = Box::new(github::run_gh);
-    let marks = rows::marks_file();
+    let marks = paths::inbox_marks();
     let load = {
         let marks = marks.clone();
         Box::new(move || {
@@ -55,11 +54,8 @@ pub fn watch(commands: Receiver<Command>, update: impl FnMut(Update)) {
             Ok(rows::build(snapshot.prs, &snapshot.requested, &snapshot.threads, &rows::load_marks(&marks)?, &snapshot.viewer))
         })
     };
-    Watch { load, gh, marks, cache: cache_file(), now: Utc::now, rows: None, tag: String::new(), updated: None }.run(commands, POLL, update);
+    Watch { load, gh, marks, cache: paths::inbox_rows(), now: Utc::now, rows: None, tag: String::new(), updated: None }.run(commands, POLL, update);
 }
-
-/// How a command marks one row.
-type Mark = fn(&Watch, &mut Row) -> Result<(), String>;
 
 struct Watch {
     load: Box<dyn Fn() -> Result<Vec<Row>, String>>,
@@ -77,7 +73,8 @@ impl Watch {
         self.reload(&mut update);
         loop {
             match commands.recv_timeout(poll) {
-                Ok(command) => self.command(command, &mut update),
+                Ok(Command::Reload) => self.reload(&mut update),
+                Ok(Command::Mark(marking, keys)) => self.mark(marking, &keys, &mut update),
                 Err(RecvTimeoutError::Timeout) if self.due() => self.reload(&mut update),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -106,28 +103,19 @@ impl Watch {
         };
         (self.rows, self.updated) = (Some(next), Some((self.now)()));
         self.save();
-        update(self.update(alerts, String::new()));
+        update(Update { reloaded: true, ..self.update(alerts, String::new()) });
     }
 
-    fn command(&mut self, command: Command, update: &mut impl FnMut(Update)) {
-        // Hiding marks read on GitHub only what was unread; reading always does.
-        let (reads, hides) = (matches!(command, Command::Read(_)), matches!(command, Command::Hide(_)));
-        let (keys, change): (Vec<PrKey>, Mark) = match command {
-            Command::Reload => return self.reload(update),
-            Command::Read(keys) => (keys, |watch, row| rows::mark_read(&watch.marks, row, (watch.now)())),
-            Command::Unread(keys) => (keys, |watch, row| rows::mark_unread(&watch.marks, row, (watch.now)())),
-            Command::Hide(keys) => (keys, |watch, row| rows::mark_hidden(&watch.marks, row, (watch.now)())),
-            Command::Unhide(keys) => (keys, |watch, row| rows::mark_unhidden(&watch.marks, row)),
-        };
+    fn mark(&mut self, marking: Marking, keys: &[PrKey], update: &mut impl FnMut(Update)) {
+        let now = (self.now)();
         let mut rows = self.rows.take().unwrap_or_default();
         let mut errors = Vec::new();
         let mut read = Vec::new();
         for row in rows.iter_mut().filter(|row| keys.contains(&row.key())) {
-            let was_unread = row.unread;
-            errors.extend(change(self, row).err());
-            if (reads || hides && was_unread) && !row.thread_id.is_empty() {
+            if (marking == Marking::Read || marking == Marking::Hidden && row.unread) && !row.thread_id.is_empty() {
                 read.push(row.thread_id.clone());
             }
+            errors.extend(rows::mark(&self.marks, row, marking, now).err());
         }
         self.rows = Some(rows);
         self.save();
@@ -140,7 +128,7 @@ impl Watch {
     }
 
     fn update(&self, alerts: Vec<Alert>, error: String) -> Update {
-        Update { rows: self.rows.clone(), alerts, error }
+        Update { rows: self.rows.clone(), alerts, error, reloaded: false }
     }
 
     /// Keeps the rows for the window's next start.
@@ -163,6 +151,7 @@ mod tests {
 
     use super::*;
     use crate::inbox::{Kind, Pr, Signal};
+    use crate::process::Scratch;
 
     fn start() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
@@ -182,8 +171,7 @@ mod tests {
 
     /// Runs a watch over `loads` through `commands`, and returns its updates and what it read on GitHub.
     fn run(loads: Vec<Result<Vec<Row>, String>>, commands: Vec<Command>) -> (Vec<Update>, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!("sift-watch-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = Scratch::new("watch").unwrap();
         let patched = Arc::new(Mutex::new(Vec::new()));
         let gh = {
             let patched = patched.clone();
@@ -201,9 +189,8 @@ mod tests {
         commands.into_iter().for_each(|command| tx.send(command).unwrap());
         drop(tx);
         let mut updates = Vec::new();
-        let watch = Watch { load, gh, marks: dir.join("marks.json"), cache: dir.join("rows.json"), now: || start() + chrono::Duration::hours(5), rows: None, tag: String::new(), updated: None };
+        let watch = Watch { load, gh, marks: dir.0.join("marks.json"), cache: dir.0.join("rows.json"), now: || start() + chrono::Duration::hours(5), rows: None, tag: String::new(), updated: None };
         watch.run(rx, Duration::from_secs(3600), |update| updates.push(update));
-        let _ = fs::remove_dir_all(&dir);
         let patched = patched.lock().unwrap().clone();
         (updates, patched)
     }
@@ -215,11 +202,11 @@ mod tests {
             ("the first rows are no news", vec![vec![row(1, 0, "")]], vec![], vec![""], vec![(true, false)], vec![]),
             ("a new reply alerts", vec![vec![row(1, 0, "")], vec![row(1, 0, ""), row(2, 1, "")]], vec![Command::Reload],
                 vec!["", "o/r#2 ada replied in your thread"], vec![(true, false), (true, false)], vec![]),
-            ("read marks here and on GitHub", vec![vec![row(1, 0, "77")]], vec![Command::Read(key(1))],
+            ("read marks here and on GitHub", vec![vec![row(1, 0, "77")]], vec![Command::Mark(Marking::Read, key(1))],
                 vec!["", ""], vec![(true, false), (false, false)], vec!["notifications/threads/77"]),
-            ("unread stays local", vec![vec![row(1, 0, "")]], vec![Command::Read(key(1)), Command::Unread(key(1))],
+            ("unread stays local", vec![vec![row(1, 0, "")]], vec![Command::Mark(Marking::Read, key(1)), Command::Mark(Marking::Unread, key(1))],
                 vec!["", "", ""], vec![(true, false), (false, false), (true, false)], vec![]),
-            ("hide marks read on GitHub and unhide restores locally", vec![vec![row(1, 0, "88")]], vec![Command::Hide(key(1)), Command::Unhide(key(1))],
+            ("hide marks read on GitHub and unhide restores locally", vec![vec![row(1, 0, "88")]], vec![Command::Mark(Marking::Hidden, key(1)), Command::Mark(Marking::Shown, key(1))],
                 vec!["", "", ""], vec![(true, false), (false, true), (false, false)], vec!["notifications/threads/88"]),
         ];
         for (name, loads, commands, alerts, first_row, patched) in cases {

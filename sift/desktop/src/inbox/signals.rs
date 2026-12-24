@@ -36,7 +36,7 @@ pub fn signals(pr: &Pr, viewer: &str, requested: bool, mentioned: bool) -> Vec<S
         if pr.checks_failed {
             add(Kind::ChecksFailing, "", last_failure(pr), "");
         }
-        if pr.mergeable == "CONFLICTING" {
+        if pr.has_conflicts() {
             add(Kind::Conflict, "", None, "");
         }
     } else if requested {
@@ -63,7 +63,6 @@ pub fn signals(pr: &Pr, viewer: &str, requested: bool, mentioned: bool) -> Vec<S
     signals
 }
 
-/// Each reviewer's last submitted review.
 fn latest_reviews(reviews: &[Review]) -> Vec<&Review> {
     let mut latest: Vec<&Review> = Vec::new();
     for review in reviews.iter().filter(|review| review.state != "PENDING" && review.state != "DISMISSED") {

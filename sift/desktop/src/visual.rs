@@ -2,11 +2,18 @@
 //!
 //! A run on this machine is read from `<clone>/.reviews/<key>-visual/states.json`. Without one,
 //! the block the skill writes into the PR description is parsed, so a colleague's run shows too.
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Deserialize;
+
+use crate::words;
+
+/// Where the skill is, and where it saves its runs, in a clone.
+pub const SKILL: &str = ".agents/skills/visual-review/SKILL.md";
+const RUNS: &str = ".reviews";
 
 const START: &str = "<!-- visual-review:start -->";
 const END: &str = "<!-- visual-review:end -->";
@@ -20,12 +27,16 @@ pub enum Source {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub source: Source,
+    /// When a run on this machine was composed.
+    pub at: Option<SystemTime>,
     pub headline: String,
     pub shots: Vec<Shot>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shot {
+    /// Names this capture, so a new one of the same state has to be looked at again.
+    pub id: String,
     pub num: String,
     pub screen: String,
     pub state: String,
@@ -89,6 +100,44 @@ impl Verdict {
     pub fn needs_attention(self) -> bool {
         matches!(self, Verdict::NeedsWork | Verdict::NotHandled)
     }
+
+    /// Whether there is something for the reader to judge.
+    pub fn needs_a_look(self) -> bool {
+        !matches!(self, Verdict::Unchanged | Verdict::NotApplicable)
+    }
+}
+
+impl Shot {
+    pub fn needs_a_look(&self, looked: &BTreeSet<String>) -> bool {
+        self.verdict.needs_a_look() && !looked.contains(&self.id)
+    }
+
+    pub fn name(&self) -> String {
+        format!("{} › {}", self.screen, self.state)
+    }
+}
+
+impl Run {
+    /// Whether the screens show an older commit than `head`, which was pushed at `pushed`.
+    pub fn is_older_than(&self, head: &str, pushed: Option<SystemTime>) -> bool {
+        // The headline names the commit: "captured at `c9931e0`".
+        let commit = self.headline.split(|c: char| !c.is_ascii_alphanumeric()).find(|word| word.len() >= 7 && word.chars().all(|c| c.is_ascii_hexdigit()) && word.contains(|c: char| c.is_ascii_digit()));
+        match (commit, self.at, pushed) {
+            (Some(commit), ..) if !head.is_empty() => !head.starts_with(commit) && !commit.starts_with(head),
+            (_, Some(at), Some(pushed)) => at < pushed,
+            _ => false,
+        }
+    }
+}
+
+fn is_on_screen(path: &str) -> bool {
+    const SHOWN: [&str; 11] = ["tsx", "jsx", "css", "scss", "sass", "less", "vue", "svelte", "astro", "html", "svg"];
+    const UNSEEN: [&str; 4] = [".test.", ".spec.", ".stories.", "__tests__/"];
+    path.rsplit_once('.').is_some_and(|(_, extension)| SHOWN.contains(&extension)) && !UNSEEN.iter().any(|part| path.contains(part))
+}
+
+pub fn shows_on_screen(patch: &str) -> bool {
+    patch.lines().filter_map(|line| line.strip_prefix("diff --git ")?.rsplit_once(" b/")).any(|(_, path)| is_on_screen(path))
 }
 
 /// The newest local run for this PR, else the run in its description.
@@ -96,9 +145,17 @@ pub fn find(clone: &Path, number: u64, branch: &str, description: &str) -> Optio
     local_run(clone, number, branch).or_else(|| from_description(description))
 }
 
+pub fn can_capture(clone: &Path) -> bool {
+    clone.join(SKILL).exists()
+}
+
+pub fn is_captured_in(clone: &Path, picture: &Path) -> bool {
+    picture.starts_with(clone.join(RUNS))
+}
+
 /// Whether a run for this PR finished composing its screens after `start`.
 pub fn captured_since(clone: &Path, number: u64, start: SystemTime) -> bool {
-    let states = clone.join(".reviews").join(reviewer_run(number)).join("states.json");
+    let states = clone.join(RUNS).join(reviewer_run(number)).join("states.json");
     fs::metadata(states).and_then(|states| states.modified()).is_ok_and(|written| written >= start)
 }
 
@@ -108,7 +165,7 @@ fn reviewer_run(number: u64) -> String {
 }
 
 fn local_run(clone: &Path, number: u64, branch: &str) -> Option<Run> {
-    let reviews = clone.join(".reviews");
+    let reviews = clone.join(RUNS);
     // The skill names author runs after the branch's last segment.
     let mut names = vec![reviewer_run(number)];
     if let Some(last) = branch.rsplit('/').next().filter(|last| !last.is_empty()) {
@@ -120,7 +177,7 @@ fn local_run(clone: &Path, number: u64, branch: &str) -> Option<Run> {
         .filter_map(|dir| {
             let path = dir.join("states.json");
             let written = fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-            Some((written, parse_states(&fs::read(path).ok()?, &dir)?))
+            Some((written, parse_states(&fs::read(path).ok()?, &dir, written)?))
         })
         .max_by_key(|(written, _)| *written)
         .map(|(_, run)| run)
@@ -156,12 +213,14 @@ struct StateImage {
     src: String,
 }
 
-fn parse_states(json: &[u8], dir: &Path) -> Option<Run> {
+fn parse_states(json: &[u8], dir: &Path, written: SystemTime) -> Option<Run> {
     let states: States = serde_json::from_slice(json).ok()?;
     let picture = |image: Option<StateImage>| image.map(|image| Picture::File(dir.join(image.src)));
-    let shots = states.rows.into_iter().map(|row| {
+    let run = written.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
+    let shots = states.rows.into_iter().enumerate().map(|(i, row)| {
         let labelled = |label: &str, value: Option<String>| value.map(|value| format!("{label}{value}"));
         Shot {
+            id: format!("{run}-{i}"),
             num: row.num,
             screen: row.screen,
             state: match row.viewport.as_deref() {
@@ -177,15 +236,15 @@ fn parse_states(json: &[u8], dir: &Path) -> Option<Run> {
             after: picture(row.after),
         }
     });
-    Some(Run { source: Source::LocalRun, headline: states.headline, shots: shots.collect() })
+    Some(Run { source: Source::LocalRun, at: Some(written), headline: states.headline, shots: shots.collect() })
 }
 
 /// Reads the skill's block in a PR description. Older runs hold one board image per screen,
 /// newer ones a table row per state.
-pub fn from_description(description: &str) -> Option<Run> {
+fn from_description(description: &str) -> Option<Run> {
     let block = description.split_once(START)?.1;
     let block = block.split_once(END).map_or(block, |(block, _)| block);
-    let mut run = Run { source: Source::Description, headline: String::new(), shots: Vec::new() };
+    let mut run = Run { source: Source::Description, at: None, headline: String::new(), shots: Vec::new() };
     let mut screen = String::new();
     for line in block.lines().map(str::trim).filter(|line| !line.is_empty()) {
         if run.headline.is_empty() {
@@ -204,9 +263,7 @@ pub fn from_description(description: &str) -> Option<Run> {
 /// A board's alt text names its screen and what it shows: "Form: before and after".
 fn board(alt: &str, url: String) -> Shot {
     let (screen, shows) = alt.rsplit_once(": ").unwrap_or((alt, "board"));
-    let mut letters = shows.chars();
-    let state = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
-    Shot { screen: screen.into(), state, after: Some(Picture::Url(url)), ..Shot::default() }
+    Shot { id: url.clone(), screen: screen.into(), state: words::capitalized(shows), after: Some(Picture::Url(url)), ..Shot::default() }
 }
 
 fn table_row(line: &str, screen: &str) -> Option<Shot> {
@@ -219,14 +276,20 @@ fn table_row(line: &str, screen: &str) -> Option<Shot> {
         _ => ("", name),
     };
     let picture = |cell: &str| image(cell).map(|(_, url)| Picture::Url(url));
+    let (before, after) = (picture(before), picture(after));
+    let id = match after.as_ref().or(before.as_ref()) {
+        Some(Picture::Url(url)) => url.clone(),
+        _ => format!("{screen} › {state}"),
+    };
     Some(Shot {
+        id,
         num: num.into(),
         screen: screen.into(),
         state: state.into(),
         verdict: lines.next().and_then(Verdict::parse).unwrap_or_default(),
         notes: lines.map(str::to_owned).collect(),
-        before: picture(before),
-        after: picture(after),
+        before,
+        after,
     })
 }
 
@@ -265,11 +328,13 @@ mod tests {
         assert_eq!(run.headline, "Visual review, captured at abc.");
         assert_eq!(run.shots, [
             Shot {
+                id: format!("{ASSET}2"),
                 num: "V4".into(), screen: "Products › Quantity".into(), state: "Today | tomorrow".into(), verdict: Verdict::NotHandled,
                 notes: vec!["Blank grid".into()],
                 before: Some(Picture::Url(format!("{ASSET}1"))), after: Some(Picture::Url(format!("{ASSET}2"))),
             },
             Shot {
+                id: format!("{ASSET}3"),
                 num: "V5".into(), screen: "Products › Quantity".into(), state: "Dialog".into(), verdict: Verdict::Shown,
                 notes: vec!["To see it: Save.".into()],
                 before: None, after: Some(Picture::Url(format!("{ASSET}3"))),
@@ -285,6 +350,30 @@ mod tests {
     }
 
     #[test]
+    fn screens_are_older_than_a_later_commit() {
+        let at = |seconds| Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+        for (headline, taken, head, pushed, older) in [
+            ("captured at c9931e0", None, "c9931e0fffff", None, false),
+            ("captured at c9931e0", None, "abc4567fffff", None, true),
+            ("captured at c9931e0", at(1), "c9931e0fffff", at(2), false),
+            ("3 screens changed", at(1), "abc4567fffff", at(2), true),
+            ("3 screens changed", at(3), "abc4567fffff", at(2), false),
+            ("the defaced screens", None, "abc4567fffff", at(2), false),
+            ("captured at c9931e0", None, "", None, false),
+        ] {
+            let run = Run { source: Source::LocalRun, at: taken, headline: headline.into(), shots: vec![] };
+            assert_eq!(run.is_older_than(head, pushed), older, "{headline} {taken:?} {head} {pushed:?}");
+        }
+    }
+
+    #[test]
+    fn only_changes_that_show_ask_for_screens() {
+        for (path, shown) in [("src/Form.tsx", true), ("a/theme.css", true), ("src/Form.test.tsx", false), ("src/Form.stories.tsx", false), ("api/total.ts", false), ("README.md", false), ("Makefile", false)] {
+            assert_eq!(shows_on_screen(&format!("diff --git a/{path} b/{path}\n+x\n")), shown, "{path}");
+        }
+    }
+
+    #[test]
     fn descriptions_without_pictures_have_no_run() {
         for text in ["", "no block", &block("No state needs attention.")] {
             assert_eq!(from_description(text), None);
@@ -295,7 +384,7 @@ mod tests {
     fn a_local_run_wins_over_the_description() {
         let clone = std::env::temp_dir().join(format!("sift-visual-{}", std::process::id()));
         for (name, number, branch) in [("pr-7-visual", 7, "me/topic"), ("local-topic-visual", 8, "me/topic")] {
-            let dir = clone.join(".reviews").join(name);
+            let dir = clone.join(RUNS).join(name);
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("states.json"), r#"{"headline":"1 screen changed","rows":[{"num":"V1","screen":"Users","state":"Empty","viewport":"mobile","verdict":"needs-work","note":null,"toSee":"Open Users","before":null,"after":{"src":"raw/a.png"}}]}"#).unwrap();
             let run = find(&clone, number, branch, &block(&format!("![x]({ASSET}1)"))).unwrap();

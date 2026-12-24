@@ -1,36 +1,33 @@
 //! Notifications in macOS's Notification Center. Only the bundled app can post them.
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use rune::AppHandle;
 use rune_notify::{Notification, Permission};
 
-use crate::app::App;
-use crate::store::PrKey;
+use crate::pr::PrKey;
 
 const PR: &str = "pr";
 
-/// Asks for permission, keeps track of it, and opens the PR of a notification that is clicked.
-pub fn start(handle: AppHandle<App>) {
+/// Asks for permission and keeps `off` told whether it is denied. `clicked` gets the PR of each
+/// notification that is clicked.
+pub fn start(clicked: impl Fn(PrKey) + Send + Sync + 'static, off: impl Fn(bool) + Send + Sync + 'static) {
     if !rune_notify::available() {
         return;
     }
-    let clicked = handle.clone();
     rune_notify::on_click(move |click| {
         if let Some(key) = click.get(PR).and_then(PrKey::parse) {
-            clicked.update(move |app, _| app.open(key));
+            clicked(key);
             rune_notify::bring_to_front();
         }
     });
     rune_notify::request_permission(|_| {});
+    let off = Arc::new(off);
     // macOS does not say when the setting changes.
     thread::spawn(move || {
         loop {
-            let handle = handle.clone();
-            rune_notify::permission(move |permission| {
-                let off = permission == Permission::Denied;
-                handle.update(move |app, _| app.notifications_off = off);
-            });
+            let off = off.clone();
+            rune_notify::permission(move |permission| off(permission == Permission::Denied));
             thread::sleep(Duration::from_secs(5));
         }
     });

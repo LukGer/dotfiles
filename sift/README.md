@@ -26,28 +26,40 @@ Run `dot` before you delete that checkout: the app and OpenCode use its files.
 
 The home screen is a 50/50 split: the inbox on the left as single-line tabular rows and
 the selected PR's overview on the right. `↑`/`↓` (`j`/`k`) always navigate the inbox
-there; overview actions are direct hotkeys (`enter`, `p`, `r`, `i`, `t`, `2`, `3`, `o`).
+there; overview actions are direct hotkeys (`enter`, `p`, `r`, `i`, `v`, `t`, `1`, `2`, `3`, `o`).
 Entering review mode (or `Changes` / `Screens`) hides the inbox automatically for a
 focused full-width view, and `esc` returns to the 50/50 split. `?` lists every active
-key, all defined in `desktop/src/keys.rs`.
+key, all defined in `desktop/src/app/keys.rs`.
 
 `enter` takes the action shown in the footer, including from search. A single click
-previews a PR and a double click takes the same action as Enter. New commits
-offer a fresh review with the previous model first. A current review resumes
-at the first undecided finding or opens its summary. A newer reply opens on GitHub.
+previews a PR and a double click takes the same action as Enter. It starts a review
+that was asked for, also of new commits and then with the previous model. A current
+review resumes at what is left of it. On any other PR it shows the changes. It never
+leaves Sift: `o` opens GitHub.
+
+A review has two halves: an agent reads the code, and you look at the screens. When a
+PR changes the UI (`.tsx`, `.css` and the like) and its repository has a `visual-review`
+skill, starting a review also captures its screens, unless the PR has current ones. The
+review menu (`r`) can leave them out. The review is then one walk through the findings,
+the screens and the summary, and every step says what is left. `p` suggests approving
+only once all of it is done.
 
 - **Inbox**: sections `Reviews ready`, `Reviews running`, `Review requests`,
   `Conversations`, `Reviews on your PRs`, `Approved`, `Your PRs` and `Hidden`, with unread rows
-  prominent (blue dot, unread first) and read rows dimmed. `shift+↑`/`shift+↓` jump to the
+  prominent (blue dot, unread first) and read rows dimmed. A row you read keeps its place
+  until the next refresh. `shift+↑`/`shift+↓` jump to the
   previous/next unread PR, `h` (or the row's eye button) hides/unhides a PR to the bottom, `u` toggles unread-only, `/` finds a PR, and `J`/`K` scroll the
   overview.
-- **Review** (`1`) opens findings in a focused walkthrough. `space`/`a` keeps a
-  comment, `x` skips it, and `e` rewrites it. Keep and Skip stay on the
-  current finding. Use `←`/`→` to navigate. `⌘ Enter` saves a rewrite, keeps it
-  and advances to the next undecided finding or summary. Escape puts the
+- **Findings** (`1`) opens findings in a focused walkthrough. `space`/`a` keeps a
+  comment, `x` skips it, and `e` rewrites it, which `⌘ Enter` saves and keeps. Each
+  goes on to the next undecided finding, then to the screens that are left, then to
+  the summary. The same key again takes a decision back and stays. Use `←`/`→` to
+  navigate. Escape puts the
   draft aside until you reopen the same editor in this window. `u` undoes a
   decision, even from the summary. `v` toggles reasoning and `d` shows the change.
-  `p` opens submission at any point. The summary includes coverage gaps and
+  `p` opens submission from anywhere, also without an agent's review: comment, approve
+  or request changes, with a message, findings or both. Your own PRs only take comments.
+  Flags you add after submitting can follow with another `p`. The summary includes coverage gaps and
   previous findings when the reviewer supplied them. After submission, Sift
   returns to the inbox. Failed submissions keep the dialog and message open.
 - **Chat** (`t`) opens a conversation about the PR in Sift. Choose a model,
@@ -57,16 +69,20 @@ at the first undecided finding or opens its summary. A newer reply opens on GitH
 - **Changes** (`2`): one file at a time. `j`/`k` move by line, `J`/`K` by change,
   `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
 - **Screens** (`3`): the repository's `visual-review` captures, before and after.
-  `f` flags one. Runs come from the clone's `.reviews/`, else the PR description.
-  `r` runs the skill here with the selected review model and shows its latest
-  output. `x` cancels it. When the agent needs you, its question appears here and
-  `a` replies. The new screens load by themselves.
+  `b` flips between the two in place and `s` shows them side by side. `←`/`→` lead on.
+  `space` marks one as right and goes on, and `f` flags one. Sift remembers both until
+  the screens are captured again. Runs come from the clone's `.reviews/`, else the PR description.
+  `v` runs the skill here with the selected review model and shows its latest
+  output. `x` cancels it. When the agent needs you, the inbox and the overview say so,
+  its question appears here and `a` replies. The new screens load by themselves.
 
 Entering a PR marks it read, here and on GitHub. `m` switches that and
-`M` marks everything read. The inbox refreshes and alerts by the rules
+`M` marks everything read, which `⌘ Z` takes back for a few seconds before GitHub hears
+of it. The inbox refreshes and alerts by the rules
 below. What newly needs you arrives as a macOS
 notification with sound that opens the PR, or in the window's last line while you look
-at it or when notifications are off. So does a review you started when it is ready.
+at it or when notifications are off. So does a review when it is ready, which stays under
+`Reviews ready` until you open it, also when it finished while the window was closed.
 
 A flag joins the findings, in the review's `.findings` file. `c` has a read-only
 agent, in a worktree at the PR head, confirm or refute each new flag and find the
@@ -196,7 +212,7 @@ metadata and review.
    exact `pr-review` skill path; the review plugin finds the review from its
    session. When the newest review of this PR at the same head and model never
    finished and nothing runs it, the review resumes that session instead of
-   starting over; a running review holds a lock on its metadata. Native `subagent` calls run scoped passes through `sift-reviewer`.
+   starting over; a running review holds the lock file beside it. Native `subagent` calls run scoped passes through `sift-reviewer`.
    Each pass reads the packet's context section and only its assigned
    paths' diff, never the whole packet diff. Repository `local-review`
    rosters, exclusions and Deep triggers take precedence within
@@ -216,9 +232,9 @@ metadata and review.
    tiers. Specialists may only use the strong or middle model.
    `review/plugin.ts` adds `save_finding` and `finish_review`: candidates
    are validated and deduplicated before saving, and only the parent session
-   can write the final artifacts. Agent permissions deny edits, unlisted shell
-   commands, interactive questions and Jira writes; a plugin hook also blocks
-   file, git, GitHub and install writes for every session.
+   can write the final artifacts. The agents' own permissions allow everything: a
+   plugin hook blocks file, git, GitHub and install writes in the sessions of a
+   review and their subagents, and leaves every other session alone.
    Jira comes from the Atlassian MCP server. `install.sh` registers it if
    missing; authorise it once with `opencode mcp auth atlassian`. Missing access
    is recorded as a coverage gap. Points already discussed on GitHub are
@@ -240,9 +256,8 @@ metadata and review.
    loops. OpenCode enforces the two-stage dispatch limit. The six additional-read
    limit is an instruction to the verifier, not a hard token cap. Unavailable
    verification stays uncertain. Verdicts and model attribution remain in the
-   saved findings and evidence pane; disputed or uncertain findings start
-   unticked, and contradictory votes remain unticked even after escalation.
-   Older reviews without verification retain their previous selection behavior.
+   saved findings and evidence pane; a refuted
+   vote marks a finding as disputed even when another one confirms it.
 
 4. The findings file at `~/.local/share/sift/reviews/` (`SIFT_STORE`
    overrides) holds the TLDR and findings, each with a category (`bug`,
@@ -250,8 +265,9 @@ metadata and review.
    (`P0`–`P3`, where `P3` is a nitpick), plus the dropped candidates and
    coverage. `sift check <findings> [--head <sha>]` validates it, including
    each anchor against the file at `head`; `sift review` runs it again after
-   the agent and keeps an invalid file aside as `.findings.invalid`. A failed
-   run leaves no metadata behind.
+   the agent and keeps an invalid file aside as `.findings.invalid`. A review
+   that cannot start leaves nothing behind; one whose agent fails keeps its
+   metadata, so that the next run resumes it.
 5. Sift renders OpenCode's V2 JSON text and completed tool calls into
    the review's log and preserves provider failures. The progress plugin writes
    live specialist activity to `<review>.progress`, which Sift shows while the
@@ -267,7 +283,7 @@ OpenCode's `sift-visual` agent in your clone, on the clone's own `visual-review`
 skill, so pull the clone to get a newer one. It always runs in the skill's
 reviewer mode, which leaves your checkout alone. It never writes to GitHub.
 
-The run outlives the window. Its state is in `visual/` in the review store. An
+Runs take turns, because each starts the whole product. The run outlives the window. Its state is in `visual/` in the review store. An
 agent that needs you ends its turn with a question; `sift visual <owner/repo> <pr>
 --reply <text>` continues the same session. A failed or cancelled run waits for a
 reply too. It is done when the agent says so and `states.json` is new.
@@ -296,9 +312,19 @@ the PR:
 | File | Role |
 | --- | --- |
 | `../bin/sift` | opens the installed Sift; `sift review`, `sift visual`, `sift check` and `sift save` run its binary without a window |
-| `desktop/` | the app: a rune program with its own `cargo test` suite; `desktop/src/inbox/` decides which open PRs need you, how urgently, and whether you have read what changed; `post.rs` posts reviews, `verify.rs` checks flags, `pictures.rs` hosts screenshots, `check.rs` validates findings for the agents, the OpenCode plugin and `review`, `save.rs` saves ad-hoc reviews, `review.rs` runs a review (worktree, packet, agent launch, cleanup), `packet.rs` gathers its packet, `visual_run.rs` runs the `visual-review` skill, `opencode.rs` runs OpenCode and renders its events into the log; `desktop/tests/review.rs` runs whole reviews and visual reviews with stand-ins for `gh` and `opencode` |
+| `desktop/src/app/` | the window's state, a file per feature; `keys.rs` is the one table of what every key does |
+| `desktop/src/ui/` | how the window looks, a file per page |
+| `desktop/src/inbox/` | which open PRs need you, how urgently, and whether you have read what changed |
+| `desktop/src/store.rs` | the saved reviews: their files, metadata, findings and flags |
+| `desktop/src/review.rs`, `packet.rs` | runs a review (worktree, agent launch, cleanup) and gathers its packet |
+| `desktop/src/visual_run.rs`, `visual.rs` | runs the `visual-review` skill, and reads the screens it or a PR description shows |
+| `desktop/src/check.rs`, `verify.rs`, `save.rs`, `post.rs` | validates findings, has an agent check flags, saves ad-hoc reviews, and posts to GitHub |
+| `desktop/src/opencode.rs`, `github.rs`, `git.rs`, `process.rs` | the programs Sift runs |
+| `desktop/fixtures/` | made-up data for `cargo run -- --data demo` |
+| `desktop/tests/review.rs` | runs whole reviews and visual reviews with stand-ins for `gh` and `opencode` |
 | `review/lib.ts` | shared validation, verification budget and markdown helpers, tested with `node --test` |
 | `review/specialists/`, `review/verification.md` | generic specialist checklists and the bounded verification contract |
+| `review/session.ts` | finds the review an OpenCode session works on, for both plugins |
 | `review/plugin.ts` | validated review persistence and read-only guards for OpenCode |
 | `review/progress.ts` | the OpenCode plugin that records progress events in `<review>.progress` |
 | `review/agents/` | the OpenCode agents: `pr-review`, which a review launches, its specialist and verifier, the visual review and the PR chat |

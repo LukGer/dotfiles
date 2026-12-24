@@ -29,6 +29,11 @@ pub fn headline(comment: &str) -> String {
     format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words))
 }
 
+pub fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
+}
+
 /// Several requests that fail alike say so once.
 pub fn distinct_lines(text: &str) -> String {
     let mut lines: Vec<&str> = text.lines().collect();
@@ -42,6 +47,11 @@ pub fn count(number: usize) -> String {
     let first = digits.len() % 3;
     let groups = (first..digits.len()).step_by(3).map(|at| &digits[at..at + 3]);
     Some(&digits[..first]).filter(|start| !start.is_empty()).into_iter().chain(groups).collect::<Vec<_>>().join(",")
+}
+
+/// `1 finding`, `3 findings`.
+pub fn counted(number: usize, what: &str) -> String {
+    format!("{} {what}{}", count(number), if number == 1 { "" } else { "s" })
 }
 
 /// Each path's file name, with as many of its folders as it takes to tell it from the others.

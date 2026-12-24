@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CATEGORIES, SEVERITIES, VERDICTS } from "./lib.ts";
 
 // Findings are checked by the debug build that `cargo test` leaves behind.
 process.env.SIFT_BIN = join(import.meta.dirname, "../desktop/target/debug/sift");
@@ -25,31 +26,46 @@ async function server(t: any, { selection = undefined as string | false | undefi
   const tools = new Map<string, any>();
   const hooks = new Map<string, any>();
   const synthetic: { sessionID: string; text: string }[] = [];
-  let disposed = 0;
-  const registration = { dispose: async () => { disposed++; } };
+  const open = new Set<object>();
+  const registration = () => {
+    const held = { dispose: async () => { open.delete(held); } };
+    open.add(held);
+    return held;
+  };
   const plugin = (await import("./plugin.ts")).default;
   const cleanup = await plugin.setup({
     websearch: {
-      transform: async (f: any) => { f({ default: { get: () => selection, set: (value: any) => selection = value } }); return registration; },
+      transform: async (f: any) => { f({ default: { get: () => selection, set: (value: any) => selection = value } }); return registration(); },
     },
     tool: {
-      transform: async (f: any) => { f({ add: (tool: any) => tools.set(tool.name, tool) }); return registration; },
-      hook: async (name: string, f: any) => { hooks.set(name, f); return registration; },
+      transform: async (f: any) => { f({ add: (tool: any) => tools.set(tool.name, tool) }); return registration(); },
+      hook: async (name: string, f: any) => { hooks.set(name, f); return registration(); },
     },
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID] ?? {},
-      hook: async (name: string, f: any) => { hooks.set(name, f); return registration; },
+      hook: async (name: string, f: any) => { hooks.set(name, f); return registration(); },
       synthetic: async (message: { sessionID: string; text: string }) => { synthetic.push(message); },
     },
   });
   return {
     out, tools, synthetic, cleanup,
     selection: () => selection,
-    disposed: () => disposed,
+    open: () => open.size,
     before: (event: any) => hooks.get("execute.before")({ sessionID: SESSION, ...event }),
     idle: (event: any) => hooks.get("experimental.idle")({ sessionID: SESSION, background: [], ...event }),
   };
 }
+
+test("the words for findings are the ones that sift check and the reviewer know", async (t) => {
+  const s = await server(t);
+  const save = (input: any) => s.tools.get("save_finding").execute({ ...finding, ...input }, orchestrator);
+  const verification = [{ model: "m", verdict: "unknown", reason: "r" }];
+  for (const [input, words] of [[{ category: "unknown" }, CATEGORIES], [{ severity: "unknown" }, SEVERITIES], [{ verification }, VERDICTS]] as const) {
+    await assert.rejects(save(input), (error: Error) => error.message.endsWith(` ${words.join(", ")}`));
+  }
+  const reviewer = readFileSync(join(import.meta.dirname, "agents/sift-reviewer.md"), "utf8");
+  for (const words of [CATEGORIES, SEVERITIES]) assert.ok(reviewer.includes(`(${words.join("/")})`));
+});
 
 const orchestrator = { sessionID: SESSION, agent: "pr-review", signal: new AbortController().signal };
 const finding = { file: "a.ts", line: 2, anchor: "bad()", category: "bug", severity: "P1", title: "Crash", comment: "Handle the missing value." };
@@ -59,8 +75,9 @@ for (const configured of [undefined, false, "tavily", "random"]) {
   test(`web search needs no provider form (configured: ${configured})`, async (t) => {
     const s = await server(t, { selection: configured });
     assert.equal(s.selection(), configured ?? "random", "Web Search would ask for a provider in a headless review");
+    assert.notEqual(s.open(), 0);
     await s.cleanup();
-    assert.equal(s.disposed(), 4, "every registration is disposed");
+    assert.equal(s.open(), 0, "every registration is disposed");
   });
 }
 
@@ -94,6 +111,27 @@ test("specialist and verification passes keep to the review's models and budget"
   await pass({ agent: "sift-verifier", model: "openai/gpt-6.2-sol#high" });
   await assert.rejects(pass({ agent: "sift-verifier", model: "openai/gpt-6.2-sol#high" }), /already|once/);
 });
+
+test("a run that continues a review follows its new metadata", async (t) => {
+  const s = await server(t);
+  const pass = () => s.before({ tool: "subagent", input: { agent: "sift-reviewer", model: META.middle_model } });
+  await pass();
+  writeFileSync(`${s.out}.json`, JSON.stringify({ ...META, mode: "single" }));
+  await assert.rejects(pass(), /one pass/);
+  writeFileSync(`${s.out}.json`, JSON.stringify({ ...META, verification_model: "acme/small" }));
+  await s.before({ tool: "subagent", input: { agent: "sift-verifier", model: "acme/small" } });
+});
+
+for (const session of ["ses_child", "ses_grandchild"]) {
+  test(`${session} is asked about again when a lookup failed`, async (t) => {
+    const sessions: Record<string, any> = { ses_grandchild: { parentID: "ses_child" }, get ses_child() { throw new Error("service busy"); } };
+    const s = await server(t, { sessions });
+    const edit = () => s.before({ tool: "edit", input: { path: "a" }, sessionID: session });
+    await edit();
+    Object.defineProperty(sessions, "ses_child", { value: { parentID: SESSION } });
+    await assert.rejects(edit(), /read-only/);
+  });
+}
 
 const writes = [["edit", { path: "a" }], ["shell", { command: "git commit -am x" }], ["subagent", { agent: "general" }]] as const;
 for (const [session, guarded] of [[SESSION, true], ["ses_child", true], ["ses_grandchild", true], ["ses_mine", false], ["ses_siftunknown", false]] as const) {

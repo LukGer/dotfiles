@@ -3,8 +3,8 @@ use rune::{El, Tx, col, el, text};
 use rune_kit::diff::{Annotation, DiffState, DiffView, Side};
 use rune_kit::{Kit, Spinner};
 
-use super::{WRONG, composer, message, panes, pressable, search_box, theme};
-use crate::app::{App, DRAFT, Loading, OpenPr, Target};
+use super::{composer, message, panes, pressable, search_box, theme};
+use crate::app::{App, Loading, OpenPr, Target, element};
 use crate::words::count;
 
 pub fn view(app: &App, open: &OpenPr, k: &Kit) -> El {
@@ -30,7 +30,7 @@ fn files(app: &App, open: &OpenPr, k: &Kit) -> El {
         let chosen = open.file == i;
         let color = if chosen || !open.seen.contains(&i) { k.c.text_base } else { k.c.text_faint };
         let mut line = pressable(k)
-            .key(format!("file-{i}"))
+            .key(element::file(i))
             .role("button")
             .label(path.to_owned())
             .w_full()
@@ -59,12 +59,11 @@ fn code(app: &App, k: &Kit) -> El {
     col().key("code").child(diff)
 }
 
-/// Under a line: the flag being written, or a finding's title that leads to it.
 fn note(app: &App, id: &str, k: &Kit) -> El {
     let Some(open) = &app.pr else { return el() };
     let frame = col().w_full().max_w(720.0).px(16.0).py(6.0);
-    if id == DRAFT {
-        return open.draft.as_ref().map_or_else(el, |draft| frame.child(composer(draft, "Flag these lines", WRONG, "Flag", k)));
+    if id == element::DRAFT {
+        return open.draft.as_ref().map_or_else(el, |draft| frame.child(composer(app, draft, k)));
     }
     let found = id.parse::<usize>().ok().and_then(|row| Some((row, open.findings.findings.get(open.finding_at(row)?)?)));
     let Some((row, finding)) = found else { return el() };

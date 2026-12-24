@@ -1,24 +1,20 @@
 //! What the inbox reads from GitHub, through the `gh` CLI.
 use std::collections::{HashMap, HashSet};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::thread;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde_json::Value;
 
-use super::rows::{Notification, key};
+use super::rows::Notification;
 use super::{Actor, Check, Comment, Pr, Review, ReviewRequest, Thread};
+use crate::pr::PrKey;
+use crate::process::run_verbose;
 
-/// Runs `gh` with its arguments and returns its standard output.
 pub type Gh<'a> = dyn Fn(&[&str]) -> Result<Vec<u8>, String> + Send + Sync + 'a;
 
-/// The real `gh`.
 pub fn run_gh(args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new("gh").args(args).stdin(Stdio::null()).output().map_err(|e| format!("gh: {e}"))?;
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    Err(format!("gh {}: {}", args[0], String::from_utf8_lossy(&output.stderr).trim()))
+    run_verbose(Command::new("gh").args(args), "").map_err(|said| format!("gh {}: {said}", args[0]))
 }
 
 /// Everything the inbox reads from GitHub in one refresh.
@@ -54,10 +50,10 @@ pub fn fetch(gh: &Gh<'_>) -> Result<Snapshot, String> {
         return Err(errors.join("\n"));
     }
     let (requested, involved, threads) = (requested?, involved?, threads?);
-    let mut snapshot = Snapshot { viewer: requested.viewer, requested: requested.prs.iter().map(key).collect(), threads, ..Snapshot::default() };
+    let mut snapshot = Snapshot { viewer: requested.viewer, requested: requested.prs.iter().map(|pr| pr.key().id()).collect(), threads, ..Snapshot::default() };
     let mut seen = HashSet::new();
     for pr in requested.prs.into_iter().chain(involved.prs) {
-        if seen.insert(key(&pr)) {
+        if seen.insert(pr.key()) {
             snapshot.prs.push(pr);
         }
     }
@@ -84,7 +80,6 @@ pub fn notifications_tag(gh: &Gh<'_>, known: &str) -> Result<String, String> {
         .ok_or_else(|| "notifications came back without an ETag".into())
 }
 
-/// Marks a notification thread read on GitHub.
 pub fn read_on_github(gh: &Gh<'_>, thread_id: &str) -> Result<(), String> {
     gh(&["api", "-X", "PATCH", &format!("notifications/threads/{thread_id}")]).map(drop)
 }
@@ -97,7 +92,6 @@ struct SearchPage {
     done: bool,
 }
 
-/// Follows a PR search through all its pages.
 fn search_all(gh: &Gh<'_>, search: &str) -> Result<SearchPage, String> {
     let (query, q) = (format!("query={PR_QUERY}"), format!("q={search}"));
     let mut all = SearchPage::default();
@@ -225,7 +219,7 @@ fn pr(node: &Value) -> Pr {
 }
 
 /// Reads `gh api --paginate notifications`, one JSON array per page, into the threads of pull
-/// requests keyed by `key`.
+/// requests keyed by `PrKey::id`.
 fn decode_notifications(data: &[u8]) -> Result<HashMap<String, Notification>, String> {
     let mut threads = HashMap::new();
     for page in serde_json::Deserializer::from_slice(data).into_iter::<Vec<Value>>() {
@@ -234,8 +228,8 @@ fn decode_notifications(data: &[u8]) -> Result<HashMap<String, Notification>, St
             let Some((_, number)) = subject["url"].as_str().and_then(|url| url.rsplit_once("/pulls/")) else { continue };
             let digits: String = number.chars().take_while(char::is_ascii_digit).collect();
             let (Ok(number), "PullRequest") = (digits.parse::<u64>(), subject["type"].as_str().unwrap_or_default()) else { continue };
-            let pr = Pr { repo: text(&thread["repository"], "full_name"), number, ..Pr::default() };
-            threads.insert(key(&pr), Notification { thread_id: text(&thread, "id"), reason: text(&thread, "reason"), last_read_at: time(&thread, "last_read_at") });
+            let key = PrKey::new(text(&thread["repository"], "full_name"), number);
+            threads.insert(key.id(), Notification { thread_id: text(&thread, "id"), reason: text(&thread, "reason"), last_read_at: time(&thread, "last_read_at") });
         }
     }
     Ok(threads)

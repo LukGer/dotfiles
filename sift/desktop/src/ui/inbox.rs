@@ -3,10 +3,10 @@ use chrono::Utc;
 use rune::{Align, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, Spinner};
 
-use super::{BAR, TRAFFIC_LIGHTS, act_here, check, chosen_fill, icons, key_cap, label, scroller, search_box};
-use crate::app::{App, Group, Item, Loading, row_key};
+use super::{BAR, TRAFFIC_LIGHTS, act_here, check, chosen_fill, heading, icons, key_cap, label, scroller, search_box};
+use crate::app::{App, Group, Item, Loading, element};
 use crate::inbox::{SignalTone, age};
-use crate::keys::Action;
+use crate::app::keys::{self, Action, key_of};
 use crate::words::{self, count};
 
 pub fn view(app: &App, k: &Kit) -> El {
@@ -24,7 +24,7 @@ pub fn view(app: &App, k: &Kit) -> El {
         .child(text("Inbox").font(k.ty.ui_medium).color(k.c.text_base))
         .child(el().grow(1.0));
     if unread > 0 || app.unread_only {
-        head = head.child(unread_toggle(unread, app.unread_only, k));
+        head = head.child(unread_toggle(app, unread, k));
     }
     if app.inbox_loading == Loading::Busy {
         head = head.child(Spinner::new().size(12.0).build(k));
@@ -49,7 +49,8 @@ pub fn view(app: &App, k: &Kit) -> El {
     col().key("inbox").h_full().min_h(0.0).child(head).children(search).child(scroller("inbox-list", k, list)).children(notifications_off(app, k))
 }
 
-fn unread_toggle(unread: usize, active: bool, k: &Kit) -> El {
+fn unread_toggle(app: &App, unread: usize, k: &Kit) -> El {
+    let active = app.unread_only;
     let text_color = if active { k.c.info.fg } else { k.c.text_muted };
     let label = if unread > 0 { format!("Unread {}", count(unread)) } else { "Unread".into() };
     let dot = el().size(6.0, 6.0).radius(3.0).fill(if active || unread > 0 { k.c.info.icon } else { k.c.border_strong });
@@ -67,7 +68,7 @@ fn unread_toggle(unread: usize, active: bool, k: &Kit) -> El {
         .no_window_drag()
         .child(dot)
         .child(text(label).font(k.ty.small_medium.features("'tnum' 1")).color(text_color))
-        .child(key_cap("u", k))
+        .children(key_of(app, Action::UnreadOnly).map(|key| key_cap(key, k)))
         .on_press(|app: &mut App, tx: &mut Tx| app.run(Action::UnreadOnly, tx));
     if active {
         pill.fill(k.c.info.icon.alpha(0.14)).border(1.0, k.c.info.icon.alpha(0.35))
@@ -77,8 +78,7 @@ fn unread_toggle(unread: usize, active: bool, k: &Kit) -> El {
 }
 
 fn section_header(group: Group, items: &[Item], k: &Kit) -> El {
-    let unread = items.iter().filter(|item| item.unread).count();
-    let heading_style = TextStyle { size: 11.0, line_height: 14.0, tracking: 0.6, ..k.ty.small_medium };
+    let unread = items.iter().filter(|item| item.row.unread).count();
     let summary = if unread > 0 && !group.is_active_review() {
         text(format!("{} unread", count(unread))).font(k.ty.small.features("'tnum' 1")).color(k.c.info.fg)
     } else {
@@ -92,7 +92,7 @@ fn section_header(group: Group, items: &[Item], k: &Kit) -> El {
         .pt(14.0)
         .pb(4.0)
         .center_y()
-        .child(text(group.title().to_uppercase()).font(heading_style).color(k.c.text_faint).grow(1.0).min_w(0.0).truncate())
+        .child(heading(group.title(), k).grow(1.0).min_w(0.0).truncate())
         .child(summary)
 }
 
@@ -117,15 +117,14 @@ fn notifications_off(app: &App, k: &Kit) -> Option<El> {
     Some(row().w_full().pl(24.0).pr(10.0).py(8.0).center_y().child(label("Notifications are off", k).grow(1.0)).children(turn_on))
 }
 
-/// One crisp tabular line per PR: status dot, `#number`, `who · signal`, age, title, optional review badge, and quick hide/unhide button.
 fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El {
     let key = item.key.clone();
     let hover_key = item.key.clone();
-    let active = item.unread || group.is_active_review();
+    let active = item.row.unread || group.is_active_review();
     let glyph = match group {
         Group::Reviewing => row().size(12.0, 12.0).center().child(Spinner::new().size(11.0).build(k)),
-        Group::Ready => row().size(12.0, 12.0).center().child(check(k.c.success.icon, k)),
-        _ if item.unread => row().size(12.0, 12.0).center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.info.icon)),
+        Group::Ready => row().size(12.0, 12.0).center().child(check(k.c.success.icon)),
+        _ if item.row.unread => row().size(12.0, 12.0).center().child(el().size(6.0, 6.0).radius(3.0).fill(k.c.info.icon)),
         _ => el().size(12.0, 12.0),
     };
 
@@ -137,7 +136,7 @@ fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El
         .truncate();
 
     let signal_color = if active {
-        match item.tone {
+        match item.row.tone() {
             SignalTone::Danger => k.c.danger.fg,
             SignalTone::Warning => k.c.warning.fg,
             SignalTone::Success => k.c.success.fg,
@@ -148,9 +147,9 @@ fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El
     } else {
         k.c.text_faint
     };
-    let signal = text(item.label.clone()).font(if active { k.ty.small_medium } else { k.ty.small }).color(signal_color).w(144.0).truncate();
+    let signal = text(item.row.signal_label()).font(if active { k.ty.small_medium } else { k.ty.small }).color(signal_color).w(144.0).truncate();
 
-    let age_str = item.at.map(|at| age(at, Utc::now())).unwrap_or_default();
+    let age_str = item.row.headline().and_then(|signal| signal.at).map(|at| age(at, Utc::now())).unwrap_or_default();
     let age_el = text(age_str)
         .font(k.ty.small.features("'tnum' 1"))
         .color(if chosen { k.c.text_muted } else { k.c.text_faint })
@@ -159,16 +158,18 @@ fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El
 
     let title_color = if active || chosen {
         k.c.text_base
-    } else if item.hidden || item.covered || item.bot {
+    } else if item.row.hidden || item.row.is_covered() || item.row.is_bot() {
         k.c.text_faint
     } else {
         k.c.text_muted
     };
     let title_font = if active { k.ty.ui_medium } else { k.ty.ui };
-    let title = text(item.title.clone()).font(title_font).color(title_color).truncate().grow(1.0).min_w(0.0);
+    let title = text(item.row.pr.title.clone()).font(title_font).color(title_color).truncate().grow(1.0).min_w(0.0);
 
     let badge = item.review_note.as_ref().map(|note| {
-        let fg = if group == Group::Ready {
+        let fg = if item.asks {
+            k.c.warning.fg
+        } else if group == Group::Ready {
             k.c.success.fg
         } else if group == Group::Reviewing {
             k.c.text_muted
@@ -186,14 +187,14 @@ fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El
 
     let hide_btn = (chosen || hovered).then(|| {
         let btn_key = item.key.clone();
-        let hide = !item.hidden;
+        let hide = !item.row.hidden;
         let label_text = if hide { "Hide PR" } else { "Unhide PR" };
         let glyph = if hide { &icons::EYE_OFF } else { &icons::EYE };
         row()
-            .key(format!("hide-{}", row_key(&item.key)))
+            .key(format!("hide-{}", element::row(&item.key)))
             .role("button")
             .label(label_text)
-            .help(if hide { "Move to Hidden (h)" } else { "Restore to inbox (h)" })
+            .help(format!("{} ({})", if hide { "Move to Hidden" } else { "Restore to inbox" }, keys::HIDE[0]))
             .size(24.0, 24.0)
             .center()
             .radius(k.radius.sm)
@@ -207,9 +208,9 @@ fn pr_row(group: Group, item: &Item, chosen: bool, hovered: bool, k: &Kit) -> El
     });
 
     let line = row()
-        .key(row_key(&item.key))
+        .key(element::row(&item.key))
         .role("button")
-        .label(format!("{} {}", item.key.short(), item.title))
+        .label(format!("{} {}", item.key.short(), item.row.pr.title))
         .w_full()
         .h(32.0)
         .pl(6.0)

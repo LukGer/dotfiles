@@ -4,7 +4,7 @@ use rune_kit::{Dialog, Kit};
 
 use super::{key_cap, label};
 use crate::app::App;
-use crate::keys::{self, Action, Binding};
+use crate::app::keys::{self, Action, Binding};
 
 pub fn view(app: &App, k: &Kit, layer: &mut Vec<El>) {
     let here = keys::page(app).into_iter();
@@ -19,7 +19,6 @@ pub fn view(app: &App, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("key-sheet", "Keys").open(true).width(720.0).fit().on_close(|app: &mut App| app.key_sheet = false).child(body).build(k, layer);
 }
 
-/// What each key does on the left, its keys on the right.
 fn group(title: &'static str, bindings: Vec<Binding>, k: &Kit) -> El {
     let lines = bindings.into_iter().map(|binding| {
         let mut keys = row().gap(6.0).center_y();

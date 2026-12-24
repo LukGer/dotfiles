@@ -8,12 +8,13 @@
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
-const CATEGORIES: [&str; 6] = ["bug", "security", "risk", "quality", "design", "completeness"];
+use crate::git;
+
+pub const CATEGORIES: [&str; 6] = ["bug", "security", "risk", "quality", "design", "completeness"];
 const SEVERITIES: [&str; 4] = ["P0", "P1", "P2", "P3"];
 const REQUIRED: [&str; 7] = ["file", "line", "anchor", "category", "severity", "title", "comment"];
-const VERDICTS: [&str; 3] = ["confirmed", "refuted", "uncertain"];
+pub const VERDICTS: [&str; 3] = ["confirmed", "refuted", "uncertain"];
 
 pub fn main(args: &[String]) -> i32 {
     let (file, head) = match args {
@@ -76,7 +77,7 @@ fn problems(data: &Value, head: Option<&str>, cwd: &Path) -> Vec<String> {
         if let Some(votes) = finding.get("verification") {
             let vote = |v: &Value| VERDICTS.contains(&v["verdict"].as_str().unwrap_or_default()) && text(&v["model"]).is_some() && text(&v["reason"]).is_some();
             if !votes.as_array().is_some_and(|votes| (1..=2).contains(&votes.len()) && votes.iter().all(vote)) {
-                found.push(format!("finding {n}: verification needs one or two model verdicts with reasons"));
+                found.push(format!("finding {n}: verification needs one or two model verdicts with reasons, each one of {}", VERDICTS.join(", ")));
             }
         }
         let start = &finding["start_line"];
@@ -86,7 +87,7 @@ fn problems(data: &Value, head: Option<&str>, cwd: &Path) -> Vec<String> {
         if let (Some(head), Some(file), Some(line), Some(anchor)) = (head, text(&finding["file"]), line, text(&finding["anchor"])) {
             let pointer = format!("{file}:{line}");
             let short = &head[..head.len().min(7)];
-            match line_at(head, file, line, cwd) {
+            match u32::try_from(line).ok().and_then(|line| git::line_at(cwd, head, file, line)) {
                 None => found.push(format!("finding {n}: {pointer} does not exist at {short}")),
                 Some(actual) if actual.trim() != anchor.trim() => found.push(format!("finding {n}: anchor does not match {pointer} at {short}: '{}'", actual.trim())),
                 Some(_) => {}
@@ -96,16 +97,11 @@ fn problems(data: &Value, head: Option<&str>, cwd: &Path) -> Vec<String> {
     found
 }
 
-fn line_at(head: &str, path: &str, line: i64, cwd: &Path) -> Option<String> {
-    let shown = Command::new("git").current_dir(cwd).args(["show", &format!("{head}:{path}")]).output().ok().filter(|shown| shown.status.success())?;
-    let index = usize::try_from(line).ok()?.checked_sub(1)?;
-    String::from_utf8_lossy(&shown.stdout).lines().nth(index).map(str::to_owned)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::Scratch;
+    use crate::git::tests::Repo;
+    use crate::process::Scratch;
     use serde_json::json;
 
     fn valid() -> Value {
@@ -173,20 +169,10 @@ mod tests {
         assert_eq!(main(&[]), 2);
     }
 
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let output = Command::new("git").current_dir(dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
-    }
-
     #[test]
     fn anchors_are_checked_against_head() {
-        let repo = Scratch::new("check").unwrap();
-        git(&repo.0, &["init", "-q"]);
-        fs::write(repo.0.join("a.txt"), "first\nsecond\n").unwrap();
-        git(&repo.0, &["add", "."]);
-        git(&repo.0, &["commit", "-qm", "x"]);
-        let head = git(&repo.0, &["rev-parse", "HEAD"]);
+        let repo = Repo::new();
+        let head = repo.commit(&[("a.txt", b"first\nsecond\n")], "x");
         let cases = [
             (valid(), ""),
             (with(json!({"anchor": "  second  "})), ""),
@@ -197,7 +183,7 @@ mod tests {
         ];
         for (finding, expected) in cases {
             let expected: Vec<String> = [expected].into_iter().filter(|e| !e.is_empty()).map(|e| format!("finding 1: {}", e.replace("{head}", &head[..7]))).collect();
-            assert_eq!(problems(&review(vec![finding.clone()]), Some(&head), &repo.0), expected, "{finding}");
+            assert_eq!(problems(&review(vec![finding.clone()]), Some(&head), repo.dir()), expected, "{finding}");
         }
     }
 }

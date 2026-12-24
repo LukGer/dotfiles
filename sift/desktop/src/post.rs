@@ -3,68 +3,147 @@
 //! comments on its whole file, or folds into the review body when its file is not in the diff.
 //! Findings you already posted are skipped.
 use std::collections::BTreeMap;
-use std::fs;
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::commands::{Post, Posted, Submission};
-use crate::pictures;
+use crate::github::{self, gh};
+use crate::pr::PrKey;
+use crate::process::run_verbose;
+use crate::store::{Attached, Finding, Findings, Saved};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Submission {
+    #[default]
+    Pending,
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+impl Submission {
+    pub fn label(self) -> &'static str {
+        match self {
+            Submission::Pending => "Pending",
+            Submission::Comment => "Comment",
+            Submission::Approve => "Approve",
+            Submission::RequestChanges => "Request changes",
+        }
+    }
+
+    /// What GitHub calls it. A pending review is not submitted yet.
+    pub fn event(self) -> Option<&'static str> {
+        match self {
+            Submission::Pending => None,
+            Submission::Comment => Some("COMMENT"),
+            Submission::Approve => Some("APPROVE"),
+            Submission::RequestChanges => Some("REQUEST_CHANGES"),
+        }
+    }
+
+    pub fn done(self) -> &'static str {
+        match self {
+            Submission::Pending => "Saved",
+            Submission::Comment => "Commented",
+            Submission::Approve => "Approved",
+            Submission::RequestChanges => "Requested changes",
+        }
+    }
+
+    /// Whether GitHub takes it with this many comments and this message.
+    pub fn is_complete(self, comments: usize, message: &str) -> bool {
+        match self {
+            Submission::Pending => comments > 0,
+            Submission::Comment => comments > 0 || !message.trim().is_empty(),
+            Submission::Approve => true,
+            Submission::RequestChanges => !message.trim().is_empty(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Post {
+    pub key: PrKey,
+    /// The review with findings to post, and their positions in it. Without, only the submission
+    /// goes to GitHub.
+    pub comments: Option<(Saved, Vec<usize>)>,
+    pub head: String,
+    /// The pending review that an earlier try left behind.
+    pub retry: Option<String>,
+    pub submission: Submission,
+    pub message: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Posted {
+    pub submitted: bool,
+    /// The pending review that is left when something failed.
+    pub retry: Option<String>,
+    pub message: String,
+    /// Positions in the review's findings.
+    pub posted: Vec<usize>,
+    /// Those that were on GitHub already.
+    pub skipped: Vec<usize>,
+}
+
+pub fn post(post: &Post) -> Result<Posted, String> {
+    if post.head.is_empty() {
+        return Err("Refresh the inbox to verify the PR commit before posting.".into());
+    }
+    match &post.comments {
+        Some((saved, picks)) => post_comments(&Gh, post, saved, picks),
+        None => submit_bare(post),
+    }
+}
+
+fn submit_bare(post: &Post) -> Result<Posted, String> {
+    if github::pull(&post.key)?.head != post.head {
+        return Err("New commits arrived. Refresh before submitting.".into());
+    }
+    let event = post.submission.event().ok_or("There are no comments to save.")?;
+    gh(&["api", &format!("repos/{}/pulls/{}/reviews", post.key.repo, post.key.number), "-f", &format!("event={event}"),
+        "-f", &format!("commit_id={}", post.head), "-f", &format!("body={}", post.message)])?;
+    Ok(Posted { submitted: true, ..Posted::default() })
+}
 
 const AI_SUFFIX: &str = "(added by AI)";
 const TRANSIENT: &str = "Something went wrong while executing your query";
 
-/// What posting needs from GitHub.
-pub trait Github {
+trait Github {
     /// The reply to a GraphQL request, or what `gh` said when it failed.
     fn graphql(&self, payload: &Value) -> Result<Value, String>;
     /// Each changed file of the PR with its patch.
     fn files(&self, repo: &str, number: u64) -> Result<Vec<(String, String)>, String>;
     /// Hosts a local picture and returns its URL.
-    fn upload(&self, repo: &str, file: &str, name: &str) -> Result<String, String>;
-    /// Waits before asking again after a transient failure.
+    fn upload(&self, repo: &str, file: &Path, name: &str) -> Result<String, String>;
     fn wait(&self) {}
 }
 
-/// GitHub through `gh`.
-pub struct Gh;
+struct Gh;
 
 impl Github for Gh {
     fn graphql(&self, payload: &Value) -> Result<Value, String> {
-        serde_json::from_slice(&gh(&["api", "graphql", "--input", "-"], &payload.to_string())?).map_err(|e| e.to_string())
+        let reply = run_verbose(Command::new("gh").args(["api", "graphql", "--input", "-"]), &payload.to_string())?;
+        serde_json::from_slice(&reply).map_err(|e| e.to_string())
     }
 
     fn files(&self, repo: &str, number: u64) -> Result<Vec<(String, String)>, String> {
-        let out = gh(&["api", "--paginate", &format!("repos/{repo}/pulls/{number}/files"), "--jq", ".[] | {filename, patch}"], "")?;
+        let out = gh(&["api", "--paginate", &format!("repos/{repo}/pulls/{number}/files"), "--jq", ".[] | {filename, patch}"])?;
         String::from_utf8_lossy(&out).lines().map(|line| {
             let file: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
             Ok((text(&file, "filename"), text(&file, "patch")))
         }).collect()
     }
 
-    fn upload(&self, repo: &str, file: &str, name: &str) -> Result<String, String> {
-        pictures::upload(repo, file, name)
+    fn upload(&self, repo: &str, file: &Path, name: &str) -> Result<String, String> {
+        github::upload(repo, file, name)
     }
 
     fn wait(&self) {
         std::thread::sleep(Duration::from_secs(1));
     }
-}
-
-/// Runs `gh`, failing with everything it said, which GitHub's transient errors are told by.
-fn gh(args: &[&str], input: &str) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("gh").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("gh: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("gh has no stdin")?;
-    let input = input.to_owned();
-    let writer = std::thread::spawn(move || std::io::Write::write_all(&mut stdin, input.as_bytes()));
-    let output = child.wait_with_output().map_err(|e| format!("gh: {e}"))?;
-    let _ = writer.join();
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    let said = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
-    Err(String::from_utf8_lossy(said).trim().to_owned())
 }
 
 const PR_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -108,7 +187,7 @@ fn graphql(github: &dyn Github, query: &str, variables: Value) -> Result<Value, 
 }
 
 /// Lines of one file's patch on the new side, numbered, each with the hunk it is in.
-type Patch = BTreeMap<i64, (usize, String)>;
+type Patch = BTreeMap<u32, (usize, String)>;
 
 fn parse_patch(patch: &str) -> Patch {
     let mut lines = Patch::new();
@@ -125,7 +204,7 @@ fn parse_patch(patch: &str) -> Patch {
 }
 
 /// Where a hunk header `@@ -1,3 +4,5 @@` starts on the new side.
-fn hunk_start(line: &str) -> Option<i64> {
+fn hunk_start(line: &str) -> Option<u32> {
     let old = line.strip_prefix("@@ -")?;
     let (old, new) = old.split_once(" +")?;
     let (from, length) = old.split_once(',').unwrap_or((old, "0"));
@@ -145,25 +224,26 @@ enum Kind {
 #[derive(Clone, Debug, PartialEq)]
 struct Placement {
     kind: Kind,
-    start_line: Option<i64>,
-    line: i64,
+    start_line: Option<u32>,
+    line: u32,
     note: String,
 }
 
-fn place(finding: &Value, diff: &BTreeMap<String, Patch>) -> Placement {
-    let mut line = finding["line"].as_i64().unwrap_or_default();
+fn place(finding: &Finding, diff: &BTreeMap<String, Patch>) -> Placement {
+    let mut line = finding.line;
     let at = |kind, start_line, line, note: &str| Placement { kind, start_line, line, note: note.into() };
-    let Some(lines) = diff.get(finding["file"].as_str().unwrap_or_default()) else { return at(Kind::Body, None, line, "file not in diff") };
-    let anchor = finding["anchor"].as_str().unwrap_or_default().trim();
-    let (mut note, mut shift) = (String::new(), 0);
+    let Some(lines) = diff.get(&finding.file) else { return at(Kind::Body, None, line, "file not in diff") };
+    let anchor = finding.anchor.trim();
+    let mut note = String::new();
     if lines.get(&line).is_none_or(|(_, text)| !anchor.is_empty() && text.trim() != anchor) {
-        let hits: Vec<i64> = lines.iter().filter(|(_, (_, text))| !anchor.is_empty() && text.trim() == anchor).map(|(n, _)| *n).collect();
+        let hits: Vec<u32> = lines.iter().filter(|(_, (_, text))| !anchor.is_empty() && text.trim() == anchor).map(|(n, _)| *n).collect();
         let [hit] = hits[..] else {
             return at(Kind::File, None, line, if anchor.is_empty() { "line not in diff" } else { "line does not match the diff" });
         };
-        (note, shift, line) = (format!("line corrected {line} -> {hit}"), hit - line, hit);
+        (note, line) = (format!("line corrected {line} -> {hit}"), hit);
     }
-    let Some(start) = finding["start_line"].as_i64().map(|start| start + shift).filter(|start| *start < line) else { return at(Kind::Line, None, line, &note) };
+    let start = finding.start_line.and_then(|start| (start + line).checked_sub(finding.line)).filter(|start| *start < line);
+    let Some(start) = start else { return at(Kind::Line, None, line, &note) };
     if lines.get(&start).map(|(hunk, _)| hunk) == lines.get(&line).map(|(hunk, _)| hunk) {
         return at(Kind::Line, Some(start), line, &note);
     }
@@ -183,37 +263,36 @@ fn emoji(category: &str) -> &'static str {
     }
 }
 
-fn is_flag(finding: &Value) -> bool {
-    finding["flag"].as_str().is_some_and(|flag| !flag.is_empty())
-}
-
-fn pictures_of(finding: &Value) -> &[Value] {
-    finding["pictures"].as_array().map_or(&[], Vec::as_slice)
-}
-
 /// What a finding says on GitHub: a reader's flag in their own words, the agent's marked as its.
-fn comment_text(finding: &Value) -> String {
-    let comment = text(finding, "comment");
-    if is_flag(finding) {
-        return [comment, pictures::markdown(pictures_of(finding))].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+fn comment_text(finding: &Finding) -> String {
+    let Finding { severity, category, comment, .. } = finding;
+    if finding.flag.is_some() {
+        return [comment.clone(), side_by_side(&finding.pictures)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
     }
-    let severity = text(finding, "severity");
-    let nit = if severity == "P3" { "nit: " } else { "" };
-    format!("[{severity}] {} {nit}{comment}\n\n{AI_SUFFIX}", emoji(&text(finding, "category")))
+    let nit = if finding.is_minor() { "nit: " } else { "" };
+    format!("[{severity}] {} {nit}{comment}\n\n{AI_SUFFIX}", emoji(category))
 }
 
-fn review_body(tldr: &str, folded: &[&Value]) -> String {
+fn side_by_side(pictures: &[Attached]) -> String {
+    let hosted: Vec<(&str, &str)> = pictures.iter().filter_map(|picture| Some((picture.label.as_str(), picture.url.as_deref()?))).collect();
+    if hosted.is_empty() {
+        return String::new();
+    }
+    let cells = |cell: &dyn Fn(&(&str, &str)) -> String| format!("| {} |", hosted.iter().map(cell).collect::<Vec<_>>().join(" | "));
+    [cells(&|(label, _)| (*label).to_owned()), cells(&|_| "---".into()), cells(&|(label, url)| format!("![{label}]({url})"))].join("\n")
+}
+
+fn review_body(tldr: &str, folded: &[&Finding]) -> String {
+    let (flags, notes): (Vec<&Finding>, Vec<&Finding>) = folded.iter().partition(|finding| finding.flag.is_some());
     let mut parts: Vec<String> = Some(tldr.to_owned()).filter(|tldr| !tldr.is_empty()).into_iter().collect();
-    let notes: Vec<String> = folded.iter().filter(|finding| !is_flag(finding)).map(|finding| {
-        format!("- [{}] {} `{}:{}` {}", text(finding, "severity"), emoji(&text(finding, "category")), text(finding, "file"), finding["line"], text(finding, "comment"))
-    }).collect();
     if !notes.is_empty() {
-        parts.push(format!("**Further notes**\n{}", notes.join("\n")));
+        let note = |finding: &&Finding| format!("- [{}] {} `{}:{}` {}", finding.severity, emoji(&finding.category), finding.file, finding.line, finding.comment);
+        parts.push(format!("**Further notes**\n{}", notes.iter().map(note).collect::<Vec<_>>().join("\n")));
     }
     if !parts.is_empty() {
         parts.push(AI_SUFFIX.into());
     }
-    folded.iter().filter(|finding| is_flag(finding)).map(|finding| comment_text(finding)).chain(parts).collect::<Vec<_>>().join("\n\n")
+    flags.into_iter().map(comment_text).chain(parts).collect::<Vec<_>>().join("\n\n")
 }
 
 fn position(placement: &Placement) -> String {
@@ -225,28 +304,28 @@ fn position(placement: &Placement) -> String {
 }
 
 /// Your earlier comment of the same words at the same place, if there is one.
-fn existing_comment(finding: &Value, placement: &Placement, review_sha: &str, threads: &[Value]) -> Option<String> {
+fn existing_comment(finding: &Finding, placement: &Placement, review_sha: &str, threads: &[Value]) -> Option<String> {
     let body = comment_text(finding);
-    let file = text(finding, "file");
-    threads.iter().filter(|thread| text(thread, "path") == file).find_map(|thread| {
+    let Finding { file, line, .. } = finding;
+    threads.iter().filter(|thread| thread["path"] == *file).find_map(|thread| {
         let root = thread["comments"]["nodes"].get(0)?;
         if root["viewerDidAuthor"] != json!(true) || text(root, "body").trim() != body.trim() {
             return None;
         }
         if text(thread, "subjectType") != "FILE" {
-            let original = text(&root["originalCommit"], "oid") == review_sha && thread["originalLine"] == finding["line"];
-            let current = placement.kind == Kind::Line && thread["line"].as_i64() == Some(placement.line);
+            let original = text(&root["originalCommit"], "oid") == review_sha && thread["originalLine"] == *line;
+            let current = placement.kind == Kind::Line && thread["line"] == placement.line;
             if text(thread, "diffSide") != "RIGHT" || !(original || current) {
                 return None;
             }
         }
         let status = if thread["isResolved"] == json!(true) { "Resolved" } else { "Already posted" };
-        Some(format!("{status}: {file}:{} {}", finding["line"], text(root, "url")))
+        Some(format!("{status}: {file}:{line} {}", text(root, "url")))
     })
 }
 
-fn thread_input(finding: &Value, placement: &Placement) -> Value {
-    let mut thread = json!({"path": text(finding, "file"), "body": comment_text(finding)});
+fn thread_input(finding: &Finding, placement: &Placement) -> Value {
+    let mut thread = json!({"path": finding.file, "body": comment_text(finding)});
     if placement.kind == Kind::File {
         thread["subjectType"] = json!("FILE");
         return thread;
@@ -273,59 +352,39 @@ fn pull_request_with_threads(github: &dyn Github, repo: &str, number: u64) -> Re
     Ok((pull, threads))
 }
 
-fn read(path: &std::path::Path) -> Result<Value, String> {
-    let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// Hosts the local screenshots of `findings` and keeps their URLs in the findings file, so a retry
+/// Hosts the local screenshots of `findings` and keeps their URLs in the saved review, so a retry
 /// after a failed post does not upload them again.
-fn host_pictures(github: &dyn Github, repo: &str, post: &Post, findings: &mut [Value]) -> Result<(), String> {
-    let mut hosted = false;
-    for finding in findings.iter_mut() {
-        for picture in finding["pictures"].as_array_mut().into_iter().flatten().filter(|picture| picture["url"].as_str().is_none_or(str::is_empty)) {
-            picture["url"] = json!(github.upload(repo, &text(picture, "file"), &text(picture, "label").to_lowercase())?);
-            hosted = true;
+fn host_pictures(github: &dyn Github, saved: &Saved, findings: &mut Findings, picks: &[usize]) -> Result<(), String> {
+    let mut hosted = Vec::new();
+    for &pick in picks {
+        let pictures = &mut findings.findings[pick].pictures;
+        for picture in pictures.iter_mut().filter(|picture| picture.url.is_none()) {
+            picture.url = Some(github.upload(&saved.meta.key.repo, &picture.file, &picture.label.to_lowercase())?);
+            hosted.push(pick);
         }
     }
-    if !hosted {
+    if hosted.is_empty() {
         return Ok(());
     }
-    let mut data = read(&post.findings_file)?;
-    for saved in data["findings"].as_array_mut().into_iter().flatten().filter(|saved| is_flag(saved)) {
-        if let Some(finding) = findings.iter().find(|finding| finding["flag"] == saved["flag"]) {
-            saved["pictures"] = finding["pictures"].clone();
+    saved.edit(|written| {
+        for pick in hosted {
+            let finding = &findings.findings[pick];
+            if let Some(written) = written.iter_mut().find(|written| written.flag == finding.flag) {
+                written.pictures.clone_from(&finding.pictures);
+            }
         }
-    }
-    let written = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    fs::write(&post.findings_file, written).map_err(|e| format!("{}: {e}", post.findings_file.display()))
+    })
 }
 
 /// Posts the picked findings. A report that something failed carries the pending review to retry.
-pub fn post(github: &dyn Github, post: &Post) -> Result<Posted, String> {
+fn post_comments(github: &dyn Github, post: &Post, saved: &Saved, picks: &[usize]) -> Result<Posted, String> {
     let (repo, number) = (post.key.repo.as_str(), post.key.number);
-    let report = |message: String, posted: Vec<usize>, skipped: Vec<usize>| Posted { message, posted, skipped, ..Posted::default() };
-    let meta = read(&post.findings_file.with_extension("json")).ok().filter(|meta| text(meta, "repo") == repo && meta["pr"].as_u64() == Some(number));
-    let Some(meta) = meta else { return Ok(report(format!("No saved review with findings for {}. Run one first.", post.key.id()), vec![], vec![])) };
-    let data = read(&post.findings_file)?;
-    let findings = data["findings"].as_array().cloned().unwrap_or_default();
-    if findings.is_empty() {
-        return Ok(report("The saved review has no findings to post.".into(), vec![], vec![]));
-    }
-    let mut picks: Vec<usize> = post.picks.iter().copied().filter(|&pick| pick < findings.len()).collect();
-    picks.sort_unstable();
-    picks.dedup();
-    if picks.is_empty() {
-        return Ok(report("Nothing selected.".into(), vec![], vec![]));
-    }
-    let event = match post.submission {
-        Submission::Pending => None,
-        Submission::Comment => Some("COMMENT"),
-        Submission::Approve => Some("APPROVE"),
-    };
+    let mut findings = saved.findings()?;
+    let event = post.submission.event();
 
     let (pull, existing) = pull_request_with_threads(github, repo, number).map_err(|e| format!("Checking existing GitHub review threads failed: {e}"))?;
-    if !post.head.is_empty() && post.head != text(&pull, "headRefOid") {
+    let head = text(&pull, "headRefOid");
+    if post.head != head {
         return Err("New commits arrived. Refresh and review the new changes before posting.".into());
     }
     let pending = pull["reviews"]["nodes"].get(0).map(|review| text(review, "id"));
@@ -335,50 +394,40 @@ pub fn post(github: &dyn Github, post: &Post) -> Result<Posted, String> {
     let files = github.files(repo, number).map_err(|e| format!("Fetching the GitHub PR diff failed: {e}"))?;
     let diff: BTreeMap<String, Patch> = files.into_iter().map(|(file, patch)| (file, parse_patch(&patch))).collect();
 
-    let review_sha = text(&meta, "sha");
+    let review_sha = &saved.meta.sha;
     let (mut fresh, mut skipped, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-    for pick in picks {
-        let placement = place(&findings[pick], &diff);
-        if let Some(note) = existing_comment(&findings[pick], &placement, &review_sha, &existing) {
-            skipped.push(pick + 1);
+    for &pick in picks {
+        let finding = &findings.findings[pick];
+        let placement = place(finding, &diff);
+        if let Some(note) = existing_comment(finding, &placement, review_sha, &existing) {
+            skipped.push(pick);
             notes.push(note);
         } else {
-            fresh.push((pick, findings[pick].clone(), placement));
+            fresh.push((pick, placement));
         }
     }
-    let mut chosen: Vec<Value> = fresh.iter().map(|(_, finding, _)| finding.clone()).collect();
-    host_pictures(github, repo, post, &mut chosen)?;
-    for ((_, finding, _), hosted) in fresh.iter_mut().zip(chosen) {
-        *finding = hosted;
-    }
-    let (threads, folded): (Vec<_>, Vec<_>) = fresh.iter().partition(|(_, _, placement)| placement.kind != Kind::Body);
-    let tldr = if !fresh.is_empty() && event.is_none() { text(&data, "tldr") } else { String::new() };
-    let folded_findings: Vec<&Value> = folded.iter().map(|(_, finding, _)| finding).collect();
-    let body = if pending.is_some() { String::new() } else { review_body(&tldr, &folded_findings) };
-
-    let head = text(&pull, "headRefOid");
-    if head != review_sha {
-        let short = |sha: &str| sha.chars().take(7).collect::<String>();
-        notes.push(format!("The PR has new commits since the review ({} -> {}). Lines were re-placed by anchor.", short(&review_sha), short(&head)));
-    }
-    if !post.head.is_empty() && pending.is_some() && !folded.is_empty() {
+    host_pictures(github, saved, &mut findings, &fresh.iter().map(|(pick, _)| *pick).collect::<Vec<_>>())?;
+    let (folded, threads): (Vec<_>, Vec<_>) = fresh.iter().map(|(pick, placement)| (*pick, &findings.findings[*pick], placement)).partition(|(_, _, placement)| placement.kind == Kind::Body);
+    if pending.is_some() && !folded.is_empty() {
         return Err("Some comments no longer match the diff. Review them before submitting the pending review.".into());
     }
-    if pending.is_some() && !folded.is_empty() {
-        notes.push("Not posted, the pending review's body is left alone. Add these yourself:".into());
-        notes.extend(folded.iter().map(|(_, finding, _)| format!("- {}:{} {}", text(finding, "file"), finding["line"], text(finding, "comment"))));
+    let tldr = if !fresh.is_empty() && event.is_none() { findings.tldr.as_str() } else { "" };
+    let body = if pending.is_some() { String::new() } else { review_body(tldr, &folded.iter().map(|(_, finding, _)| *finding).collect::<Vec<_>>()) };
+
+    if head != *review_sha {
+        notes.push(format!("The PR has new commits since the review ({review_sha:.7} -> {head:.7}). Lines were re-placed by anchor."));
     }
     for (_, finding, placement) in &threads {
         let note = if placement.note.is_empty() { String::new() } else { format!(" ({})", placement.note) };
-        notes.push(format!("{} {}{note}", text(finding, "file"), position(placement)));
+        notes.push(format!("{} {}{note}", finding.file, position(placement)));
     }
 
-    let submit_body = [post.message.trim(), body.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
     if threads.is_empty() && body.is_empty() && event != Some("APPROVE") && !(post.retry.is_some() && event.is_some()) {
-        return Ok(report(["Nothing to post.".to_string()].into_iter().chain(notes).collect::<Vec<_>>().join("\n"), vec![], skipped));
+        let message = ["Nothing to post.".to_string()].into_iter().chain(notes).collect::<Vec<_>>().join("\n");
+        return if event.is_none() { Ok(Posted { message, skipped, ..Posted::default() }) } else { Err(message) };
     }
 
-    let review_id = match pending.clone() {
+    let review_id = match pending {
         Some(id) => id,
         None => {
             let input = json!({"pullRequestId": text(&pull, "id"), "commitOID": head, "body": body});
@@ -386,24 +435,23 @@ pub fn post(github: &dyn Github, post: &Post) -> Result<Posted, String> {
             text(&created["addPullRequestReview"]["pullRequestReview"], "id")
         }
     };
-    let (mut failed, mut posted) = (Vec::new(), Vec::new());
+    let mut failed = Vec::new();
+    let mut posted: Vec<usize> = folded.iter().map(|(pick, ..)| *pick).collect();
     for (pick, finding, placement) in &threads {
         let mut input = thread_input(finding, placement);
         input["pullRequestReviewId"] = json!(review_id);
         match graphql(github, ADD_THREAD, json!({"input": input})) {
-            Ok(_) => posted.push(pick + 1),
-            Err(error) => failed.push(format!("{}:{} {error}", text(finding, "file"), finding["line"])),
+            Ok(_) => posted.push(*pick),
+            Err(error) => failed.push(format!("{}:{} {error}", finding.file, finding.line)),
         }
     }
-    let added = posted.len();
-    if pending.is_none() {
-        posted.extend(folded.iter().map(|(pick, _, _)| pick + 1));
-    }
+    let added = posted.len() - folded.len();
     posted.sort_unstable();
-    let url = format!("https://github.com/{repo}/pull/{number}");
+    let url = post.key.url();
     let mut submitted = false;
     if let (Some(event), true) = (event, failed.is_empty()) {
-        let input = json!({"pullRequestReviewId": review_id, "event": event, "body": submit_body});
+        let body = [post.message.trim(), body.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let input = json!({"pullRequestReviewId": review_id, "event": event, "body": body});
         match graphql(github, SUBMIT_REVIEW, json!({"input": input})) {
             Ok(_) => submitted = true,
             Err(error) => failed.push(format!("Submitting the review: {error}")),
@@ -419,17 +467,18 @@ pub fn post(github: &dyn Github, post: &Post) -> Result<Posted, String> {
     let failures = if failed.is_empty() { vec![] } else { ["Failed:".to_string()].into_iter().chain(failed.iter().cloned()).collect() };
     let message = [summary].into_iter().chain(notes).chain(failures).collect::<Vec<_>>().join("\n\n");
     let retry = (!failed.is_empty()).then_some(review_id);
-    Ok(Posted { message, posted, skipped, submitted, retry })
+    Ok(Posted { submitted, retry, message, posted, skipped })
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::fs;
 
     use super::*;
-    use crate::commands::Scratch;
-    use crate::store::PrKey;
+    use crate::process::Scratch;
+    use crate::store::Meta;
 
     const PATCH: &str = "@@ -1,3 +1,4 @@\n a\n-b\n+B\n+C\n d\n@@ -20,2 +21,3 @@\n x\n+y\n+y\n\\ No newline at end of file";
     const TRANSIENT_ERROR: &str = "gh: Something went wrong while executing your query. Request ID: test-id";
@@ -493,24 +542,44 @@ mod tests {
             Ok(vec![("f.ts".into(), PATCH.into())])
         }
 
-        fn upload(&self, repo: &str, file: &str, name: &str) -> Result<String, String> {
-            self.uploads.borrow_mut().push((repo.into(), file.into(), name.into()));
+        fn upload(&self, repo: &str, file: &Path, name: &str) -> Result<String, String> {
+            self.uploads.borrow_mut().push((repo.into(), file.display().to_string(), name.into()));
             Ok(format!("https://{name}"))
         }
     }
 
-    fn finding(file: &str, line: i64) -> Value {
-        json!({"file": file, "line": line, "severity": "P1", "category": "bug", "title": "Bug", "comment": "Fix this."})
+    /// A finding with the `fields` that matter to a test.
+    fn finding(fields: Value) -> Finding {
+        let mut all = json!({"file": "f.ts", "line": 2, "severity": "P1", "category": "bug", "title": "Bug", "comment": "Fix this."});
+        all.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(all).unwrap()
     }
 
-    /// A saved review of o/r#42 at `sha` with `findings`, and a post of the picks, counted from 0.
-    fn saved(sha: &str, findings: Vec<Value>, picks: &[usize]) -> (Scratch, Post) {
-        let scratch = Scratch::new("post-test").unwrap();
-        let file = scratch.0.join("review.findings");
-        fs::write(&file, json!({"tldr": "Summary", "findings": findings}).to_string()).unwrap();
-        fs::write(file.with_extension("json"), json!({"repo": "o/r", "pr": 42, "sha": sha}).to_string()).unwrap();
-        let post = Post { key: PrKey::new("o/r", 42), findings_file: file, picks: picks.to_vec(), head: String::new(), retry: None, submission: Submission::Pending, message: String::new() };
-        (scratch, post)
+    fn at(file: &str, line: u32) -> Finding {
+        finding(json!({"file": file, "line": line}))
+    }
+
+    /// Everything in a saved review of o/r#42 at `sha`, and how it is posted at the commit `head`.
+    struct Case {
+        saved: Saved,
+        post: Post,
+        picks: Vec<usize>,
+        _dir: Scratch,
+    }
+
+    impl Case {
+        fn new(sha: &str, head: &str, findings: &[Finding]) -> Case {
+            let dir = Scratch::new("post-test").unwrap();
+            let key = PrKey::new("o/r", 42);
+            let saved = Saved::new(&dir.0, Meta { key: key.clone(), sha: sha.into(), ..Meta::default() }, chrono::NaiveDateTime::default(), "x");
+            fs::write(saved.findings_file(), json!({"tldr": "Summary", "findings": findings}).to_string()).unwrap();
+            let post = Post { key, comments: None, head: head.into(), retry: None, submission: Submission::Pending, message: String::new() };
+            Case { saved, post, picks: (0..findings.len()).collect(), _dir: dir }
+        }
+
+        fn post(&self, github: &dyn Github) -> Result<Posted, String> {
+            post_comments(github, &self.post, &self.saved, &self.picks)
+        }
     }
 
     #[test]
@@ -522,11 +591,10 @@ mod tests {
             (vec![], Some(CREATE_REVIEW), Some("Creating the pending GitHub review"), (1, 1)),
         ] {
             let github = Fake { read_errors: RefCell::new(read_errors.into()), fail, ..Fake::default() };
-            let (_scratch, post) = saved("abc", vec![finding("f.ts", 2)], &[0]);
-            let result = super::post(&github, &post);
+            let result = Case::new("abc", "abc", &[at("f.ts", 2)]).post(&github);
             match expected_error {
                 Some(expected) => assert!(result.as_ref().is_err_and(|error| error.contains(expected)), "{result:?}"),
-                None => assert_eq!(result.map(|posted| posted.posted), Ok(vec![1])),
+                None => assert_eq!(result.map(|posted| posted.posted), Ok(vec![0])),
             }
             assert_eq!((*github.reads.borrow(), github.mutations(CREATE_REVIEW).len()), attempts, "{expected_error:?}");
         }
@@ -549,14 +617,12 @@ mod tests {
                 "comments": {"nodes": [{"viewerDidAuthor": viewer, "url": url, "body": "[P1] 🐛 Fix this.\n\n(added by AI)", "originalCommit": {"oid": original.1}}]},
             });
             let github = Fake { threads: vec![thread], ..Fake::default() };
-            let picks: Vec<usize> = (0..lines.len()).collect();
-            let (_scratch, post) = saved("abc", lines.iter().map(|&line| finding("f.ts", line)).collect(), &picks);
-            let posted = super::post(&github, &post).unwrap();
+            let posted = Case::new("abc", "abc", &lines.iter().map(|&line| at("f.ts", line)).collect::<Vec<_>>()).post(&github).unwrap();
             let case = format!("{resolved} {viewer} {current_line:?} {original:?} {lines:?}");
             assert_eq!(github.mutations(ADD_THREAD).iter().map(|input| input["line"].as_i64().unwrap()).collect::<Vec<_>>(), expected, "{case}");
             assert_eq!(github.mutations.borrow().is_empty(), expected.is_empty(), "{case}");
             let skipped = !expected.contains(&2);
-            assert_eq!(posted.skipped, if skipped { vec![1] } else { vec![] }, "{case}");
+            assert_eq!(posted.skipped, if skipped { vec![0] } else { vec![] }, "{case}");
             if skipped {
                 assert!(posted.message.contains(if resolved { "Resolved" } else { "Already posted" }) && posted.message.contains(url), "{case}: {}", posted.message);
             }
@@ -567,8 +633,7 @@ mod tests {
     fn findings_join_a_pending_review_or_start_one() {
         for pending in [false, true] {
             let github = Fake { pending: pending.then(|| json!({"id": "existing"})), ..Fake::default() };
-            let (_scratch, post) = saved("abc", vec![finding("f.ts", 2)], &[0]);
-            let posted = super::post(&github, &post).unwrap();
+            let posted = Case::new("abc", "abc", &[at("f.ts", 2)]).post(&github).unwrap();
             let asked: Vec<&str> = github.mutations.borrow().iter().map(|(query, _)| *query).collect();
             assert_eq!(asked, if pending { vec![ADD_THREAD] } else { vec![CREATE_REVIEW, ADD_THREAD] });
             let thread = &github.mutations(ADD_THREAD)[0];
@@ -579,12 +644,11 @@ mod tests {
 
     #[test]
     fn the_report_names_only_what_was_posted() {
-        for (pending, fail, picks, expected) in [
-            (false, false, vec![0, 1, 2], vec![1, 2, 3]),
-            (true, false, vec![0, 1, 2], vec![1, 2]),
-            (false, true, vec![0, 1, 2], vec![1, 3]),
-            (true, true, vec![0, 1, 2], vec![1]),
-            (true, false, vec![2], vec![]),
+        for (pending, fail, lines, expected) in [
+            (false, false, &[("f.ts", 2), ("f.ts", 3), ("gone.ts", 1)][..], Ok(vec![0, 1, 2])),
+            (false, true, &[("f.ts", 2), ("f.ts", 3), ("gone.ts", 1)], Ok(vec![0, 2])),
+            (true, true, &[("f.ts", 2), ("f.ts", 3)], Ok(vec![0])),
+            (true, false, &[("f.ts", 2), ("gone.ts", 1)], Err("Some comments no longer match the diff.")),
         ] {
             struct FailOnLine3(Fake);
             impl Github for FailOnLine3 {
@@ -596,18 +660,23 @@ mod tests {
                 fn files(&self, repo: &str, number: u64) -> Result<Vec<(String, String)>, String> {
                     self.0.files(repo, number)
                 }
-                fn upload(&self, repo: &str, file: &str, name: &str) -> Result<String, String> {
+                fn upload(&self, repo: &str, file: &Path, name: &str) -> Result<String, String> {
                     self.0.upload(repo, file, name)
                 }
             }
             let fake = Fake { head: "new", pending: pending.then(|| json!({"id": "existing"})), ..Fake::default() };
-            let (_scratch, post) = saved("old", vec![finding("f.ts", 2), finding("f.ts", 3), finding("gone.ts", 1)], &picks);
-            let posted = if fail { super::post(&FailOnLine3(fake), &post) } else { super::post(&fake, &post) }.unwrap();
-            let case = format!("{pending} {fail} {picks:?}");
-            assert_eq!(posted.posted, expected, "{case}");
-            assert!(posted.message.contains("new commits"), "{case}");
-            assert_eq!(posted.message.contains("Add these yourself"), pending, "{case}");
-            assert_eq!((posted.message.contains("Cannot add thread"), posted.retry.is_some()), (fail, fail), "{case}");
+            let case = Case::new("old", "new", &lines.iter().map(|(file, line)| at(file, *line)).collect::<Vec<_>>());
+            let result = if fail { case.post(&FailOnLine3(fake)) } else { case.post(&fake) };
+            let case = format!("{pending} {fail} {lines:?}");
+            match expected {
+                Err(expected) => assert!(result.as_ref().is_err_and(|error| error.contains(expected)), "{case}: {result:?}"),
+                Ok(expected) => {
+                    let posted = result.unwrap();
+                    assert_eq!(posted.posted, expected, "{case}");
+                    assert!(posted.message.contains("since the review (old -> new)"), "{case}");
+                    assert_eq!((posted.message.contains("Cannot add thread"), posted.retry.is_some()), (fail, fail), "{case}");
+                }
+            }
         }
     }
 
@@ -622,13 +691,14 @@ mod tests {
             (None, Submission::Approve, "LGTM", None, Some(("new", "APPROVE", "LGTM")), "review approved"),
             (pending_body, Submission::Approve, "LGTM", None, Some(("existing", "APPROVE", "LGTM")), "review approved"),
             (Some(""), Submission::Approve, "", None, Some(("existing", "APPROVE", "")), "review approved"),
+            (None, Submission::RequestChanges, "Split it", None, Some(("new", "REQUEST_CHANGES", "Split it")), "review posted"),
             (None, Submission::Approve, "LGTM", Some(ADD_THREAD), None, "left pending"),
             (None, Submission::Approve, "LGTM", Some(SUBMIT_REVIEW), None, "left pending"),
         ] {
             let github = Fake { pending: pending.map(|body| json!({"id": "existing", "body": body})), fail, ..Fake::default() };
-            let (_scratch, mut post) = saved("abc", vec![finding("f.ts", 2)], &[0]);
-            (post.submission, post.message) = (submission, message.into());
-            let posted = super::post(&github, &post).unwrap();
+            let mut posting = Case::new("abc", "abc", &[at("f.ts", 2)]);
+            (posting.post.submission, posting.post.message) = (submission, message.into());
+            let posted = posting.post(&github).unwrap();
             let case = format!("{pending:?} {submission:?} {message} {fail:?}");
             let created: Vec<Value> = github.mutations(CREATE_REVIEW).iter().map(|input| input["body"].clone()).collect();
             let expected_created = if pending.is_some() { vec![] } else { vec![json!(if submission == Submission::Pending { "Summary\n\n(added by AI)" } else { "" })] };
@@ -639,22 +709,7 @@ mod tests {
             assert_eq!(submits, expected_submits, "{case}");
             assert!(posted.message.contains(summary), "{case}: {}", posted.message);
             assert_eq!(posted.submitted, submitted.is_some(), "{case}");
-            assert_eq!(posted.posted, if fail == Some(ADD_THREAD) { vec![] } else { vec![1] }, "{case}");
-        }
-    }
-
-    #[test]
-    fn posting_needs_a_saved_review_of_this_pr_with_findings() {
-        for (pr, findings, message) in [
-            (42, vec![], "The saved review has no findings to post."),
-            (99, vec![finding("f.ts", 2)], "No saved review with findings for o/r#42."),
-        ] {
-            let (_scratch, post) = saved("abc", findings, &[0]);
-            fs::write(post.findings_file.with_extension("json"), json!({"repo": "o/r", "pr": pr, "sha": "abc"}).to_string()).unwrap();
-            let github = Fake::default();
-            let posted = super::post(&github, &post).unwrap();
-            assert!(posted.message.contains(message), "{}", posted.message);
-            assert_eq!(*github.reads.borrow(), 0);
+            assert_eq!(posted.posted, if fail == Some(ADD_THREAD) { vec![] } else { vec![0] }, "{case}");
         }
     }
 
@@ -662,16 +717,17 @@ mod tests {
     fn a_retry_only_submits_the_same_pending_review() {
         for (head, retry, expected) in [
             ("old", None, Some("New commits")),
-            ("", Some("other"), Some("pending review changed")),
+            ("abc", Some("other"), Some("pending review changed")),
+            ("abc", None, Some("Nothing to post")),
             ("abc", Some("pending"), None),
         ] {
             let github = Fake { pending: Some(json!({"id": "pending"})), threads: vec![json!({
                 "path": "f.ts", "line": 2, "originalLine": 2, "subjectType": "LINE", "diffSide": "RIGHT", "isResolved": false,
                 "comments": {"nodes": [{"viewerDidAuthor": true, "url": "u", "body": "[P1] 🐛 Fix this.\n\n(added by AI)", "originalCommit": {"oid": "abc"}}]},
             })], ..Fake::default() };
-            let (_scratch, mut post) = saved("abc", vec![finding("f.ts", 2)], &[0]);
-            (post.head, post.retry, post.submission) = (head.into(), retry.map(String::from), Submission::Comment);
-            let result = super::post(&github, &post);
+            let mut posting = Case::new("abc", head, &[at("f.ts", 2)]);
+            (posting.post.retry, posting.post.submission) = (retry.map(String::from), Submission::Comment);
+            let result = posting.post(&github);
             match expected {
                 Some(expected) => assert!(result.as_ref().is_err_and(|error| error.contains(expected)), "{result:?}"),
                 None => {
@@ -686,7 +742,7 @@ mod tests {
     #[test]
     fn a_patch_keeps_new_side_lines_with_their_hunk() {
         let patch = parse_patch(PATCH);
-        let lines: Vec<(i64, usize, &str)> = patch.iter().map(|(n, (hunk, text))| (*n, *hunk, text.as_str())).collect();
+        let lines: Vec<(u32, usize, &str)> = patch.iter().map(|(n, (hunk, text))| (*n, *hunk, text.as_str())).collect();
         assert_eq!(lines, [(1, 0, "a"), (2, 0, "B"), (3, 0, "C"), (4, 0, "d"), (21, 1, "x"), (22, 1, "y"), (23, 1, "y")]);
     }
 
@@ -694,7 +750,7 @@ mod tests {
     fn findings_are_placed_by_line_then_anchor() {
         let line = |start_line, line, note: &str| Placement { kind: Kind::Line, start_line, line, note: note.into() };
         let other = |kind, line, note: &str| Placement { kind, start_line: None, line, note: note.into() };
-        for (finding, expected) in [
+        for (fields, expected) in [
             (json!({"file": "f.ts", "line": 2, "anchor": "B"}), line(None, 2, "")),
             (json!({"file": "f.ts", "line": 2}), line(None, 2, "")),
             (json!({"file": "f.ts", "line": 9, "anchor": "  C "}), line(None, 3, "line corrected 9 -> 3")),
@@ -707,37 +763,37 @@ mod tests {
             (json!({"file": "f.ts", "start_line": 3, "line": 21, "anchor": "x"}), line(None, 21, "range dropped")),
             (json!({"file": "f.ts", "start_line": 3, "line": 3, "anchor": "C"}), line(None, 3, "")),
         ] {
-            assert_eq!(place(&finding, &diff()), expected, "{finding}");
+            assert_eq!(place(&finding(fields.clone()), &diff()), expected, "{fields}");
         }
     }
 
     #[test]
     fn comments_say_whose_they_are() {
-        for (finding, expected) in [
+        for (fields, expected) in [
             (json!({"category": "security", "severity": "P0", "comment": "Off by one."}), "[P0] 🔒 Off by one.\n\n(added by AI)"),
             (json!({"category": "bug", "severity": "P1", "comment": "Off by one."}), "[P1] 🐛 Off by one.\n\n(added by AI)"),
             (json!({"category": "quality", "severity": "P3", "comment": "Off by one."}), "[P3] 🧹 nit: Off by one.\n\n(added by AI)"),
             (json!({"category": "unknown", "severity": "P2", "comment": "Off by one."}), "[P2] • Off by one.\n\n(added by AI)"),
             (json!({"category": "bug", "severity": "P2", "comment": "Off by one.", "flag": "1", "pictures": []}), "Off by one."),
-            (json!({"category": "bug", "severity": "P2", "comment": "Off by one.", "flag": "1", "pictures": [{"label": "After", "url": "https://a"}]}),
+            (json!({"category": "bug", "severity": "P2", "comment": "Off by one.", "flag": "1", "pictures": [{"label": "Before", "file": "/b"}, {"label": "After", "file": "/a", "url": "https://a"}]}),
                 "Off by one.\n\n| After |\n| --- |\n| ![After](https://a) |"),
         ] {
-            assert_eq!(comment_text(&finding), expected, "{finding}");
+            assert_eq!(comment_text(&finding(fields.clone())), expected, "{fields}");
         }
     }
 
     #[test]
     fn local_screenshots_are_uploaded_once() {
         let github = Fake::default();
-        let flag = json!({"flag": "1", "file": "f.ts", "line": 2, "comment": "Cut off.", "pictures": [{"label": "Before", "url": "https://kept"}, {"label": "After", "file": "/a"}]});
-        let (_scratch, post) = saved("abc", vec![finding("f.ts", 3), flag], &[1]);
+        let flag = finding(json!({"flag": "1", "pictures": [{"label": "Before", "file": "/b", "url": "https://kept"}, {"label": "After", "file": "/a"}]}));
+        let mut posting = Case::new("abc", "abc", &[at("f.ts", 3), flag]);
+        posting.picks = vec![1];
         for _ in 0..2 {
-            let mut findings = read(&post.findings_file).unwrap()["findings"].as_array().unwrap()[1..].to_vec();
-            host_pictures(&github, "o/r", &post, &mut findings).unwrap();
+            posting.post(&github).unwrap();
         }
         assert_eq!(*github.uploads.borrow(), [("o/r".to_string(), "/a".to_string(), "after".to_string())]);
-        let saved = &read(&post.findings_file).unwrap()["findings"][1];
-        assert_eq!(saved["pictures"].as_array().unwrap().iter().map(|picture| text(picture, "url")).collect::<Vec<_>>(), ["https://kept", "https://after"]);
+        let saved = &posting.saved.findings().unwrap().findings[1];
+        assert_eq!(saved.pictures.iter().map(|picture| picture.url.as_deref()).collect::<Vec<_>>(), [Some("https://kept"), Some("https://after")]);
     }
 
     #[test]
@@ -749,7 +805,30 @@ mod tests {
             ("", vec![json!({"flag": "1", "comment": "Cut off."})], "Cut off."),
             ("Looks good.", vec![json!({"flag": "1", "comment": "Cut off."})], "Cut off.\n\nLooks good.\n\n(added by AI)"),
         ] {
+            let folded: Vec<Finding> = folded.into_iter().map(finding).collect();
             assert_eq!(review_body(tldr, &folded.iter().collect::<Vec<_>>()), expected);
         }
+    }
+
+    #[test]
+    fn github_wants_something_to_say_with_everything_but_an_approval() {
+        for (submission, comments, message, complete) in [
+            (Submission::Approve, 0, "", true),
+            (Submission::Comment, 0, "", false),
+            (Submission::Comment, 0, " \n", false),
+            (Submission::Comment, 0, "Please split this", true),
+            (Submission::Comment, 1, "", true),
+            (Submission::RequestChanges, 1, "", false),
+            (Submission::RequestChanges, 0, "Please split this", true),
+            (Submission::Pending, 0, "Note", false),
+            (Submission::Pending, 1, "", true),
+        ] {
+            assert_eq!(submission.is_complete(comments, message), complete, "{submission:?} {comments} {message:?}");
+        }
+    }
+
+    #[test]
+    fn every_category_has_an_emoji() {
+        assert_eq!(crate::check::CATEGORIES.map(|category| emoji(category) == emoji("unknown")), [false; 6]);
     }
 }

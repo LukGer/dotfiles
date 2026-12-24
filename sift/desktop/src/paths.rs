@@ -4,6 +4,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::pr::PrKey;
+
 fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").unwrap_or_default())
 }
@@ -29,6 +31,16 @@ pub fn cache() -> PathBuf {
     from_env("XDG_CACHE_HOME", ".cache").join("sift")
 }
 
+/// What you have read, unread and hidden in the inbox.
+pub fn inbox_marks() -> PathBuf {
+    from_env("XDG_STATE_HOME", ".local/state").join("sift/inbox-marks.json")
+}
+
+/// The inbox as it was last seen.
+pub fn inbox_rows() -> PathBuf {
+    cache().join("inbox-rows.json")
+}
+
 pub fn favorite_models() -> PathBuf {
     from_env("XDG_CONFIG_HOME", ".config").join("sift/favorite-models")
 }
@@ -38,7 +50,7 @@ pub fn dotfiles() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("sift/desktop is two levels deep")
 }
 
-/// The clone of `owner/repo`, as `sift review` finds it.
-pub fn clone_of(repo: &str) -> PathBuf {
-    from_env("SIFT_CODE_DIR", "dev").join(repo.rsplit('/').next().unwrap_or(repo))
+/// Where the clone of the PR's repository is, if there is one.
+pub fn clone_of(key: &PrKey) -> PathBuf {
+    from_env("SIFT_CODE_DIR", "dev").join(key.repo_name())
 }

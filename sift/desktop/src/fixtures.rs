@@ -3,14 +3,13 @@
 use std::fs;
 use std::path::PathBuf;
 
-use chrono::{Duration, Utc};
-use rune::{El, Tx, row};
-use rune_kit::{Kit, SegmentedControl};
+use chrono::{DateTime, Duration, Utc};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::app::App;
-use crate::store::PrKey;
-use crate::visual_run;
+use crate::pr::PrKey;
+use crate::store::{Meta, Saved};
+use crate::{packet, visual_run};
 
 pub const SETS: [(&str, &str); 5] = [("demo", "Demo data"), ("worst", "Worst case"), ("empty", "Empty"), ("one", "One"), ("huge", "1,000 rows")];
 
@@ -85,28 +84,31 @@ pub fn store(data: &Value) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sift-fixtures-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("the temporary directory is writable");
-    let write = |name: String, text: String| fs::write(dir.join(name), text).expect("the temporary directory is writable");
-    for (i, review) in data["reviews"].as_array().into_iter().flatten().enumerate() {
+    // Reviews are listed the newest first, and the fixtures list them the oldest first.
+    let mut second = 0;
+    let mut saved = |meta: Meta| {
+        second += 1;
+        let saved = Saved::new(&dir, meta, DateTime::from_timestamp(second, 0).expect("a second of 1970").naive_utc(), "fixture");
+        saved.save_meta().expect("the temporary directory is writable");
+        saved
+    };
+    let write = |file: PathBuf, text: String| fs::write(file, text).expect("the temporary directory is writable");
+    for review in data["reviews"].as_array().into_iter().flatten() {
         let text = |field: &str| review[field].as_str().unwrap_or_default();
-        write(format!("{i}.json"), review["meta"].to_string());
-        write(format!("{i}.findings"), review["findings"].to_string());
-        write(format!("{i}.md"), "review".into());
-        write(format!("{i}.packet.md"), format!("# t\n## Description\n{}\n## Commits\n\n## Diff\n```diff\n{}```\n", text("description"), text("diff")));
+        let saved = saved(Meta::deserialize(&review["meta"]).expect("a fixture names its PR"));
+        write(saved.findings_file(), review["findings"].to_string());
+        write(saved.review_file(), "review".into());
+        write(saved.packet_file(), packet::pretend(text("description"), text("diff")));
     }
-    for (i, run) in data["running"].as_array().into_iter().flatten().enumerate() {
-        write(format!("run-{i}.json"), json!({"repo": run["repo"], "pr": run["pr"], "model": "claude-agent/opus#high"}).to_string());
+    for run in data["running"].as_array().into_iter().flatten() {
+        let saved = saved(Meta { key: PrKey::deserialize(run).expect("a fixture names its PR"), model: "claude-agent/opus#high".into(), ..Meta::default() });
         let passes = run["passes"].as_array().into_iter().flatten();
-        write(format!("run-{i}.progress"), passes.map(|label| json!({"kind": "agent_start", "label": label}).to_string() + "\n").collect());
+        std::mem::forget(saved.hold());
+        write(saved.progress_file(), passes.map(|label| json!({"kind": "agent_start", "label": label}).to_string() + "\n").collect());
     }
     for run in data["visual"].as_array().into_iter().flatten() {
-        let key = PrKey::new(run["repo"].as_str().unwrap_or_default(), run["pr"].as_u64().unwrap_or_default());
+        let key = PrKey::deserialize(run).expect("a fixture names its PR");
         visual_run::pretend(&dir, &key, run["said"].as_str().unwrap_or_default(), run["running"] == true);
     }
     dir
-}
-
-pub fn switch(set: usize, k: &Kit) -> El {
-    let labels = SETS.map(|(_, label)| label);
-    let sets = SegmentedControl::new(&labels, Some(set)).key("data").label("Data").fit().on_pick(|app: &mut App, set, _: &mut Tx| app.show_fixture(set)).build(k);
-    row().key("data-switch").w_full().h(40.0).center().fill(k.c.layer_01).child(sets)
 }

@@ -9,8 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const GH: &str = r#"#!/bin/sh
 head=$(cat "$WORLD/head")
 case "$*" in
-  "pr view"*-q*) printf 'Fix it\tann\t%s\tmain\n' "$head" ;;
-  "pr view"*) printf '{"title":"Fix it","author":{"login":"ann"},"headRefOid":"%s","baseRefName":"main"}' "$head" ;;
+  "pr view"*) printf '{"title":"Fix it","body":"","author":{"login":"ann"},"headRefName":"fix","headRefOid":"%s","baseRefName":"main"}' "$head" ;;
   "pr diff"*) printf 'diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-one\n+two\n' ;;
   *pulls/7) printf '%s' '[{"title":"Fix it","body":"mode: tricky\n## Diff\n","user":{"login":"ann"},"head":{"ref":"fix"},"base":{"ref":"main"}}]' ;;
   *pulls/7/comments) [ -e "$WORLD/offline" ] && { echo "no network" >&2; exit 1; }; echo '[[]]' ;;
@@ -41,7 +40,8 @@ case $(cat "$WORLD/agent") in
 esac
 "#;
 
-const MODELS: &str = "openai/gpt-6.2-sol\nopenai/gpt-6.1-terra\nopenai/gpt-6-luna\n";
+const MODEL: &str = "acme/strong#high";
+const MODELS: &str = "acme/strong\nacme/middle\nacme/small\n";
 
 struct World(PathBuf);
 
@@ -112,15 +112,9 @@ impl World {
     }
 
     fn review(&self, args: &[&str]) -> Output {
-        let mut command = match std::env::var("SIFT_REVIEW_UNDER_TEST") {
-            Ok(script) => Command::new(script),
-            Err(_) => {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_sift"));
-                command.arg("review");
-                command
-            }
-        };
-        self.prepare(command.args(["o/r", "7", "opencode"]).args(args)).output().unwrap()
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sift"));
+        let model = args.first().unwrap_or(&MODEL);
+        self.prepare(command.args(["review", "o/r", "7", "opencode", model]).args(args.iter().skip(1))).output().unwrap()
     }
 
     fn visual(&self, args: &[&str]) -> Command {
@@ -151,8 +145,8 @@ impl World {
             .env("SIFT_STORE", self.0.join("store"))
             .env("SIFT_CODE_DIR", self.0.join("code"))
             .env_remove("SIFT_PATH")
-            .env_remove("SIFT_MIDDLE_MODEL")
-            .env_remove("SIFT_VERIFY_MODEL")
+            .env("SIFT_MIDDLE_MODEL", "acme/middle#high")
+            .env("SIFT_VERIFY_MODEL", "acme/small")
     }
 
     /// The saved files' names, oldest review first.
@@ -183,9 +177,9 @@ fn stderr(output: &Output) -> String {
 #[test]
 fn a_review_runs_in_a_worktree_and_is_saved() {
     let world = World::new();
-    let output = world.review(&["openai/gpt-6.2-sol#high", "--instructions", "Look at a.txt\nonly"]);
+    let output = world.review(&[MODEL, "--instructions", "Look at a.txt\nonly"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(world.extensions(), ["findings", "json", "md", "packet.md"]);
+    assert_eq!(world.extensions(), ["findings", "json", "lock", "md", "packet.md", "unopened"]);
     assert_eq!(world.worktrees(), 0);
     assert_eq!(world.get("listing"), "a.txt\n");
 
@@ -193,8 +187,8 @@ fn a_review_runs_in_a_worktree_and_is_saved() {
     let base = file.to_string_lossy().strip_suffix(".json").unwrap().to_owned();
     let (head, merge_base) = (world.get("head"), git(&world.origin(), &["rev-parse", "main"]));
     for (key, value) in [
-        ("repo", "o/r"), ("tool", "opencode"), ("model", "openai/gpt-6.2-sol#high"), ("sha", &head), ("title", "Fix it"),
-        ("instructions", "Look at a.txt\nonly"), ("middle_model", "openai/gpt-6.1-terra#high"), ("verification_model", "openai/gpt-6-luna"),
+        ("repo", "o/r"), ("tool", "opencode"), ("model", MODEL), ("sha", &head), ("title", "Fix it"),
+        ("instructions", "Look at a.txt\nonly"), ("middle_model", "acme/middle#high"), ("verification_model", "acme/small"),
         ("mode", "single"), ("merge_base", &merge_base), ("cwd", world.get("pwd").trim()),
     ] {
         assert_eq!(meta[key], value, "{key}");
@@ -212,7 +206,7 @@ fn a_review_runs_in_a_worktree_and_is_saved() {
         format!("\nmerge_base: {merge_base}\nhead: {head}\nreview_file: {base}.md\nfindings_file: {base}.findings\n"),
         format!("\ncheck: sift check {base}.findings --head {head}\npacket: {base}.packet.md\n"),
         "\nmode: single\nreview_skill: ".to_owned(),
-        "/ai/skills/pr-review/SKILL.md\nmiddle_model: openai/gpt-6.1-terra#high\nverification_model: openai/gpt-6-luna\n".to_owned(),
+        "/ai/skills/pr-review/SKILL.md\nmiddle_model: acme/middle#high\nverification_model: acme/small\n".to_owned(),
         "/sift/review/verification.md\nspecialist_checklists: ".to_owned(),
         "\ntool: opencode\nFor GitHub API reads, use gh api --method GET <endpoint>.\n".to_owned(),
     ] {
@@ -229,7 +223,7 @@ fn a_repository_without_a_clone_is_reviewed_from_its_diff() {
     assert!(output.status.success(), "{}", stderr(&output));
     let brief = world.get("brief");
     assert!(brief.contains("\nmerge_base: none, no checkout: read the PR with gh pr diff\n") && !brief.contains("--head"), "{brief}");
-    assert_eq!((world.get("listing").as_str(), &world.meta().1["merge_base"]), ("", &Value::from("")));
+    assert_eq!((world.get("listing").as_str(), &world.meta().1["merge_base"]), ("", &Value::Null));
 }
 
 #[test]
@@ -251,10 +245,10 @@ fn a_rereview_names_the_previous_review_and_its_delta() {
 #[test]
 fn an_agent_that_fails_leaves_what_a_later_run_needs() {
     for (agent, error, left) in [
-        ("expired", "Token expired", &["json", "packet.md"][..]),
-        ("crashed", "OpenCode review failed.", &["json", "packet.md"]),
-        ("silent", "opencode did not save the review and findings.", &["json", "packet.md"]),
-        ("invalid", "opencode saved invalid findings; kept as ", &["findings.invalid", "json", "md", "packet.md"]),
+        ("expired", "Token expired", &["json", "lock", "packet.md"][..]),
+        ("crashed", "OpenCode review failed.", &["json", "lock", "packet.md"]),
+        ("silent", "opencode did not save the review and findings.", &["json", "lock", "packet.md"]),
+        ("invalid", "opencode saved invalid findings; kept as ", &["findings.invalid", "json", "lock", "md", "packet.md"]),
     ] {
         let world = World::new();
         world.set("agent", agent);
@@ -267,18 +261,18 @@ fn an_agent_that_fails_leaves_what_a_later_run_needs() {
 
 #[test]
 fn an_unfinished_review_resumes_unless_it_is_running_or_no_longer_fits() {
-    for (case, resumes) in [("same", true), ("running", false), ("new commit", false), ("other model", false)] {
+    for (case, resumes) in [("same", true), ("running", false), ("rejected", false), ("new commit", false), ("other model", false)] {
         let world = World::new();
-        world.set("agent", "silent");
+        world.set("agent", if case == "rejected" { "invalid" } else { "silent" });
         world.review(&[]);
         let (file, before) = world.meta();
-        let running = File::open(&file).unwrap();
+        let running = File::open(file.with_extension("lock")).unwrap();
         world.set("agent", "good");
-        let mut model = "openai/gpt-6.2-sol#high";
+        let mut model = MODEL;
         match case {
             "running" => running.lock().unwrap(),
             "new commit" => drop(world.push("three\n")),
-            "other model" => model = "openai/gpt-6-luna",
+            "other model" => model = "acme/small",
             _ => {}
         }
         let output = world.review(&[model]);
@@ -292,8 +286,8 @@ fn an_unfinished_review_resumes_unless_it_is_running_or_no_longer_fits() {
 #[test]
 fn a_review_that_cannot_start_leaves_nothing_behind() {
     for (name, content, error) in [
-        ("models", "anthropic/opus\n", "OpenCode has no openai models. Log in with: opencode auth login openai"),
-        ("models", "openai/gpt-6.2-sol\n", "openai/gpt-6.1-terra#high is not in `opencode models`."),
+        ("models", "anthropic/opus\n", "OpenCode has no acme models. Log in with: opencode auth login acme"),
+        ("models", "acme/strong\n", "acme/middle#high is not in `opencode models`."),
         ("offline", "", "Could not gather the packet for o/r#7."),
     ] {
         let world = World::new();
@@ -355,6 +349,27 @@ fn a_visual_review_needs_the_skill_a_question_and_no_other_run() {
     refused(&["a/b"], "already running");
     world.set("go", "");
     first.wait().unwrap();
+}
+
+#[test]
+fn visual_reviews_take_turns_and_can_be_cancelled_while_they_wait() {
+    for cancelled in [true, false] {
+        let world = World::new();
+        world.add_visual_skill();
+        world.set("agent", "captures");
+        fs::create_dir_all(world.0.join("store/visual")).unwrap();
+        let other = File::create(world.0.join("store/visual/queue.lock")).unwrap();
+        other.lock().unwrap();
+        let mut run = world.visual(&["a/b"]).spawn().unwrap();
+        while !world.get("store/visual/o_r__7.json").contains("Waiting for the screens of another PR.") {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(world.get("brief"), "", "the agent has not started");
+        if cancelled { world.set("store/visual/o_r__7.cancelled", "") } else { other.unlock().unwrap() }
+        run.wait().unwrap();
+        let (said, done, _) = world.visual_state();
+        assert_eq!((said.starts_with("You cancelled it."), done, world.get("brief").is_empty()), (cancelled, !cancelled, cancelled), "{said}");
+    }
 }
 
 #[test]

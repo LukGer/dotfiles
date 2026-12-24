@@ -8,7 +8,7 @@
     "Title": "fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen und RückerstattungsbestätigungsE-Mails für Organisationsadministratorinnen nicht doppelt verschicken (CH-4967, CH-4881, CH-4505)",
     "Body": "# fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen und RückerstattungsbestätigungsE-Mails für Organisationsadministratorinnen nicht doppelt verschicken (CH-4967, CH-4881, CH-4505)\n\nhttps://example.com/workspaces/acme/projects/q3-launch/docs/9f8e7d6c5b4a?tab=comments&filter=unresolved&assignee=bartholomew.fitzgerald\n\n![broken](https://example.com/x.png)\n\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n- [ ] task that is long enough to wrap onto the next line in a narrow pane\n",
     "Branch": "topic-7",
-    "Author": "thisisaverylongusernamethatisallowed-39",
+    "Author": {"login": "thisisaverylongusernamethatisallowed-39"},
     "ChecksFailed": true,
     "Mergeable": "CONFLICTING",
     "HeadCommittedAt": "ago:-60"
@@ -18,64 +18,55 @@
      "kind": "reply",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:3",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39 replied in your thread"
+     "url": "https://example.com"
     },
     {
      "kind": "mention",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:9003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: mention"
+     "url": "https://example.com"
     },
     {
      "kind": "changes requested",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:18003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39 requested changes in packages/commute-hub/src/routes/_baseLayout/_authenticated/$organizationId/management/(parking)/_parking/parking_/(products)/products_/-components/ProductQuantityRelocationConfirmationDialog.integration.test.tsx"
+     "url": "https://example.com"
     },
     {
      "kind": "approved",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:27003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: approved"
+     "url": "https://example.com"
     },
     {
      "kind": "commented",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:36003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: commented"
+     "url": "https://example.com"
     },
     {
      "kind": "bot review",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:45003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: bot review"
+     "url": "https://example.com"
     },
     {
      "kind": "ready to merge",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:54003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: ready to merge"
+     "url": "https://example.com"
     },
     {
      "kind": "checks failing",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:63003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: checks failing"
+     "url": "https://example.com"
     },
     {
      "kind": "merge conflict",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:72003",
-     "url": "https://example.com",
-     "text": "thisisaverylongusernamethatisallowed-39: merge conflict"
+     "url": "https://example.com"
     }
    ],
    "unread": true,
@@ -94,8 +85,7 @@
      "kind": "review requested",
      "who": "",
      "at": "ago:0",
-     "url": "",
-     "text": ""
+     "url": ""
     }
    ],
    "unread": false,
@@ -108,15 +98,14 @@
     "Title": "نور الهدى: إصلاح زر الحفظ (CH-4967)",
     "Body": "",
     "Branch": "topic-3",
-    "Author": "نور"
+    "Author": {"login": "نور"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "نور",
      "at": "ago:-4000",
-     "url": "",
-     "text": "نور asked for your review"
+     "url": ""
     }
    ],
    "unread": true,
@@ -129,15 +118,14 @@
     "Title": "Đặng Thị Ngọc Hân 👩🏽‍💻 王秀英 — Ấn để lưu",
     "Body": "<!-- visual-review:start -->\nVisual review\n\n**Products**\n\n| State | Before | After |\n| --- | --- | --- |\n| **V1 Empty**<br>Not handled<br>Blank | ![b](https://github.com/user-attachments/assets/dead-beef-0) | ![a](https://github.com/user-attachments/assets/dead-beef-1) |\n<!-- visual-review:end -->",
     "Branch": "topic-4",
-    "Author": "dana"
+    "Author": {"login": "dana"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "dana",
      "at": "ago:1576800",
-     "url": "",
-     "text": "dana asked for your review"
+     "url": ""
     }
    ],
    "unread": false,
@@ -150,15 +138,14 @@
     "Title": "fix(commute-hub,parking,notifications): Benachrichtigungseinstellungen",
     "Body": "",
     "Branch": "topic-5",
-    "Author": "thisisaverylongusernamethatisallowed-39"
+    "Author": {"login": "thisisaverylongusernamethatisallowed-39"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "thisisaverylongusernamethatisallowed-39",
      "at": "ago:50",
-     "url": "",
-     "text": "thisisaverylongusernamethatisallowed-39 asked for your review"
+     "url": ""
     }
    ],
    "unread": false,
@@ -171,15 +158,14 @@
     "Title": "   ",
     "Body": "   ",
     "Branch": "topic-6",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "jo",
      "at": "ago:1440",
-     "url": "",
-     "text": "jo asked for your review"
+     "url": ""
     }
    ],
    "unread": false,
@@ -192,15 +178,14 @@
     "Title": "Bump dependencies",
     "Body": "",
     "Branch": "topic-10",
-    "Author": "renovate-enterprise-bot[bot]"
+    "Author": {"login": "renovate-enterprise-bot[bot]"}
    },
    "signals": [
     {
      "kind": "review requested, already approved",
      "who": "renovate-enterprise-bot[bot]",
      "at": "ago:10",
-     "url": "",
-     "text": "renovate-enterprise-bot[bot]: review requested, already approved"
+     "url": ""
     }
    ],
    "unread": true,
@@ -213,15 +198,14 @@
     "Title": "Bump dependencies",
     "Body": "",
     "Branch": "topic-11",
-    "Author": "renovate-enterprise-bot[bot]"
+    "Author": {"login": "renovate-enterprise-bot[bot]"}
    },
    "signals": [
     {
      "kind": "review requested, already reviewed",
      "who": "renovate-enterprise-bot[bot]",
      "at": "ago:11",
-     "url": "",
-     "text": "renovate-enterprise-bot[bot]: review requested, already reviewed"
+     "url": ""
     }
    ],
    "unread": true,
@@ -234,15 +218,14 @@
     "Title": "<script>alert(1)</script> &amp; **bold** `code`\nsecond line",
     "Body": "",
     "Branch": "topic-12",
-    "Author": "o"
+    "Author": {"login": "o"}
    },
    "signals": [
     {
      "kind": "reply",
      "who": "o",
      "at": "ago:5",
-     "url": "https://example.com",
-     "text": "o replied:\n\"Line one\nLine two\""
+     "url": "https://example.com"
     }
    ],
    "unread": true,
@@ -255,15 +238,14 @@
     "Title": "One of each: reply",
     "Body": "",
     "Branch": "topic-20",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "reply",
      "who": "jo",
      "at": "ago:0",
-     "url": "",
-     "text": "jo replied in your thread"
+     "url": ""
     }
    ],
    "unread": true,
@@ -276,15 +258,14 @@
     "Title": "One of each: mention",
     "Body": "",
     "Branch": "topic-21",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "mention",
      "who": "jo",
      "at": "ago:600",
-     "url": "",
-     "text": "jo: mention"
+     "url": ""
     }
    ],
    "unread": true,
@@ -297,15 +278,14 @@
     "Title": "One of each: changes requested",
     "Body": "",
     "Branch": "topic-22",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "changes requested",
      "who": "jo",
      "at": "ago:1200",
-     "url": "",
-     "text": "jo: changes requested"
+     "url": ""
     }
    ],
    "unread": true,
@@ -318,15 +298,14 @@
     "Title": "One of each: approved",
     "Body": "",
     "Branch": "topic-23",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "approved",
      "who": "jo",
      "at": "ago:1800",
-     "url": "",
-     "text": "jo: approved"
+     "url": ""
     }
    ],
    "unread": true,
@@ -339,15 +318,14 @@
     "Title": "One of each: commented",
     "Body": "",
     "Branch": "topic-24",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "commented",
      "who": "jo",
      "at": "ago:2400",
-     "url": "",
-     "text": "jo: commented"
+     "url": ""
     }
    ],
    "unread": true,
@@ -360,15 +338,14 @@
     "Title": "One of each: bot review",
     "Body": "",
     "Branch": "topic-25",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "bot review",
      "who": "jo",
      "at": "ago:3000",
-     "url": "",
-     "text": "jo: bot review"
+     "url": ""
     }
    ],
    "unread": true,
@@ -381,15 +358,14 @@
     "Title": "One of each: ready to merge",
     "Body": "",
     "Branch": "topic-26",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "ready to merge",
      "who": "jo",
      "at": "ago:3600",
-     "url": "",
-     "text": "jo: ready to merge"
+     "url": ""
     }
    ],
    "unread": true,
@@ -402,15 +378,14 @@
     "Title": "One of each: checks failing",
     "Body": "",
     "Branch": "topic-27",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "checks failing",
      "who": "jo",
      "at": "ago:4200",
-     "url": "",
-     "text": "jo: checks failing"
+     "url": ""
     }
    ],
    "unread": true,
@@ -423,15 +398,14 @@
     "Title": "One of each: merge conflict",
     "Body": "",
     "Branch": "topic-28",
-    "Author": "jo"
+    "Author": {"login": "jo"}
    },
    "signals": [
     {
      "kind": "merge conflict",
      "who": "jo",
      "at": "ago:4800",
-     "url": "",
-     "text": "jo: merge conflict"
+     "url": ""
     }
    ],
    "unread": true,

@@ -10,12 +10,12 @@ use std::fs;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::pr::PrKey;
 use crate::{paths, words};
-use crate::store::PrKey;
 
+pub use rows::Marking;
 pub use watch::{Command, Update, watch};
 
-/// One PR in the inbox.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Row {
     pub pr: Pr,
@@ -23,6 +23,8 @@ pub struct Row {
     pub signals: Vec<Signal>,
     #[serde(default)]
     pub unread: bool,
+    #[serde(default)]
+    pub mine: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,7 +33,6 @@ pub struct Row {
     pub thread_id: String,
 }
 
-/// What the inbox needs to know about one open pull request.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Pr {
@@ -60,33 +61,22 @@ pub struct Pr {
     pub review_requests: Vec<ReviewRequest>,
 }
 
-/// A GitHub user or bot. Older caches and fixtures name one by login alone.
+impl Pr {
+    pub fn key(&self) -> PrKey {
+        PrKey::new(self.repo.clone(), self.number)
+    }
+
+    pub fn has_conflicts(&self) -> bool {
+        self.mergeable == "CONFLICTING"
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(from = "ActorJson")]
+#[serde(default)]
 pub struct Actor {
     pub login: String,
     #[serde(rename = "__typename")]
     pub kind: String,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ActorJson {
-    Login(String),
-    Full {
-        login: String,
-        #[serde(rename = "__typename", default)]
-        kind: String,
-    },
-}
-
-impl From<ActorJson> for Actor {
-    fn from(json: ActorJson) -> Actor {
-        match json {
-            ActorJson::Login(login) => Actor { login, kind: String::new() },
-            ActorJson::Full { login, kind } => Actor { login, kind },
-        }
-    }
 }
 
 impl Actor {
@@ -201,12 +191,17 @@ pub enum SignalTone {
     Success,
 }
 
+impl Kind {
+    fn asks_for_review(self) -> bool {
+        self <= Kind::RequestedApproved
+    }
+}
+
 impl Signal {
     pub fn asks_for_review(&self) -> bool {
-        self.kind <= Kind::RequestedApproved
+        self.kind.asks_for_review()
     }
 
-    /// What happened, as a sentence.
     pub fn says(&self) -> String {
         let who = &self.who;
         match self.kind {
@@ -226,8 +221,7 @@ impl Signal {
         }
     }
 
-    /// A signal in a row's few words.
-    pub fn short_label(&self) -> String {
+    fn short_label(&self) -> String {
         let who = &self.who;
         match self.kind {
             Kind::Requested => who.clone(),
@@ -258,7 +252,7 @@ impl Signal {
 
 impl Row {
     pub fn key(&self) -> PrKey {
-        PrKey::new(self.pr.repo.clone(), self.pr.number)
+        self.pr.key()
     }
 
     fn top(&self) -> Option<Kind> {
@@ -269,7 +263,7 @@ impl Row {
     pub fn section(&self) -> Section {
         match self.top() {
             None => Section::OnYours,
-            Some(kind) if kind <= Kind::RequestedApproved => Section::Review,
+            Some(kind) if kind.asks_for_review() => Section::Review,
             Some(Kind::Reply | Kind::Mention) => Section::Conversation,
             Some(Kind::Approved) => Section::Approved,
             Some(Kind::ReadyToMerge | Kind::ChecksFailing | Kind::Conflict) => Section::YoursToMove,
@@ -300,7 +294,6 @@ impl Row {
         self.headline().map(|signal| signal.who.clone()).unwrap_or_default()
     }
 
-    /// What happened in a row's few words.
     pub fn signal_label(&self) -> String {
         let Some(headline) = self.headline() else { return String::new() };
         let base = headline.short_label();
@@ -325,18 +318,9 @@ pub fn age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-fn parse(json: &[u8]) -> Result<Vec<Row>, String> {
-    // An empty inbox is `null`.
-    serde_json::from_slice::<Option<Vec<Row>>>(json).map(Option::unwrap_or_default).map_err(|e| e.to_string())
-}
-
-fn cache_file() -> std::path::PathBuf {
-    paths::cache().join("inbox-rows.json")
-}
-
 /// The rows last seen, so the window opens with content.
 pub fn cached() -> Vec<Row> {
-    fs::read(cache_file()).ok().and_then(|data| parse(&data).ok()).unwrap_or_default()
+    fs::read(paths::inbox_rows()).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -355,8 +339,8 @@ mod tests {
             ("bot review", Section::OnYours, false, true, "ada: reviewed"),
             ("merge conflict", Section::YoursToMove, false, false, "conflict"),
         ] {
-            let json = format!(r#"[{{"pr":{{"Repo":"o/r","Number":1,"Title":"t"}},"signals":[{{"kind":"{kind}","who":"ada"}}]}}]"#);
-            let row = &parse(json.as_bytes()).unwrap()[0];
+            let json = format!(r#"{{"pr":{{"Repo":"o/r","Number":1,"Title":"t"}},"signals":[{{"kind":"{kind}","who":"ada"}}]}}"#);
+            let row: Row = serde_json::from_str(&json).unwrap();
             assert_eq!((row.section(), row.is_covered(), row.is_bot(), row.signal_label().as_str(), row.who().as_str()), (section, covered, bot, label, "ada"), "{kind}");
         }
     }
@@ -370,8 +354,8 @@ mod tests {
             (vec![signal("approved", "ada", 1), signal("checks failing", "", 4)], Section::Approved, "checks failing +1", "", 4, SignalTone::Danger),
             (vec![signal("changes requested", "ada", 1), signal("approved", "bo", 2)], Section::OnYours, "ada: changes +1", "ada", 1, SignalTone::Warning),
         ] {
-            let json = format!(r#"[{{"pr":{{"Repo":"o/r","Number":1,"Title":"t"}},"signals":[{}]}}]"#, signals.join(","));
-            let row = &parse(json.as_bytes()).unwrap()[0];
+            let json = format!(r#"{{"pr":{{"Repo":"o/r","Number":1,"Title":"t"}},"signals":[{}]}}"#, signals.join(","));
+            let row: Row = serde_json::from_str(&json).unwrap();
             let at = row.headline().and_then(|signal| signal.at).map(|at| at.format("%H").to_string());
             assert_eq!((row.section(), row.signal_label().as_str(), row.who().as_str(), at, row.tone()), (section, label, who, Some(format!("{hour:02}")), tone), "{label}");
         }
@@ -383,11 +367,5 @@ mod tests {
         for (minutes, shown) in [(-3, "now"), (0, "now"), (59, "59m"), (60, "1h"), (1439, "23h"), (4320, "3d"), (525_599, "364d"), (525_600, "1y"), (1_576_800, "3y")] {
             assert_eq!(age(now - chrono::Duration::minutes(minutes), now), shown);
         }
-    }
-
-    #[test]
-    fn an_empty_inbox_is_not_an_error() {
-        assert!(parse(b"null").unwrap().is_empty());
-        assert!(parse(b"nope").is_err());
     }
 }

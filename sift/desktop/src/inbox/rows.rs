@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -31,24 +31,40 @@ pub struct Mark {
     pub hidden: Option<DateTime<Utc>>,
 }
 
-/// Names a PR across repositories, as `owner/repo#number`.
-pub fn key(pr: &Pr) -> String {
-    format!("{}#{}", pr.repo, pr.number)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marking {
+    Read,
+    /// Until you read it again.
+    Unread,
+    /// Goes to the bottom of the inbox, read, until a newer signal arrives.
+    Hidden,
+    Shown,
+}
+
+impl Row {
+    pub fn mark(&mut self, marking: Marking, now: DateTime<Utc>) {
+        match marking {
+            Marking::Read => (self.unread, self.last_read) = (false, Some(now)),
+            Marking::Unread => (self.unread, self.hidden) = (true, false),
+            Marking::Hidden => (self.hidden, self.unread, self.last_read) = (true, false, Some(now).max(newest(&self.signals))),
+            Marking::Shown => (self.hidden, self.unread) = (false, newest(&self.signals) > self.last_read),
+        }
+    }
 }
 
 /// Turns open PRs into inbox rows: hidden PRs last, then bot reviews last, then unread first, then
 /// the most urgent, then the most recent. PRs with nothing to act on are left out. The maps are
-/// keyed by `key`; `requested` holds the PRs a search found your review requested on.
+/// keyed by `PrKey::id`; `requested` holds the PRs a search found your review requested on.
 pub fn build(prs: Vec<Pr>, requested: &HashSet<String>, threads: &HashMap<String, Notification>, marks: &HashMap<String, Mark>, viewer: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = prs.into_iter().filter_map(|pr| {
-        let key = key(&pr);
+        let key = pr.key().id();
         let (thread, mark) = (threads.get(&key).cloned().unwrap_or_default(), marks.get(&key).copied().unwrap_or_default());
         let signals = signals(&pr, viewer, requested.contains(&key), thread.reason == "mention");
         let newest = newest(&signals);
         let last_read = thread.last_read_at.max(mark.read);
         let hidden = mark.hidden.is_some() && newest <= mark.hidden;
         let unread = !hidden && (newest > last_read || mark.unread > last_read);
-        (!signals.is_empty()).then_some(Row { pr, signals, unread, hidden, last_read, thread_id: thread.thread_id })
+        (!signals.is_empty()).then_some(Row { mine: pr.author.login == viewer, pr, signals, unread, hidden, last_read, thread_id: thread.thread_id })
     }).collect();
     rows.sort_by(|a, b| {
         let order = |row: &Row| (row.hidden, row.signals[0].kind == Kind::BotReview, !row.unread, row.signals[0].kind);
@@ -61,15 +77,6 @@ pub fn newest(signals: &[Signal]) -> Option<DateTime<Utc>> {
     signals.iter().map(|signal| signal.at).max().flatten()
 }
 
-/// Where Sift keeps its own read and unread marks.
-pub fn marks_file() -> PathBuf {
-    let state = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()).map_or_else(
-        || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"),
-        PathBuf::from,
-    );
-    state.join("sift/inbox-marks.json")
-}
-
 /// The marks file; a missing file has no marks.
 pub fn load_marks(path: &Path) -> Result<HashMap<String, Mark>, String> {
     match fs::read(path) {
@@ -79,46 +86,19 @@ pub fn load_marks(path: &Path) -> Result<HashMap<String, Mark>, String> {
     }
 }
 
-fn save_marks(path: &Path, marks: &HashMap<String, Mark>) -> Result<(), String> {
-    let data = serde_json::to_vec_pretty(marks).map_err(|e| e.to_string())?;
-    path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(path, data)).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn update_mark(path: &Path, row: &Row, change: impl FnOnce(&mut Mark)) -> Result<(), String> {
+/// Marks `row`, and notes it in Sift's marks at `path`. Reading it on GitHub is the watch's part.
+pub fn mark(path: &Path, row: &mut Row, marking: Marking, now: DateTime<Utc>) -> Result<(), String> {
+    row.mark(marking, now);
     let mut marks = load_marks(path)?;
-    change(marks.entry(key(&row.pr)).or_default());
-    save_marks(path, &marks)
-}
-
-/// Marks `row` read in Sift's marks at `path`. Reading it on GitHub is the watch's part.
-pub fn mark_read(path: &Path, row: &mut Row, now: DateTime<Utc>) -> Result<(), String> {
-    (row.unread, row.last_read) = (false, Some(now));
-    update_mark(path, row, |mark| mark.read = Some(now))
-}
-
-/// Marks `row` unread in Sift's marks at `path`, until it is read again.
-pub fn mark_unread(path: &Path, row: &mut Row, now: DateTime<Utc>) -> Result<(), String> {
-    (row.unread, row.hidden) = (true, false);
-    update_mark(path, row, |mark| (mark.unread, mark.hidden) = (Some(now), None))
-}
-
-/// Hides `row` to the bottom of the inbox until a newer signal arrives, and marks it read.
-pub fn mark_hidden(path: &Path, row: &mut Row, now: DateTime<Utc>) -> Result<(), String> {
-    let at = Some(now).max(newest(&row.signals));
-    (row.hidden, row.unread, row.last_read) = (true, false, at);
-    update_mark(path, row, |mark| (mark.hidden, mark.read) = (at, at))
-}
-
-/// Restores `row` from Hidden back to its own section.
-pub fn mark_unhidden(path: &Path, row: &mut Row) -> Result<(), String> {
-    let mut unread_after = false;
-    let result = update_mark(path, row, |mark| {
-        mark.hidden = None;
-        unread_after = mark.unread > row.last_read;
-    });
-    row.hidden = false;
-    row.unread = newest(&row.signals) > row.last_read || unread_after;
-    result
+    let mark = marks.entry(row.key().id()).or_default();
+    match marking {
+        Marking::Read => mark.read = row.last_read,
+        Marking::Unread => (mark.unread, mark.hidden) = (Some(now), None),
+        Marking::Hidden => (mark.hidden, mark.read) = (row.last_read, row.last_read),
+        Marking::Shown => mark.hidden = None,
+    }
+    let data = serde_json::to_vec_pretty(&marks).map_err(|e| e.to_string())?;
+    path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(path, data)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// For each row in `next`, its most urgent signal more urgent than a bot review that is newer
@@ -126,9 +106,9 @@ pub fn mark_unhidden(path: &Path, row: &mut Row) -> Result<(), String> {
 /// a bot review or failing checks after a push cannot replay an old mention. Hidden rows never
 /// alert.
 pub fn alerts<'a>(before: &[Row], next: &'a [Row]) -> Vec<(&'a Row, &'a Signal)> {
-    let seen: HashMap<String, Option<DateTime<Utc>>> = before.iter().filter(|row| row.unread).map(|row| (key(&row.pr), newest(&row.signals))).collect();
+    let seen: HashMap<String, Option<DateTime<Utc>>> = before.iter().filter(|row| row.unread).map(|row| (row.key().id(), newest(&row.signals))).collect();
     next.iter().filter(|row| !row.hidden).filter_map(|row| {
-        let since = row.last_read.max(seen.get(&key(&row.pr)).copied().flatten());
+        let since = row.last_read.max(seen.get(&row.key().id()).copied().flatten());
         row.signals.iter().find(|signal| signal.kind < Kind::BotReview && signal.at > since).map(|signal| (row, signal))
     }).collect()
 }
@@ -138,6 +118,7 @@ mod tests {
     use super::*;
     use crate::inbox::signals::tests::{at, bot, person, review, said};
     use crate::inbox::{ReviewRequest, Thread};
+    use crate::process::Scratch;
 
     fn requested(keys: &[&str]) -> HashSet<String> {
         keys.iter().map(|key| key.to_string()).collect()
@@ -220,25 +201,26 @@ mod tests {
 
     #[test]
     fn marks_survive_a_rebuild() {
-        let path = std::env::temp_dir().join(format!("sift-marks-{}.json", std::process::id()));
-        let _ = fs::remove_file(&path);
+        let dir = Scratch::new("marks").unwrap();
+        let path = dir.0.join("marks.json");
         assert_eq!(load_marks(&path), Ok(HashMap::new()));
         let pr = Pr { repo: "o/r".into(), number: 1, created_at: at(1), ..Pr::default() };
         let mut row = Row { pr: pr.clone(), signals: vec![Signal { kind: Kind::Requested, who: String::new(), at: at(1), url: String::new(), count: 0 }], unread: true, ..Row::default() };
         let rebuilt = |pr: &Pr| build(vec![pr.clone()], &requested(&["o/r#1"]), &HashMap::new(), &load_marks(&path).unwrap(), "me").remove(0);
         let state = |row: &Row| (row.hidden, row.unread);
 
-        mark_read(&path, &mut row, at(2).unwrap()).unwrap();
-        assert_eq!((state(&row), state(&rebuilt(&pr)), row.last_read), ((false, false), (false, false), at(2)), "read");
-        mark_unread(&path, &mut row, at(3).unwrap()).unwrap();
-        assert_eq!((state(&row), state(&rebuilt(&pr))), ((false, true), (false, true)), "unread");
-        mark_hidden(&path, &mut row, at(4).unwrap()).unwrap();
-        assert_eq!((state(&row), state(&rebuilt(&pr))), ((true, false), (true, false)), "hidden");
-        let replied = Pr { threads: vec![Thread { is_resolved: false, comments: vec![said(&person("me"), 2, "q"), said(&person("bob"), 5, "ping")] }], ..pr.clone() };
+        for (marking, hour, expected) in [
+            (Marking::Read, 2, (false, false)),
+            (Marking::Unread, 3, (false, true)),
+            (Marking::Hidden, 4, (true, false)),
+            (Marking::Shown, 5, (false, false)),
+            (Marking::Hidden, 6, (true, false)),
+        ] {
+            mark(&path, &mut row, marking, at(hour).unwrap()).unwrap();
+            assert_eq!((state(&row), state(&rebuilt(&pr))), (expected, expected), "{marking:?}");
+        }
+        let replied = Pr { threads: vec![Thread { is_resolved: false, comments: vec![said(&person("me"), 2, "q"), said(&person("bob"), 7, "ping")] }], ..pr.clone() };
         assert_eq!(state(&rebuilt(&replied)), (false, true), "a newer signal resurfaces a hidden row");
-        mark_unhidden(&path, &mut row).unwrap();
-        assert_eq!((row.hidden, rebuilt(&pr).hidden), (false, false), "unhidden");
-        let _ = fs::remove_file(&path);
     }
 
     #[test]

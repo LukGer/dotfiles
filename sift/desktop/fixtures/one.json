@@ -7,15 +7,14 @@
     "Title": "Fix a typo",
     "Body": "One word.",
     "Branch": "topic-7",
-    "Author": "ada"
+    "Author": {"login": "ada"}
    },
    "signals": [
     {
      "kind": "review requested",
      "who": "ada",
      "at": "ago:1",
-     "url": "",
-     "text": "ada asked for your review"
+     "url": ""
     }
    ],
    "unread": true,
