@@ -283,7 +283,8 @@ pub fn everywhere(app: &App) -> Vec<Binding> {
     if app.notifications_off {
         bindings.push(sheet(&["⌘ N"], "Turn notifications on", Action::AllowNotifications));
     }
-    bindings.push(sheet(&["⌘ ,"], "Settings", Action::Settings));
+    let place = if app.in_detail_mode() { Place::Sheet } else { Place::Footer };
+    bindings.push(bind(place, &["⌘ ,"], "Settings", Action::Settings));
     bindings.push(sheet(&["⌘ R"], "Refresh", Action::Refresh));
     bindings.push(footer(&["?"], "All keys", Action::Keys));
     bindings

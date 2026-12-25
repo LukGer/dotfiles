@@ -37,7 +37,7 @@ that was asked for, also of new commits and then with the previous model. A curr
 review resumes at what is left of it. On any other PR it shows the changes. It never
 leaves Sift: `o` opens GitHub.
 
-Open **Settings** in the inbox or press `⌘ ,`. **Optimized reviews** is on by default.
+Open **Settings** in the inbox’s bottom bar or press `⌘ ,`. **Optimized reviews** is on by default.
 Click the switch or press Space to change it, then Esc to return. The app and CLI read
 `~/.config/sift/settings.json` (under `XDG_CONFIG_HOME` when set) when a code review
 starts. Changing modes leaves running reviews, model choices and visual reviews alone.
