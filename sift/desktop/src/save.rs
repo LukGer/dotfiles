@@ -2,13 +2,14 @@
 //!
 //! Usage: sift save <owner/repo> <pr> <tool> <markdown file> <findings file>
 use std::fs;
+use std::time::SystemTime;
 
-use chrono::Local;
-use serde_json::{Value, json};
+use chrono::{Local, NaiveDateTime};
+use serde_json::Value;
 
 use crate::pr::PrKey;
-use crate::process::exit_code;
-use crate::store::{Finding, Meta, READER, Saved};
+use crate::process::{exit_code, unique_id};
+use crate::store::{Finding, Findings, Meta, READER, Review, Saved};
 use crate::{github, paths};
 
 pub fn main(args: &[String]) -> i32 {
@@ -25,19 +26,29 @@ pub fn main(args: &[String]) -> i32 {
     }))
 }
 
-/// Saves the first flag on a PR that has no review yet, as a review of its own.
-pub fn save_flag(key: &PrKey, flag: &Finding) -> Result<(), String> {
-    save(key, READER, "Flagged by hand.", &json!({"tldr": "", "findings": [flag]}).to_string()).map(drop)
+/// The first flag on a PR that has no review yet, as a review of its own.
+pub fn of_flag(key: &PrKey, flag: Finding) -> Result<Review, String> {
+    let now = Local::now();
+    Ok(Review {
+        id: format!("{}__{}__{READER}-{}", now.format("%Y%m%d-%H%M%S"), key.file_name(), unique_id()?),
+        meta: ad_hoc(key, READER, now.naive_local())?,
+        findings: Findings { findings: vec![flag], ..Findings::default() },
+        saved_at: Some(SystemTime::now()),
+        ..Review::default()
+    })
 }
 
-/// Saves a review of the PR's current head.
-fn save(key: &PrKey, tool: &str, review: &str, findings: &str) -> Result<Saved, String> {
+/// A review of the PR's current head.
+fn ad_hoc(key: &PrKey, tool: &str, now: NaiveDateTime) -> Result<Meta, String> {
     let pull = github::pull(key)?;
+    Ok(Meta { key: key.clone(), tool: format!("{tool} (ad-hoc)"), sha: pull.head, title: pull.title, ..Meta::at(now) })
+}
+
+fn save(key: &PrKey, tool: &str, review: &str, findings: &str) -> Result<Saved, String> {
     let store = paths::store();
     fs::create_dir_all(&store).map_err(|e| e.to_string())?;
     let now = Local::now().naive_local();
-    let meta = Meta { key: key.clone(), tool: format!("{tool} (ad-hoc)"), sha: pull.head, title: pull.title, ..Meta::at(now) };
-    write(Saved::new(&store, meta, now, &format!("{tool}-adhoc")), review, findings)
+    write(Saved::new(&store, ad_hoc(key, tool, now)?, now, &format!("{tool}-adhoc")), review, findings)
 }
 
 fn write(saved: Saved, review: &str, findings: &str) -> Result<Saved, String> {
@@ -51,8 +62,6 @@ fn write(saved: Saved, review: &str, findings: &str) -> Result<Saved, String> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDateTime;
-
     use super::*;
     use crate::process::Scratch;
 

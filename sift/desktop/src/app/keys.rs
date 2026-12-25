@@ -28,6 +28,8 @@ pub enum Action {
     OtherModel,
     UseModel,
     Chat,
+    StopAnswer,
+    NewChat,
     Send,
     MarkRead(bool),
     ReadAll,
@@ -154,7 +156,7 @@ pub fn caps(key: &str) -> Vec<Cow<'_, str>> {
 
 /// What the keys do right now.
 pub fn active(app: &App) -> Vec<Binding> {
-    if app.settings.is_some() {
+    if app.in_settings {
         return vec![footer(&["esc", "⌘ ,", "q"], "Back", Action::Settings), footer(&["space"], "Toggle optimized reviews", Action::ToggleReviews)];
     }
     if app.key_sheet {
@@ -164,7 +166,17 @@ pub fn active(app: &App) -> Vec<Binding> {
         return vec![sheet(&["enter"], "Use", Action::UseModel), sheet(&["↓"], "Next", Action::Next), sheet(&["↑"], "Previous", Action::Previous), sheet(&["esc"], "Cancel", Action::Back)];
     }
     if app.tab == Tab::Chat {
-        let mut bindings = vec![footer(&["esc"], "Back", Action::Back), footer(&["⌘ enter"], "Send", Action::Send)];
+        let mut bindings = vec![footer(&["esc"], "Back", Action::Back)];
+        match app.chat() {
+            Some(chat) if chat.is_answering() => bindings.push(footer(&["⌘ ."], "Stop", Action::StopAnswer)),
+            Some(chat) => {
+                bindings.push(footer(&["⌘ enter"], "Send", Action::Send));
+                if !chat.turns.is_empty() {
+                    bindings.push(footer(&["⌘ N"], "New chat", Action::NewChat));
+                }
+            }
+            None => {}
+        }
         bindings.extend(model_keys(app));
         return bindings;
     }
@@ -326,7 +338,7 @@ fn rows(what: &str) -> [Binding; 4] {
 /// Reads the page beside the findings, also while the inbox has the keys.
 fn reading(open: &OpenPr) -> Vec<Binding> {
     let mut bindings = vec![sheet(&["J"], "Scroll down", Action::ScrollDown), sheet(&["K"], "Scroll up", Action::ScrollUp)];
-    if !open.in_review() && open.findings.tldr.lines().count() > 1 {
+    if !open.in_review() && open.findings().tldr.lines().count() > 1 {
         let label = if open.whole_summary { "Show less of the summary" } else { "Show the whole summary" };
         bindings.push(sheet(&["s"], label, Action::Summary));
     }
@@ -339,7 +351,7 @@ fn inbox(app: &App) -> Vec<Binding> {
         let enter_label = choices::chosen(app).map(|choice| choice.label(app)).unwrap_or_else(|| "Open".into());
         bindings.push(footer(&["enter"], enter_label, Action::Open));
         bindings.extend(reviewing(app));
-        if !app.running(&open.key) {
+        if !app.is_running(&open.key) {
             bindings.push(sheet(&["i"], "Review with instructions…", Action::Instruct));
         }
         bindings.extend(capturing(app, open));
@@ -362,7 +374,7 @@ fn inbox(app: &App) -> Vec<Binding> {
 
 fn reviewing(app: &App) -> Vec<Binding> {
     match &app.pr {
-        Some(open) if app.running(&open.key) => vec![],
+        Some(open) if app.is_running(&open.key) => vec![],
         Some(open) => {
             let reviews = if open.review.is_some() || app.in_detail_mode() { sheet(&["r"], "Review again, or see past reviews", Action::Reviews) } else { footer(&["r"], "Review…", Action::Reviews) };
             vec![reviews, sheet(&["R"], "Review with another model…", Action::OtherModel)]

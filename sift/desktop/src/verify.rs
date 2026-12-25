@@ -1,17 +1,16 @@
 //! Has an agent check the findings you flagged yourself. The agent gets your words, the
-//! screenshots and a read-only checkout of the reviewed commit. Its verdicts go into the findings
-//! file, next to those of the review's own verifier. A flag on a screen also gets the changed line
+//! screenshots and a read-only checkout of the reviewed commit. Its verdicts go next to those of the review's own verifier. A flag on a screen also gets the changed line
 //! that causes it, so it can be posted there. A refuted flag needs your decision again.
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::check::VERDICTS;
 use crate::git::{self, Worktree};
 use crate::process::Scratch;
-use crate::store::{Attached, Finding, Meta, Saved, Verification};
+use crate::store::{Attached, Finding, Meta, Review, Verification};
 use crate::{github, models, opencode};
 
 const DIFF: &str = "sift-pr.diff";
@@ -34,12 +33,19 @@ A finding without a file is about a screenshot. Find the changed line that cause
 Reply with JSON only: {"verdicts": [{"index": 1, "verdict": "confirmed|refuted|uncertain", "reason": "Decisive evidence, at most two sentences.", "file": "path", "line": 1}]}. Return one verdict per finding.
 "#;
 
-pub fn verify(saved: &Saved) -> Result<(), String> {
-    let flags: Vec<Finding> = saved.findings()?.findings.into_iter().filter(Finding::is_unchecked).collect();
-    if flags.is_empty() {
-        return Ok(());
-    }
-    let meta = &saved.meta;
+/// What the agent answered about some flags.
+pub struct Checked {
+    flags: Vec<Finding>,
+    answers: Vec<Value>,
+    model: String,
+    clone: PathBuf,
+    sha: String,
+}
+
+/// Asks about the flags of `review` that no agent has looked at.
+pub fn check(review: &Review) -> Result<Checked, String> {
+    let flags: Vec<Finding> = review.findings.findings.iter().filter(|finding| finding.is_unchecked()).cloned().collect();
+    let meta = &review.meta;
     let model = if meta.middle_model.is_empty() { models::FLAGS } else { &meta.middle_model };
     let clone = git::clone_for(&meta.key)?;
     git::need(&clone, &meta.sha)?;
@@ -48,13 +54,15 @@ pub fn verify(saved: &Saved) -> Result<(), String> {
     let worktree = Worktree::new(&clone, scratch.0.join("head"), &meta.sha)?;
     fs::write(worktree.dir.join(DIFF), pull_diff(&clone, meta)?).map_err(|e| e.to_string())?;
     let answers = verdicts(&ask(&worktree.dir, &scratch.0, &flags, model)?)?;
+    Ok(Checked { flags, answers, model: model.to_owned(), clone, sha: meta.sha.clone() })
+}
 
-    let mut answered = 0;
-    saved.edit(|findings| answered = record(findings, &flags, &answers, model, |file, line| git::line_at(&clone, &meta.sha, file, line)))?;
-    if answered < flags.len() {
-        return Err(format!("Checked {answered} of {} flag(s).", flags.len()));
+impl Checked {
+    /// Puts the answers on their flags among `findings`, and says when some have none.
+    pub fn record(&self, findings: &mut [Finding]) -> Option<String> {
+        let answered = record(findings, &self.flags, &self.answers, &self.model, |file, line| git::line_at(&self.clone, &self.sha, file, line));
+        (answered < self.flags.len()).then(|| format!("Checked {answered} of {} flag(s).", self.flags.len()))
     }
-    Ok(())
 }
 
 /// The pull request's diff: from the clone when the review recorded its merge base, else GitHub's.
@@ -106,7 +114,7 @@ fn record(findings: &mut [Finding], asked: &[Finding], answers: &[Value], model:
     let mut answered = BTreeSet::new();
     for answer in answers {
         let Some(asked) = answer["index"].as_u64().and_then(|index| asked.get(usize::try_from(index).ok()?.checked_sub(1)?)) else { continue };
-        // The file may have changed while the agent worked.
+        // The findings may have changed while the agent worked.
         let Some(flag) = findings.iter_mut().find(|finding| finding.flag == asked.flag) else { continue };
         let reason = answer["reason"].as_str().map(str::trim).filter(|reason| !reason.is_empty()).unwrap_or("No reason given.");
         let verdict = answer["verdict"].as_str().unwrap_or_default();

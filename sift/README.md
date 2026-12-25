@@ -75,7 +75,8 @@ only once all of it is done.
   returns to the inbox. Failed submissions keep the dialog and message open.
 - **Chat** (`t`) opens a conversation about the PR in Sift. Choose a model,
   then press `⌘ Enter` to send. Escape returns to where you were. Each PR keeps
-  its own conversation while the window is open. OpenCode reads a fresh PR
+  its own conversation, also after you close Sift. The answer shows as it is
+  written: `⌘ .` stops it, and `⌘ N` starts over. OpenCode reads a fresh PR
   description and diff on each turn.
 - **Changes** (`2`): one file at a time. `j`/`k` move by line, `J`/`K` by change,
   `h`/`l` by file, `n`/`N` by finding. `f` flags a line the agent missed.
@@ -121,10 +122,38 @@ mise exec -- cargo run -- 'owner/repo#1' --realtime --snap out.png --at 3
 ```
 
 `cargo run -- --data worst` shows made-up data that is hard to lay out, with a switch to
-kind data, an empty inbox, one PR and 1,000. It lives in a temporary store and runs no
-commands. `SIFT_CODE_DIR=$PWD/fixtures/code` adds screenshots.
+kind data, an empty inbox, one PR and 1,000. It has no server
+and runs no commands.
 
+A debug build has a store and a server of its own, in `~/.local/share/sift-dev/`.
 Put a stand-in `gh` first on `PATH` to try posting without reaching GitHub.
+
+## Server
+
+The window only shows things. `sift serve` does the work: it loads the inbox,
+starts reviews and screen captures, talks to OpenCode, posts to GitHub and keeps
+what you decided. The window starts it when there is none, and it goes on when the
+window closes, so an answer or a submission is not cut off. A window that is newer
+than the server replaces it. Any number of windows can be open at once. While none
+is, the server leaves GitHub alone.
+
+It listens on `127.0.0.1` only, at a port and with a token that are in
+`server.address` in the review store, which only you can read:
+
+- `GET /api/events` streams everything there is as server-sent events, then each
+  change. After a lost connection a window gets everything again.
+- `POST /api/command` takes what you do. `desktop/src/protocol.rs` lists the
+  events and commands.
+
+Reviews and captures are processes of their own and outlive the server too. While
+they run, their state is in their files, not in the database.
+
+The database is `sift.db` in the review store. It has the finished reviews with your
+decisions, the read marks, the screens you looked at and the chats. Only the server
+writes it. Agents still write files: the server takes a review in once, when it is
+finished, and leaves its files as they were, so your decisions are only in the
+database. A version that changes the tables first saves a copy as
+`sift.v<number>.db`.
 
 ## Inbox
 
@@ -145,24 +174,24 @@ Pushes, other people's checks and bot comments never add a row; after you
 review, a push stays quiet until the author requests your review again. A row is unread
 when its newest signal is later than both the PR's GitHub notification
 `last_read_at` and the time you read it in Sift. GitHub's API cannot mark a
-notification unread, so Sift remembers that itself in
-`$XDG_STATE_HOME/sift/inbox-marks.json` until you read the PR again anywhere.
+notification unread, so Sift remembers that itself until you read the PR again
+anywhere.
 
 Within each section, unread rows appear first, bot reviews always last.
 Read rows stay, dimmed, until the PR is merged or closed. Sift keeps the last
-rows in `$XDG_CACHE_HOME/sift/inbox-rows.json`, so it opens with content. Every
+rows, so it opens with content. Every
 minute it asks GitHub whether your notifications changed, which costs no rate
 limit when they have not, and refreshes when they did, or after five minutes
 for CI and merge state. It reads GitHub through `gh`.
 
 ## Chat
 
-Each question runs `opencode run --agent sift-chat` with the chosen model, and
+Each question goes to OpenCode's `sift-chat` agent with the chosen model, and
 the next one continues the same OpenCode session. Chat fetches the PR description
 and diff through `gh` each turn, so it works without a local clone and never
 creates a checkout. It can use OpenCode's tools to look up current GitHub
 context, including inline review comments and replies. Large PRs must fit the
-selected model's context window. Opus uses the built-in Claude Agent provider
+selected model's context window, and 700 KB. Opus uses the built-in Claude Agent provider
 and your Claude Code login.
 
 ## Reviews
@@ -391,17 +420,20 @@ the PR:
 
 | File | Role |
 | --- | --- |
-| `../bin/sift` | opens the installed Sift; `sift review`, `sift visual`, `sift check` and `sift save` run its binary without a window |
-| `desktop/src/app/` | the window's state, a file per feature; `keys.rs` is the one table of what every key does |
+| `../bin/sift` | opens the installed Sift; `sift serve`, `sift review`, `sift visual`, `sift check` and `sift save` run its binary without a window |
+| `desktop/src/server.rs`, `protocol.rs`, `client.rs` | the server, what it and the windows say to each other, and a window's line to it |
+| `desktop/src/db.rs` | the database |
+| `desktop/src/chat.rs` | asks OpenCode about a PR |
+| `desktop/src/app/` | the window's state, a file per feature; `keys.rs` is the one table of what every key does, `link.rs` what it hears from the server |
 | `desktop/src/ui/` | how the window looks, a file per page |
 | `desktop/src/inbox/` | which open PRs need you, how urgently, and whether you have read what changed |
-| `desktop/src/store.rs` | the saved reviews: their files, metadata, findings and flags |
+| `desktop/src/store.rs` | reviews, and the files `sift review` writes |
 | `desktop/src/review.rs`, `packet.rs` | runs a review (worktree, agent launch, cleanup) and gathers its packet |
 | `desktop/src/visual_run.rs`, `visual.rs` | runs the `visual-review` skill, and reads the screens it or a PR description shows |
 | `desktop/src/check.rs`, `verify.rs`, `save.rs`, `post.rs` | validates findings, has an agent check flags, saves ad-hoc reviews, and posts to GitHub |
 | `desktop/src/opencode.rs`, `github.rs`, `git.rs`, `process.rs` | the programs Sift runs |
 | `desktop/fixtures/` | made-up data for `cargo run -- --data demo` |
-| `desktop/tests/review.rs` | runs whole reviews and visual reviews with stand-ins for `gh` and `opencode` |
+| `desktop/tests/` | runs whole reviews, visual reviews and the server with stand-ins for `gh` and `opencode` |
 | `review/paired.ts` | small-diff reviews, agreement checks and document verification |
 | `review/lib.ts` | shared validation, verification budget and markdown helpers, tested with `node --test` |
 | `review/specialists/`, `review/verification.md` | generic specialist checklists and the bounded verification contract |

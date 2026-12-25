@@ -38,7 +38,7 @@ pub struct Packet {
 }
 
 /// The parts of a saved packet the app shows.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Shown {
     pub description: String,
     pub diff: String,
@@ -65,8 +65,8 @@ fn shown(text: &str) -> Shown {
 }
 
 /// A packet with nothing but what the app shows.
-#[cfg(debug_assertions)]
-pub fn pretend(description: &str, diff: &str) -> String {
+#[cfg(test)]
+fn pretend(description: &str, diff: &str) -> String {
     format!("# t\n{DESCRIPTION}\n{description}\n{COMMITS}\n\n{DIFF}\n```diff\n{diff}```\n")
 }
 

@@ -3,7 +3,7 @@ use rune::{TextEdit, Tx};
 
 use super::{App, Loading, Step, Tab, contains, element, focused};
 use crate::app::keys::Action;
-use crate::opencode;
+use crate::protocol::Command;
 
 pub struct ModelPicker {
     pub search: TextEdit,
@@ -18,7 +18,7 @@ impl App {
         if self.catalog.is_empty() {
             self.catalog_loading = Loading::Busy;
         }
-        self.background(opencode::models, |app, listed| match listed {
+        self.ask(Command::Models, |app, listed| match listed {
             Ok(models) => (app.catalog, app.catalog_loading) = (models, Loading::Ready),
             Err(error) => app.catalog_loading = Loading::Failed(error),
         });

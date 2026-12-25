@@ -46,8 +46,8 @@ pub fn header(app: &App, open: &OpenPr, k: &Kit) -> El {
             app.back();
         });
 
-    let tally = open.findings.tally();
-    let skipped = open.findings.findings.iter().filter(|f| f.decision == Some(Decision::Skip)).count();
+    let tally = open.findings().tally();
+    let skipped = open.findings().findings.iter().filter(|f| f.decision == Some(Decision::Skip)).count();
     let mut parts = Vec::new();
     if tally.kept > 0 {
         parts.push(format!("{} kept", tally.kept));
@@ -83,7 +83,7 @@ fn progress_strip(app: &App, open: &OpenPr, k: &Kit) -> El {
     let on_findings = app.tab == Tab::Findings;
     let spring = k.motion.control;
     if total > 24 {
-        let done = total.saturating_sub(open.findings.tally().undecided);
+        let done = total.saturating_sub(open.findings().tally().undecided);
         let pct = (done as f32 / total as f32).clamp(0.0, 1.0);
         let fill = el().key("progress-bar-fill").w(160.0 * pct).h(5.0).radius(PILL).fill(k.c.text_base).frame_motion(spring);
         let track = el().w(160.0).h(5.0).radius(PILL).fill(k.c.layer_02).child(fill);
@@ -114,7 +114,7 @@ fn progress_strip(app: &App, open: &OpenPr, k: &Kit) -> El {
 
     for (at, &index) in open.order.iter().enumerate() {
         let step = at + 1;
-        let finding = &open.findings.findings[index];
+        let finding = &open.findings().findings[index];
         let is_current = on_findings && open.cursor == step;
         let dot_w = if is_current { 18.0 } else { 7.0 };
         let base_dot = el().key(format!("pip-dot-{step}")).size(dot_w, 7.0).radius(PILL).frame_motion(spring).motion(spring);
@@ -128,7 +128,7 @@ fn progress_strip(app: &App, open: &OpenPr, k: &Kit) -> El {
         let pip = row()
             .key(format!("pip-{step}"))
             .role("button")
-            .label(format!("Finding {step}: {}", finding.title))
+            .label(format!("Finding {step}: {}", finding.headline()))
             .h(20.0)
             .px(5.0)
             .center()
@@ -202,7 +202,7 @@ fn pill_toolbar(app: &App, open: &OpenPr, k: &Kit) -> El {
         .child(next);
 
     if let Some(index) = open.current().filter(|&index| open.can_decide(index)) {
-        let decision = open.findings.findings[index].decision;
+        let decision = open.findings().findings[index].decision;
         bar = bar.child(pill_divider(k));
         let approved = decision == Some(Decision::Keep);
         let skipped = decision == Some(Decision::Skip);

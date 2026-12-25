@@ -72,10 +72,10 @@ impl Choice {
 }
 
 fn walk_label(open: &OpenPr) -> String {
-    if open.submitted.is_some() {
+    if open.submitted().is_some() {
         return "View submitted review".into();
     }
-    let (tally, screens) = (open.findings.tally(), open.unlooked());
+    let (tally, screens) = (open.findings().tally(), open.unlooked());
     let left: Vec<String> = [(tally.undecided, "finding"), (screens, "screen")].into_iter().filter(|(left, _)| *left > 0).map(|(left, what)| counted(left, what)).collect();
     let started = tally.undecided < tally.total || !open.looked.is_empty();
     match (left.is_empty(), started) {
@@ -97,7 +97,7 @@ pub fn of(app: &App) -> Vec<Choice> {
     let Some(open) = &app.pr else { return Vec::new() };
     let signals = app.inbox_row(&open.key).map_or(&[][..], |row| &row.signals);
     let hidden = hidden_news(app);
-    let running = app.running(&open.key);
+    let running = app.is_running(&open.key);
     let reviewed = open.review.is_some();
     let screens = app.screens(open);
     let captures = open.can_run_visual && match screens {
@@ -130,12 +130,12 @@ pub fn chosen(app: &App) -> Option<Choice> {
     }
     let saved = open.review.as_ref();
     let walk = if saved.is_some() || open.unlooked() > 0 { Choice::Findings } else { Choice::Changes };
-    if app.running(&open.key) {
+    if app.is_running(&open.key) {
         // Its screens can be looked at before the agent is through the code.
         return Some(if saved.is_some() { Choice::Changes } else { walk });
     }
     let top = app.inbox_row(&open.key).and_then(|row| row.signals.first());
-    let reviewed = saved.and_then(|saved| saved.saved_at());
+    let reviewed = saved.and_then(|saved| saved.saved_at);
     let has_news = top.is_some_and(|signal| !signal.asks_for_review() && reviewed.is_none_or(|reviewed| signal.at.map(SystemTime::from) > Some(reviewed)));
     Some(if !has_news && (saved.is_none() || app.stale(&open.key)) { Choice::Review } else { walk })
 }

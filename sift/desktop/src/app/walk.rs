@@ -2,8 +2,9 @@
 use rune::Tx;
 use rune_kit::diff::DiffLine;
 
-use super::{App, Step, Tab};
+use super::{App, OpenPr, Step, Tab};
 use crate::app::choices::Choice;
+use crate::protocol::Command;
 use crate::store::Decision;
 
 impl App {
@@ -17,32 +18,31 @@ impl App {
     /// Marks the chosen finding. The same decision again takes it back.
     pub fn decide(&mut self, decision: Decision) {
         let Some((index, open)) = self.pr.as_ref().and_then(|open| Some((open.current()?, open))) else { return };
-        let taken_back = open.findings.findings[index].decision == Some(decision);
+        let taken_back = open.findings().findings[index].decision == Some(decision);
         self.decide_at(index, (!taken_back).then_some(decision));
     }
 
     pub fn decide_at(&mut self, index: usize, decision: Option<Decision>) {
         let Some(open) = self.pr.as_mut().filter(|open| open.can_decide(index)) else { return };
-        let was = open.findings.findings[index].decision;
+        let was = open.findings().findings[index].decision;
         if was == decision {
             return;
         }
-        if let Err(error) = open.set_decision(index, decision) {
-            return self.fail(error);
-        }
         open.decided.push((index, was));
-        self.recount_open();
+        self.set_decision(index, decision);
+    }
+
+    fn set_decision(&mut self, finding: usize, decision: Option<Decision>) {
+        let Some(review) = self.pr.as_ref().and_then(OpenPr::review_id) else { return };
+        self.change_review(|review| review.findings.findings[finding].decision = decision);
+        self.command(Command::Decide { review, finding, decision });
     }
 
     pub(super) fn undo(&mut self) {
         let Some(open) = &mut self.pr else { return };
         let Some((index, was)) = open.decided.pop() else { return };
-        if let Err(error) = open.set_decision(index, was) {
-            open.decided.push((index, was));
-            return self.fail(error);
-        }
         let row = open.order.iter().position(|&i| i == index);
-        self.recount_open();
+        self.set_decision(index, was);
         if let Some(at) = row {
             self.read(at + 1);
         }

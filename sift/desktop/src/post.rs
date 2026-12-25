@@ -7,14 +7,15 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::github::{self, gh};
-use crate::pr::PrKey;
 use crate::process::run_verbose;
-use crate::store::{Attached, Finding, Findings, Saved};
+use crate::protocol::Post;
+use crate::store::{Attached, Finding, Findings, Review};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Submission {
     #[default]
     Pending,
@@ -63,20 +64,7 @@ impl Submission {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Post {
-    pub key: PrKey,
-    /// The review with findings to post, and their positions in it. Without, only the submission
-    /// goes to GitHub.
-    pub comments: Option<(Saved, Vec<usize>)>,
-    pub head: String,
-    /// The pending review that an earlier try left behind.
-    pub retry: Option<String>,
-    pub submission: Submission,
-    pub message: String,
-}
-
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Posted {
     pub submitted: bool,
     /// The pending review that is left when something failed.
@@ -86,14 +74,25 @@ pub struct Posted {
     pub posted: Vec<usize>,
     /// Those that were on GitHub already.
     pub skipped: Vec<usize>,
+    /// Why Sift could not note what was posted.
+    pub unsaved: Option<String>,
 }
 
-pub fn post(post: &Post) -> Result<Posted, String> {
+/// What a PR says once it is submitted. A comment that follows an approval leaves that in place.
+pub fn status(before: Option<String>, submission: Submission, head: &str) -> String {
+    before.filter(|_| submission == Submission::Comment).unwrap_or_else(|| format!("{} · {head:.7}", submission.done()))
+}
+
+/// Keeps the hosted pictures of a finding, named by its position.
+type Keep<'a> = dyn Fn(&BTreeMap<usize, Vec<Attached>>) -> Result<(), String> + 'a;
+
+/// Submits, with the picked findings of `review` when there are any.
+pub fn post(post: &Post, review: Option<&Review>, keep: &Keep) -> Result<Posted, String> {
     if post.head.is_empty() {
         return Err("Refresh the inbox to verify the PR commit before posting.".into());
     }
-    match &post.comments {
-        Some((saved, picks)) => post_comments(&Gh, post, saved, picks),
+    match review.filter(|_| !post.picks.is_empty()) {
+        Some(review) => post_comments(&Gh, post, review, keep),
         None => submit_bare(post),
     }
 }
@@ -352,34 +351,31 @@ fn pull_request_with_threads(github: &dyn Github, repo: &str, number: u64) -> Re
     Ok((pull, threads))
 }
 
-/// Hosts the local screenshots of `findings` and keeps their URLs in the saved review, so a retry
-/// after a failed post does not upload them again.
-fn host_pictures(github: &dyn Github, saved: &Saved, findings: &mut Findings, picks: &[usize]) -> Result<(), String> {
-    let mut hosted = Vec::new();
+/// Hosts the local screenshots of `findings` and keeps their URLs, so a retry after a failed post
+/// does not upload them again.
+fn host_pictures(github: &dyn Github, repo: &str, findings: &mut Findings, picks: &[usize], keep: &Keep) -> Result<(), String> {
+    let mut hosted = BTreeMap::new();
     for &pick in picks {
         let pictures = &mut findings.findings[pick].pictures;
+        let local = pictures.iter().any(|picture| picture.url.is_none());
         for picture in pictures.iter_mut().filter(|picture| picture.url.is_none()) {
-            picture.url = Some(github.upload(&saved.meta.key.repo, &picture.file, &picture.label.to_lowercase())?);
-            hosted.push(pick);
+            picture.url = Some(github.upload(repo, &picture.file, &picture.label.to_lowercase())?);
+        }
+        if local {
+            hosted.insert(pick, pictures.clone());
         }
     }
-    if hosted.is_empty() {
-        return Ok(());
-    }
-    saved.edit(|written| {
-        for pick in hosted {
-            let finding = &findings.findings[pick];
-            if let Some(written) = written.iter_mut().find(|written| written.flag == finding.flag) {
-                written.pictures.clone_from(&finding.pictures);
-            }
-        }
-    })
+    if hosted.is_empty() { Ok(()) } else { keep(&hosted) }
 }
 
 /// Posts the picked findings. A report that something failed carries the pending review to retry.
-fn post_comments(github: &dyn Github, post: &Post, saved: &Saved, picks: &[usize]) -> Result<Posted, String> {
+fn post_comments(github: &dyn Github, post: &Post, review: &Review, keep: &Keep) -> Result<Posted, String> {
     let (repo, number) = (post.key.repo.as_str(), post.key.number);
-    let mut findings = saved.findings()?;
+    let picks = &post.picks;
+    let mut findings = review.findings.clone();
+    if picks.iter().any(|&pick| pick >= findings.findings.len()) {
+        return Err("The review changed. Look at it again before posting.".into());
+    }
     let event = post.submission.event();
 
     let (pull, existing) = pull_request_with_threads(github, repo, number).map_err(|e| format!("Checking existing GitHub review threads failed: {e}"))?;
@@ -394,7 +390,7 @@ fn post_comments(github: &dyn Github, post: &Post, saved: &Saved, picks: &[usize
     let files = github.files(repo, number).map_err(|e| format!("Fetching the GitHub PR diff failed: {e}"))?;
     let diff: BTreeMap<String, Patch> = files.into_iter().map(|(file, patch)| (file, parse_patch(&patch))).collect();
 
-    let review_sha = &saved.meta.sha;
+    let review_sha = &review.meta.sha;
     let (mut fresh, mut skipped, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for &pick in picks {
         let finding = &findings.findings[pick];
@@ -406,7 +402,7 @@ fn post_comments(github: &dyn Github, post: &Post, saved: &Saved, picks: &[usize
             fresh.push((pick, placement));
         }
     }
-    host_pictures(github, saved, &mut findings, &fresh.iter().map(|(pick, _)| *pick).collect::<Vec<_>>())?;
+    host_pictures(github, repo, &mut findings, &fresh.iter().map(|(pick, _)| *pick).collect::<Vec<_>>(), keep)?;
     let (folded, threads): (Vec<_>, Vec<_>) = fresh.iter().map(|(pick, placement)| (*pick, &findings.findings[*pick], placement)).partition(|(_, _, placement)| placement.kind == Kind::Body);
     if pending.is_some() && !folded.is_empty() {
         return Err("Some comments no longer match the diff. Review them before submitting the pending review.".into());
@@ -467,17 +463,16 @@ fn post_comments(github: &dyn Github, post: &Post, saved: &Saved, picks: &[usize
     let failures = if failed.is_empty() { vec![] } else { ["Failed:".to_string()].into_iter().chain(failed.iter().cloned()).collect() };
     let message = [summary].into_iter().chain(notes).chain(failures).collect::<Vec<_>>().join("\n\n");
     let retry = (!failed.is_empty()).then_some(review_id);
-    Ok(Posted { submitted, retry, message, posted, skipped })
+    Ok(Posted { submitted, retry, message, posted, skipped, unsaved: None })
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::collections::VecDeque;
-    use std::fs;
 
     use super::*;
-    use crate::process::Scratch;
+    use crate::pr::PrKey;
     use crate::store::Meta;
 
     const PATCH: &str = "@@ -1,3 +1,4 @@\n a\n-b\n+B\n+C\n d\n@@ -20,2 +21,3 @@\n x\n+y\n+y\n\\ No newline at end of file";
@@ -561,24 +556,28 @@ mod tests {
 
     /// Everything in a saved review of o/r#42 at `sha`, and how it is posted at the commit `head`.
     struct Case {
-        saved: Saved,
+        review: RefCell<Review>,
         post: Post,
-        picks: Vec<usize>,
-        _dir: Scratch,
     }
 
     impl Case {
         fn new(sha: &str, head: &str, findings: &[Finding]) -> Case {
-            let dir = Scratch::new("post-test").unwrap();
             let key = PrKey::new("o/r", 42);
-            let saved = Saved::new(&dir.0, Meta { key: key.clone(), sha: sha.into(), ..Meta::default() }, chrono::NaiveDateTime::default(), "x");
-            fs::write(saved.findings_file(), json!({"tldr": "Summary", "findings": findings}).to_string()).unwrap();
-            let post = Post { key, comments: None, head: head.into(), retry: None, submission: Submission::Pending, message: String::new() };
-            Case { saved, post, picks: (0..findings.len()).collect(), _dir: dir }
+            let findings = Findings { tldr: "Summary".into(), findings: findings.to_vec(), ..Findings::default() };
+            let picks = (0..findings.findings.len()).collect();
+            let review = Review { meta: Meta { key: key.clone(), sha: sha.into(), ..Meta::default() }, findings, ..Review::default() };
+            let post = Post { key, review: None, picks, head: head.into(), retry: None, submission: Submission::Pending, message: String::new() };
+            Case { review: RefCell::new(review), post }
         }
 
         fn post(&self, github: &dyn Github) -> Result<Posted, String> {
-            post_comments(github, &self.post, &self.saved, &self.picks)
+            let review = self.review.borrow().clone();
+            post_comments(github, &self.post, &review, &|kept| {
+                for (&at, pictures) in kept {
+                    self.review.borrow_mut().findings.findings[at].pictures.clone_from(pictures);
+                }
+                Ok(())
+            })
         }
     }
 
@@ -787,13 +786,12 @@ mod tests {
         let github = Fake::default();
         let flag = finding(json!({"flag": "1", "pictures": [{"label": "Before", "file": "/b", "url": "https://kept"}, {"label": "After", "file": "/a"}]}));
         let mut posting = Case::new("abc", "abc", &[at("f.ts", 3), flag]);
-        posting.picks = vec![1];
+        posting.post.picks = vec![1];
         for _ in 0..2 {
             posting.post(&github).unwrap();
         }
         assert_eq!(*github.uploads.borrow(), [("o/r".to_string(), "/a".to_string(), "after".to_string())]);
-        let saved = &posting.saved.findings().unwrap().findings[1];
-        assert_eq!(saved.pictures.iter().map(|picture| picture.url.as_deref()).collect::<Vec<_>>(), [Some("https://kept"), Some("https://after")]);
+        assert_eq!(posting.review.borrow().findings.findings[1].pictures.iter().map(|picture| picture.url.as_deref()).collect::<Vec<_>>(), [Some("https://kept"), Some("https://after")]);
     }
 
     #[test]

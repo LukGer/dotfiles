@@ -1,5 +1,4 @@
 //! The text being written: comments, flags, instructions and answers.
-use std::path::PathBuf;
 use std::time::SystemTime;
 
 use rune::{TextEdit, Tx};
@@ -8,11 +7,11 @@ use rune_kit::diff::{LineRange, LineRef, Side};
 use super::pictures::file_of;
 use super::{App, OpenPr, element, focused};
 use crate::pr::PrKey;
-use crate::store::{Attached, Decision, Finding, Store};
+use crate::protocol::Command;
+use crate::store::{Attached, Decision, Finding, Review};
 use crate::visual::Picture;
 use crate::visual_run::Start;
 use crate::words::headline;
-use crate::{paths, save};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
@@ -34,7 +33,7 @@ pub struct Draft {
 /// Text that was closed before it was saved.
 pub(super) struct SetAside {
     key: PrKey,
-    review: Option<PathBuf>,
+    review: Option<String>,
     target: Target,
     text: String,
 }
@@ -48,7 +47,7 @@ impl App {
         }
         let Some(open) = &mut self.pr else { return };
         let text = match target {
-            Target::Comment(index) => open.findings.findings[index].comment.clone(),
+            Target::Comment(index) => open.findings().findings[index].comment.clone(),
             Target::Lines(range) if range.end.side == Side::Old || range.start.side == Side::Old => {
                 return self.fail("GitHub only takes comments from Sift on lines of the new version.");
             }
@@ -84,15 +83,11 @@ impl App {
             return;
         }
         if let Target::Comment(index) = draft.target {
-            let saved = open.review.as_ref().map_or(Ok(()), |saved| saved.edit_one(index, |finding| finding.comment.clone_from(&comment)));
-            return match saved {
-                Ok(()) => {
-                    open.findings.findings[index].comment = comment;
-                    self.drop_draft();
-                    self.decide_at(index, Some(Decision::Keep));
-                }
-                Err(error) => self.fail(format!("The comment was not saved: {error}")),
-            };
+            let Some(review) = open.review_id() else { return };
+            self.drop_draft();
+            self.change_review(|review| review.findings.findings[index].comment.clone_from(&comment));
+            self.command(Command::Reword { review, finding: index, comment });
+            return self.decide_at(index, Some(Decision::Keep));
         }
         let (target, key) = (draft.target, open.key.clone());
         if target == Target::Instructions {
@@ -104,27 +99,20 @@ impl App {
             return self.capture(key, Start::Reply(comment));
         }
         draft.saving = true;
-        let flag = open.flag(target, comment);
-        if let Some(saved) = open.review.clone() {
-            let result = saved.edit(|findings| findings.push(flag)).and_then(|()| open.show_review(saved));
-            return self.flagged(result);
-        }
-        let wanted = key.clone();
-        self.background(move || save::save_flag(&wanted, &flag), move |app, result| {
-            app.store = Store::load(&paths::store());
-            let saved = app.store.newest(&key).cloned();
-            let Some(open) = app.open_mut(&key) else { return };
-            let shown = result.and_then(|()| saved.map_or(Ok(()), |saved| open.show_review(saved)));
-            app.flagged(shown);
-        });
+        let finding = Box::new(open.flag(target, comment));
+        let review = open.review_id();
+        self.ask(Command::Flag { key, review, finding }, App::flagged);
     }
 
-    pub(super) fn flagged(&mut self, result: Result<(), String>) {
+    /// Shows the review that the flag went to.
+    pub(super) fn flagged(&mut self, result: Result<Review, String>) {
         match result {
-            Ok(()) => {
+            Ok(review) => {
                 let target = self.pr.as_ref().and_then(|open| open.draft.as_ref()).map(|draft| draft.target);
                 self.drop_draft();
-                self.recount_open();
+                if let Some(open) = self.open_mut(&review.meta.key) {
+                    open.show_review(review);
+                }
                 if let Some(Target::Shot(shot)) = target {
                     self.change_pr(|open| open.looked.extend(open.shots().get(shot).map(|shot| shot.id.clone())));
                     self.save_looked();

@@ -1,15 +1,15 @@
 //! Keeps the inbox current: reloads when GitHub says something changed, and takes your marks.
-use std::fs;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 use super::github::{self, Gh};
 use super::Row;
 use super::rows::{self, Marking};
-use crate::paths;
+use crate::db::Db;
 use crate::pr::PrKey;
 
 /// GitHub's X-Poll-Interval for notifications.
@@ -27,55 +27,58 @@ pub enum Command {
 }
 
 /// The inbox as it now is. `rows` is `None` until a load has succeeded.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Update {
     pub rows: Option<Vec<Row>>,
     /// The PRs that newly need you.
+    #[serde(skip)]
     pub alerts: Vec<Alert>,
     pub error: String,
     /// Whether the rows are new from GitHub, not only marked.
     pub reloaded: bool,
+    /// Whether newer rows are on their way.
+    pub loading: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Alert {
     pub key: PrKey,
     pub text: String,
 }
 
-/// Keeps the inbox current until `commands` closes, telling `update` every change.
-pub fn watch(commands: Receiver<Command>, update: impl FnMut(Update)) {
+/// Keeps the inbox current until `commands` closes, telling `update` every change. It leaves GitHub
+/// alone while nobody is `watched`ing.
+pub fn watch(db: Arc<Db>, commands: Receiver<Command>, watched: impl Fn() -> bool, update: impl FnMut(Update)) {
     let gh: Box<Gh<'static>> = Box::new(github::run_gh);
-    let marks = paths::inbox_marks();
     let load = {
-        let marks = marks.clone();
+        let db = db.clone();
         Box::new(move || {
             let snapshot = github::fetch(&github::run_gh)?;
-            Ok(rows::build(snapshot.prs, &snapshot.requested, &snapshot.threads, &rows::load_marks(&marks)?, &snapshot.viewer))
+            Ok(rows::build(snapshot.prs, &snapshot.requested, &snapshot.threads, &db.marks()?, &snapshot.viewer))
         })
     };
-    Watch { load, gh, marks, cache: paths::inbox_rows(), now: Utc::now, rows: None, tag: String::new(), updated: None }.run(commands, POLL, update);
+    let rows = db.inbox().ok().filter(|rows| !rows.is_empty());
+    Watch { load, gh, db, now: Utc::now, rows, tag: String::new(), updated: None }.run(commands, POLL, watched, update);
 }
 
 struct Watch {
     load: Box<dyn Fn() -> Result<Vec<Row>, String>>,
     gh: Box<Gh<'static>>,
-    marks: PathBuf,
-    cache: PathBuf,
+    db: Arc<Db>,
     now: fn() -> DateTime<Utc>,
     rows: Option<Vec<Row>>,
     tag: String,
+    /// When GitHub was last asked.
     updated: Option<DateTime<Utc>>,
 }
 
 impl Watch {
-    fn run(mut self, commands: Receiver<Command>, poll: Duration, mut update: impl FnMut(Update)) {
-        self.reload(&mut update);
+    fn run(mut self, commands: Receiver<Command>, poll: Duration, watched: impl Fn() -> bool, mut update: impl FnMut(Update)) {
         loop {
             match commands.recv_timeout(poll) {
                 Ok(Command::Reload) => self.reload(&mut update),
                 Ok(Command::Mark(marking, keys)) => self.mark(marking, &keys, &mut update),
-                Err(RecvTimeoutError::Timeout) if self.due() => self.reload(&mut update),
+                Err(RecvTimeoutError::Timeout) if watched() && self.due() => self.reload(&mut update),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -108,16 +111,20 @@ impl Watch {
 
     fn mark(&mut self, marking: Marking, keys: &[PrKey], update: &mut impl FnMut(Update)) {
         let now = (self.now)();
-        let mut rows = self.rows.take().unwrap_or_default();
         let mut errors = Vec::new();
         let mut read = Vec::new();
-        for row in rows.iter_mut().filter(|row| keys.contains(&row.key())) {
+        for row in self.rows.iter_mut().flatten().filter(|row| keys.contains(&row.key())) {
             if (marking == Marking::Read || marking == Marking::Hidden && row.unread) && !row.thread_id.is_empty() {
                 read.push(row.thread_id.clone());
             }
-            errors.extend(rows::mark(&self.marks, row, marking, now).err());
+            let key = row.key();
+            let saved = self.db.marks().and_then(|mut marks| {
+                let mark = marks.entry(key.id()).or_default();
+                rows::mark(mark, row, marking, now);
+                self.db.set_mark(&key, mark)
+            });
+            errors.extend(saved.err());
         }
-        self.rows = Some(rows);
         self.save();
         update(self.update(Vec::new(), errors.join("\n")));
         for thread in read {
@@ -128,15 +135,15 @@ impl Watch {
     }
 
     fn update(&self, alerts: Vec<Alert>, error: String) -> Update {
-        Update { rows: self.rows.clone(), alerts, error, reloaded: false }
+        Update { rows: self.rows.clone(), alerts, error, ..Update::default() }
     }
 
-    /// Keeps the rows for the window's next start.
+    /// Keeps the rows for the next start.
     fn save(&self) {
-        if let (Some(rows), Some(dir)) = (&self.rows, self.cache.parent())
-            && let Ok(data) = serde_json::to_vec(rows)
+        if let Some(rows) = &self.rows
+            && let Err(error) = self.db.set_inbox(rows)
         {
-            let _ = fs::create_dir_all(dir).and_then(|()| fs::write(&self.cache, data));
+            eprintln!("{error}");
         }
     }
 }
@@ -186,11 +193,11 @@ mod tests {
             loads[loaded.get() - 1].clone()
         });
         let (tx, rx) = mpsc::channel();
-        commands.into_iter().for_each(|command| tx.send(command).unwrap());
+        [Command::Reload].into_iter().chain(commands).for_each(|command| tx.send(command).unwrap());
         drop(tx);
         let mut updates = Vec::new();
-        let watch = Watch { load, gh, marks: dir.0.join("marks.json"), cache: dir.0.join("rows.json"), now: || start() + chrono::Duration::hours(5), rows: None, tag: String::new(), updated: None };
-        watch.run(rx, Duration::from_secs(3600), |update| updates.push(update));
+        let watch = Watch { load, gh, db: Arc::new(Db::open(&dir.0).unwrap()), now: || start() + chrono::Duration::hours(5), rows: None, tag: String::new(), updated: None };
+        watch.run(rx, Duration::from_secs(3600), || true, |update| updates.push(update));
         let patched = patched.lock().unwrap().clone();
         (updates, patched)
     }

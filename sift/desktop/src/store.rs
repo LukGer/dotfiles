@@ -1,5 +1,5 @@
-//! Saved reviews: the metadata, findings and packet files `sift review` writes.
-use std::collections::{BTreeMap, BTreeSet};
+//! Reviews: the files `sift review` writes, and what Sift makes of them.
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -33,7 +33,7 @@ impl Workflow {
 }
 
 /// What a review is of and how it was made. The plugins in `sift/review` read it too.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Meta {
     #[serde(flatten)]
     pub key: PrKey,
@@ -79,8 +79,26 @@ impl Meta {
     pub fn at(now: NaiveDateTime) -> Meta {
         Meta { at: now.format("%Y-%m-%d %H:%M").to_string(), ..Meta::default() }
     }
+
+    pub fn by_agent(&self) -> bool {
+        !self.tool.starts_with(READER)
+    }
 }
 
+/// A finished review, with what you decided about it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Review {
+    pub id: String,
+    pub meta: Meta,
+    pub findings: Findings,
+    /// How you submitted it.
+    pub submitted: Option<String>,
+    /// Whether you have not opened it yet.
+    pub unopened: bool,
+    pub saved_at: Option<SystemTime>,
+}
+
+/// The files of a review.
 #[derive(Clone, Debug)]
 pub struct Saved {
     pub meta: Meta,
@@ -88,22 +106,11 @@ pub struct Saved {
 }
 
 /// A review that has started and not finished, whichever Sift started it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Running {
     pub model: String,
     pub passes: Vec<(String, bool)>,
     pub tools: usize,
-}
-
-#[derive(Default)]
-pub struct Store {
-    /// Finished reviews per PR, newest first.
-    pub finished: BTreeMap<PrKey, Vec<Saved>>,
-    pub running: BTreeMap<PrKey, Running>,
-    /// PRs whose newest review you have not opened yet.
-    pub unopened: BTreeSet<PrKey>,
-    /// Where it was loaded from.
-    pub dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -181,7 +188,13 @@ impl Finding {
         self.severity == "P3"
     }
 
-    fn is_open(&self) -> bool {
+    /// The title as lists show it.
+    pub fn headline(&self) -> String {
+        let named = if self.title.trim().is_empty() { words::headline(&self.comment) } else { self.title.replace('`', "") };
+        words::title(&named)
+    }
+
+    pub fn is_open(&self) -> bool {
         matches!(self.decision, None | Some(Decision::Keep))
     }
 
@@ -204,7 +217,7 @@ impl Finding {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Findings {
     #[serde(default)]
     pub tldr: String,
@@ -218,7 +231,7 @@ pub struct Findings {
     pub other: Map<String, Value>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Previous {
     pub finding: String,
     pub status: String,
@@ -258,8 +271,14 @@ impl Saved {
     }
 
     pub fn all(dir: &Path) -> Vec<Saved> {
+        Saved::unknown(dir, &BTreeSet::new())
+    }
+
+    /// The reviews whose names are not in `known`, the newest first.
+    pub fn unknown(dir: &Path, known: &BTreeSet<String>) -> Vec<Saved> {
         let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
         let mut files: Vec<PathBuf> = files.filter(|path| path.extension().is_some_and(|extension| extension == "json")).collect();
+        files.retain(|path| path.file_stem().is_some_and(|name| !known.contains(&*name.to_string_lossy())));
         files.sort_unstable_by(|a, b| b.cmp(a));
         files.into_iter().filter_map(|file| Some(Saved { meta: serde_json::from_slice(&fs::read(&file).ok()?).ok()?, base: file.with_extension("") })).collect()
     }
@@ -269,8 +288,18 @@ impl Saved {
         &self.base
     }
 
-    pub fn by_agent(&self) -> bool {
-        !self.meta.tool.starts_with(READER)
+    /// The store it is in.
+    pub fn dir(&self) -> Option<&Path> {
+        self.base.parent()
+    }
+
+    pub fn name(&self) -> String {
+        self.base.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// The files of the review `id`, whose metadata does not matter.
+    pub fn named(dir: &Path, id: &str) -> Saved {
+        Saved { meta: Meta::default(), base: dir.join(id) }
     }
 
     fn file(&self, extension: &str) -> PathBuf {
@@ -327,7 +356,7 @@ impl Saved {
 
     /// Removes a review that never started.
     pub fn discard(&self) {
-        for file in [self.meta_file(), self.findings_file(), self.packet_file(), self.progress_file(), self.lock_file()] {
+        for file in [self.meta_file(), self.findings_file(), self.packet_file(), self.progress_file(), self.previous_file(), self.lock_file()] {
             let _ = fs::remove_file(file);
         }
     }
@@ -353,99 +382,40 @@ impl Saved {
         self.file("submitted")
     }
 
-    pub fn submitted(&self) -> Option<String> {
-        fs::read_to_string(self.submitted_file()).ok()
-    }
-
-    pub fn mark_submitted(&self, how: &str) -> Result<(), String> {
-        fs::write(self.submitted_file(), how).map_err(|e| e.to_string())
-    }
-
-    fn written_findings(&self) -> Result<Findings, String> {
+    pub fn findings(&self) -> Result<Findings, String> {
         let path = self.findings_file();
         let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// The findings, each with a title that fits a list.
-    pub fn findings(&self) -> Result<Findings, String> {
-        let mut findings = self.written_findings()?;
-        for finding in &mut findings.findings {
-            let named = if finding.title.trim().is_empty() { words::headline(&finding.comment) } else { finding.title.replace('`', "") };
-            finding.title = words::title(&named);
-        }
-        Ok(findings)
+    /// The findings with your decisions, as they were when the next review started.
+    pub fn previous_file(&self) -> PathBuf {
+        self.file("previous")
     }
 
-    /// Changes the findings as they are written now, whoever else changed them since.
-    pub fn edit(&self, change: impl FnOnce(&mut Vec<Finding>)) -> Result<(), String> {
-        let mut findings = self.written_findings()?;
-        change(&mut findings.findings);
-        let json = serde_json::to_string_pretty(&findings).map_err(|e| e.to_string())?;
-        replace_file(&self.findings_file(), json + "\n")
-    }
-
-    pub fn edit_one(&self, index: usize, change: impl FnOnce(&mut Finding)) -> Result<(), String> {
-        self.edit(|findings| {
-            if let Some(finding) = findings.get_mut(index) {
-                change(finding);
-            }
+    /// The finished review these files hold.
+    pub fn review(&self) -> Result<Review, String> {
+        Ok(Review {
+            id: self.name(),
+            meta: self.meta.clone(),
+            findings: self.findings()?,
+            submitted: fs::read_to_string(self.submitted_file()).ok(),
+            unopened: self.unopened_file().exists(),
+            saved_at: self.saved_at(),
         })
     }
 
-    pub fn saved_at(&self) -> Option<SystemTime> {
+    fn saved_at(&self) -> Option<SystemTime> {
         fs::metadata(self.review_file()).and_then(|m| m.modified()).ok()
     }
 
-    fn running(&self) -> Option<Running> {
+    pub fn running(&self) -> Option<Running> {
         is_held(&self.lock_file()).then(|| progress(&fs::read_to_string(self.progress_file()).unwrap_or_default(), self.meta.model.clone()))
     }
 }
 
 fn has_content(file: &Path) -> bool {
     fs::metadata(file).is_ok_and(|file| file.len() > 0)
-}
-
-impl Store {
-    pub fn load(dir: &Path) -> Store {
-        let mut store = Store { dir: Some(dir.into()), ..Store::default() };
-        for saved in Saved::all(dir) {
-            let key = saved.meta.key.clone();
-            // Its run still checks a review that the agent just wrote.
-            if let Some(running) = saved.running() {
-                store.running.entry(key).or_insert(running);
-            } else if saved.is_finished() {
-                store.finished.entry(key).or_default().push(saved);
-            }
-        }
-        store.unopened = store.finished.iter().filter(|(_, reviews)| reviews[0].unopened_file().exists()).map(|(key, _)| key.clone()).collect();
-        store
-    }
-
-    pub fn opened(&mut self, key: &PrKey) -> Result<(), String> {
-        if !self.unopened.remove(key) {
-            return Ok(());
-        }
-        self.newest(key).map_or(Ok(()), |saved| fs::remove_file(saved.unopened_file())).map_err(|e| e.to_string())
-    }
-
-    pub fn newest(&self, key: &PrKey) -> Option<&Saved> {
-        self.finished.get(key)?.first()
-    }
-
-    /// Copies the reader's unposted flags from older reviews into the newest one.
-    pub fn carry_flags(&self, key: &PrKey) -> Result<(), String> {
-        let Some([newest, older @ ..]) = self.finished.get(key).map(Vec::as_slice) else { return Ok(()) };
-        let mut known = newest.findings()?.findings;
-        let had = known.len();
-        for finding in older.iter().filter_map(|saved| saved.findings().ok()).flat_map(|review| review.findings) {
-            if finding.flag.is_some() && finding.is_open() && known.iter().all(|other| other.flag != finding.flag) {
-                known.push(finding);
-            }
-        }
-        let carried = known.split_off(had);
-        if carried.is_empty() { Ok(()) } else { newest.edit(|findings| findings.extend(carried)) }
-    }
 }
 
 fn progress(events: &str, model: String) -> Running {
@@ -517,24 +487,6 @@ mod tests {
     }
 
     #[test]
-    fn unposted_flags_move_to_the_newest_review_once() {
-        let dir = Scratch::new("flags-test").unwrap();
-        let flag = |id: &str, decision| Finding { flag: Some(id.into()), decision: Some(decision), ..finding("P2", "bug", &[]) };
-        for (day, findings) in [
-            (1, vec![flag("a", Decision::Keep), flag("b", Decision::Posted), flag("c", Decision::Skip), finding("P1", "bug", &[])]),
-            (2, vec![finding("P2", "bug", &[])]),
-        ] {
-            finished(&dir.0, 1, day, "t", &serde_json::json!({"tldr": "t", "findings": findings}).to_string());
-        }
-        let (store, key) = (Store::load(&dir.0), PrKey::new("o/r", 1));
-        for _ in 0..2 {
-            store.carry_flags(&key).unwrap();
-            let flags: Vec<_> = store.newest(&key).unwrap().findings().unwrap().findings.into_iter().map(|f| f.flag).collect();
-            assert_eq!(flags, [None, Some("a".to_owned())]);
-        }
-    }
-
-    #[test]
     fn progress_pairs_passes_that_share_a_label() {
         let events = r#"{"kind":"tool","label":"read"}
 {"kind":"agent_start","label":"Deep"}
@@ -547,38 +499,19 @@ not json"#;
     }
 
     #[test]
-    fn a_store_separates_finished_running_and_broken_reviews() {
+    fn only_a_finished_review_that_no_run_holds_is_ready() {
         let dir = Scratch::new("store-test").unwrap();
-        for (day, title) in [(1, "old"), (2, "new")] {
-            finished(&dir.0, 1, day, title, r#"{"tldr": "t", "findings": []}"#);
+        let ready = finished(&dir.0, 1, 1, "ready", r#"{"tldr": "t", "findings": []}"#);
+        let checked = finished(&dir.0, 2, 2, "written, and still being checked", "{}");
+        let interrupted = finished(&dir.0, 3, 3, "interrupted", "{}");
+        fs::write(interrupted.review_file(), "").unwrap();
+        let _run = checked.hold().unwrap();
+        fs::write(dir.0.join("20260104-000000__o_r__4__x.json"), "{").unwrap();
+        for (saved, is_ready, is_running) in [(&ready, true, false), (&checked, false, true), (&interrupted, false, false)] {
+            assert_eq!((saved.ready(), saved.running().is_some()), (is_ready, is_running), "{}", saved.meta.title);
         }
-        let unfinished = [(2, "running"), (4, "interrupted")].map(|(pr, title)| finished(&dir.0, pr, 3, title, "{}"));
-        for saved in &unfinished {
-            fs::write(saved.review_file(), "").unwrap();
-        }
-        let checked = finished(&dir.0, 5, 3, "written, and still being checked", "{}");
-        let _running = [&unfinished[0], &checked].map(|saved| saved.hold().unwrap());
-        // Not held and let go: a program that another test starts could still have it.
-        fs::write(unfinished[1].lock_file(), "").unwrap();
-        fs::write(dir.0.join("20260104-000000__o_r__3__x.json"), "{").unwrap();
-
-        let store = Store::load(&dir.0);
-        assert_eq!(store.newest(&PrKey::new("o/r", 1)).unwrap().meta.title, "new");
-        assert_eq!(store.finished.len(), 1);
-        assert_eq!(store.running.keys().collect::<Vec<_>>(), [&PrKey::new("o/r", 2), &PrKey::new("o/r", 5)]);
-    }
-
-    #[test]
-    fn an_edit_keeps_what_sift_does_not_know() {
-        let dir = Scratch::new("edit-test").unwrap();
-        let saved = finished(&dir.0, 1, 1, "t", r#"{"tldr":"t","extra":1,"findings":[{"file":"a","line":1,"anchor":"x","category":"bug","severity":"P1","title":"t","comment":"c","specialist":"security","verification":[{"model":"m","verdict":"confirmed","reason":"r","seen":2}]}]}"#);
-        saved.edit_one(0, |finding| finding.comment = "edited".into()).unwrap();
-        assert_eq!(saved.findings().unwrap().tally(), Tally { total: 1, undecided: 1, kept: 0 });
-        saved.edit_one(0, |finding| finding.decision = Some(Decision::Keep)).unwrap();
-        let findings = saved.findings().unwrap();
-        assert_eq!(findings.tally(), Tally { total: 1, undecided: 0, kept: 1 });
-        assert_eq!((findings.findings[0].comment.as_str(), findings.findings[0].anchor.as_str()), ("edited", "x"));
-        let finding = &findings.findings[0];
-        assert_eq!((&findings.other["extra"], &finding.other["specialist"], &finding.verification[0].other["seen"]), (&Value::from(1), &Value::from("security"), &Value::from(2)));
+        let titles = |known: &[&Saved]| Saved::unknown(&dir.0, &known.iter().map(|saved| saved.name()).collect()).iter().map(|saved| saved.meta.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&[]), ["interrupted", "written, and still being checked", "ready"]);
+        assert_eq!(titles(&[&checked, &interrupted]), ["ready"]);
     }
 }

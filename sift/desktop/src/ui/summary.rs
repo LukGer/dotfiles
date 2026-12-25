@@ -17,7 +17,7 @@ pub fn view(app: &App, open: &OpenPr, k: &Kit) -> El {
     let mut posted = Vec::new();
     for (at, &index) in open.order.iter().enumerate() {
         let step = at + 1;
-        match open.findings.findings[index].decision {
+        match open.findings().findings[index].decision {
             Some(Decision::Keep) => approved.push((step, index)),
             None => undecided.push((step, index)),
             Some(Decision::Skip) => skipped.push((step, index)),
@@ -25,7 +25,7 @@ pub fn view(app: &App, open: &OpenPr, k: &Kit) -> El {
         }
     }
 
-    let state = if let Some(status) = &open.submitted { status.as_str() } else if open.has_more() { "Review summary" } else if !approved.is_empty() { "Ready to post" } else if open.review.is_some() && open.order.is_empty() { "No findings" } else { "Review summary" };
+    let state = if let Some(status) = open.submitted() { status } else if open.has_more() { "Review summary" } else if !approved.is_empty() { "Ready to post" } else if open.review.is_some() && open.order.is_empty() { "No findings" } else { "Review summary" };
     let subtitle = format!("{} kept · {} skipped{}", approved.len(), skipped.len(), if undecided.is_empty() { String::new() } else { format!(" · {} left", undecided.len()) });
     let mut page = col()
         .key("review-summary")
@@ -40,8 +40,8 @@ pub fn view(app: &App, open: &OpenPr, k: &Kit) -> El {
         )
         .child(context(open, k))
         .children(screens_summary(app, open, k));
-    if !open.findings.tldr.is_empty() {
-        page = page.child(markdown(open.findings.tldr.clone()).build(k));
+    if !open.findings().tldr.is_empty() {
+        page = page.child(markdown(open.findings().tldr.clone()).build(k));
     }
 
     if !approved.is_empty() {
@@ -84,7 +84,7 @@ fn summary_group(title: &'static str, rows: &[(usize, usize)], open: &OpenPr, k:
         if i > 0 {
             list = list.child(rule(k));
         }
-        let finding = &open.findings.findings[index];
+        let finding = &open.findings().findings[index];
         let muted = matches!(finding.decision, Some(Decision::Skip | Decision::Posted));
         let toggle = match finding.decision {
             Some(Decision::Keep) => Some(("Skip", Decision::Skip)),
@@ -104,7 +104,7 @@ fn summary_group(title: &'static str, rows: &[(usize, usize)], open: &OpenPr, k:
         let item = row()
             .key(format!("summary-row-{step}"))
             .role("button")
-            .label(format!("Finding {step}: {}", finding.title))
+            .label(format!("Finding {step}: {}", finding.headline()))
             .w_full()
             .px(12.0)
             .py(10.0)
@@ -113,7 +113,7 @@ fn summary_group(title: &'static str, rows: &[(usize, usize)], open: &OpenPr, k:
             .hover_fill(k.c.hover)
             .child(severity_badge(finding, k))
             .child(icons::draw(icons::category(&finding.category), 15.0, if muted { k.c.text_faint } else { k.c.text_muted }))
-            .child(text(finding.title.clone()).font(k.ty.ui).color(if muted { k.c.text_faint } else { k.c.text_base }).truncate().grow(1.0).min_w(0.0))
+            .child(text(finding.headline()).font(k.ty.ui).color(if muted { k.c.text_faint } else { k.c.text_base }).truncate().grow(1.0).min_w(0.0))
             .children(toggle_btn)
             .on_press(move |app: &mut App| app.read(step));
         list = list.child(item);

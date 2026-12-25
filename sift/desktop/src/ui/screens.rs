@@ -156,7 +156,7 @@ fn shots(app: &App, open: &OpenPr, k: &Kit) -> El {
 fn shot_row(open: &OpenPr, i: usize, shot: &Shot, k: &Kit) -> El {
     let chosen = open.shot == i;
     let looked = open.looked.contains(&shot.id);
-    let flagged = open.findings.findings.iter().any(|finding| finding.screen.as_ref() == Some(&shot.name()));
+    let flagged = open.findings().findings.iter().any(|finding| finding.screen.as_ref() == Some(&shot.name()));
     let mark = if flagged { icons::draw(&icons::FLAG, 14.0, k.c.warning.icon) } else if looked { check(k.c.success.icon) } else { text(shot.num.clone()).font(k.ty.small).color(k.c.text_faint) };
     let line = row()
         .key(element::shot(i))

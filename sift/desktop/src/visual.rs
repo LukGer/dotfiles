@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::words;
 
@@ -18,13 +18,13 @@ const RUNS: &str = ".reviews";
 const START: &str = "<!-- visual-review:start -->";
 const END: &str = "<!-- visual-review:end -->";
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub enum Source {
     LocalRun,
     Description,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Run {
     pub source: Source,
     /// When a run on this machine was composed.
@@ -33,7 +33,7 @@ pub struct Run {
     pub shots: Vec<Shot>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Shot {
     /// Names this capture, so a new one of the same state has to be looked at again.
     pub id: String,
@@ -47,13 +47,13 @@ pub struct Shot {
     pub after: Option<Picture>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub enum Picture {
     File(PathBuf),
     Url(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Verdict {
     /// Board images carry their verdicts in the picture.
     #[default]

@@ -5,8 +5,9 @@ use std::time::{Duration, SystemTime};
 
 use super::{App, Loading, OpenPr, Tab};
 use crate::pr::PrKey;
-use crate::visual_run::{self, Log, Start, Status};
-use crate::{github, paths, visual};
+use crate::protocol::Command;
+use crate::visual_run::{Log, Start, Status};
+use crate::{paths, visual};
 
 /// Between the lines of a visual review's output that came together.
 const LINE_BY_LINE: Duration = Duration::from_millis(80);
@@ -42,53 +43,38 @@ pub enum Compare {
 }
 
 impl App {
-    /// Looks more often than at the reviews, so the log flows.
-    pub(super) fn watch_captures(&self) {
-        let Some(handle) = self.handle.clone() else { return };
-        thread::spawn(move || {
-            let mut seen = None;
-            let mut steps = 0;
-            loop {
-                thread::sleep(if steps > 0 { LINE_BY_LINE } else { Duration::from_millis(250) });
-                let captures = visual_run::load(&paths::store());
-                if seen.as_ref() != Some(&captures) {
-                    seen = Some(captures.clone());
-                    steps = Log::KEPT;
-                }
-                if steps > 0 {
-                    steps -= 1;
-                    handle.update(|app, tx| {
-                        // No input caused this, so its motion would be skipped.
-                        tx.animated();
-                        app.take_captures(captures);
-                    });
-                }
-            }
-        });
+    /// Takes the state of every run, but only the next line of its output. The others follow.
+    pub(super) fn take_captures(&mut self, captures: BTreeMap<PrKey, Status>) {
+        let flows = self.latest_captures != self.captures;
+        self.latest_captures = captures;
+        self.cancelling.retain(|key| matches!(self.latest_captures.get(key), Some(Status::Running(_))));
+        self.flow();
+        if !flows {
+            self.keep_flowing();
+        }
     }
 
-    /// Takes the latest state of every run, but only the next line of its output.
-    pub(super) fn take_captures(&mut self, mut captures: BTreeMap<PrKey, Status>) {
-        let stopped: Vec<(PrKey, Option<&str>)> = captures.iter().filter(|(key, _)| self.capturing(key)).filter_map(|(key, status)| match status {
-            Status::Running(_) => None,
-            Status::Waiting(_) if !status.needs_answer() => None,
-            Status::Waiting(_) => Some((key.clone(), Some("The visual review needs you"))),
-            // The code review says so once both are ready.
-            Status::Done => Some((key.clone(), (!self.running(key)).then_some("Your screens are ready"))),
-        }).collect();
+    /// Brings the output on show one line closer to the latest.
+    fn flow(&mut self) {
+        let mut captures = self.latest_captures.clone();
         for (key, status) in &mut captures {
             if let (Status::Running(latest), Some(Status::Running(shown))) = (status, self.captures.remove(key)) {
                 *latest = shown.follow(latest);
             }
         }
         self.captures = captures;
-        self.cancelling.retain(|key| matches!(self.captures.get(key), Some(Status::Running(_))));
-        for (key, news) in stopped {
-            self.show_captures(&key);
-            if let Some(news) = news {
-                self.alert(&key, news);
-            }
-        }
+    }
+
+    fn keep_flowing(&self) {
+        let Some(handle) = self.handle.clone().filter(|_| self.captures != self.latest_captures) else { return };
+        thread::spawn(move || {
+            thread::sleep(LINE_BY_LINE);
+            handle.update(|app, tx| {
+                tx.animated();
+                app.flow();
+                app.keep_flowing();
+            });
+        });
     }
 
     pub fn capturing(&self, key: &PrKey) -> bool {
@@ -140,7 +126,7 @@ impl App {
         }
         let current = self.pr.as_ref().is_some_and(|open| matches!(self.screens(open), Screens::Captured { outdated: false, .. } | Screens::Asking));
         let (wanted, key) = (key.clone(), key.clone());
-        self.background(move || github::diff(&wanted), move |app, diff| {
+        self.ask(Command::Diff(wanted), move |app, diff: Result<String, String>| {
             if !current && diff.is_ok_and(|diff| visual::shows_on_screen(&diff)) {
                 app.capture(key, start);
             }
@@ -157,16 +143,11 @@ impl App {
             return;
         }
         self.captures.insert(key.clone(), Status::Running(Log::default()));
-        self.background(move || (visual_run::launch(&key, start), visual_run::load(&paths::store())), |app, (result, captures)| {
-            app.take_captures(captures);
-            if let Err(error) = result {
-                app.fail(error);
-            }
-        });
+        self.command(Command::Capture { key, start });
     }
 
-    /// Shows a PR's new screens. A run writes over the files of the one before it.
-    fn show_captures(&mut self, key: &PrKey) {
+    /// Drops the pictures of a PR's screens. A run writes over the files of the one before it.
+    pub(super) fn forget_captured(&mut self, key: &PrKey) {
         let clone = paths::clone_of(key);
         self.pictures.retain(|path, image| {
             let old = visual::is_captured_in(&clone, path);
@@ -175,15 +156,6 @@ impl App {
             }
             !old
         });
-        if let Some(open) = self.open_mut(key) {
-            open.find_visual();
-        }
-        self.recount(key);
-        self.load_pictures();
-    }
-
-    pub(super) fn looked(&self, key: &PrKey) -> BTreeSet<String> {
-        self.store.dir.as_ref().map(|dir| visual_run::looked(dir, key)).unwrap_or_default()
     }
 
     /// Marks the chosen screen as looked at, or takes that back.
@@ -200,9 +172,11 @@ impl App {
         let Some(open) = &mut self.pr else { return };
         let shown: BTreeSet<String> = open.shots().iter().map(|shot| shot.id.clone()).collect();
         open.looked.retain(|id| shown.contains(id));
-        let saved = self.store.dir.as_ref().map_or(Ok(()), |dir| visual_run::set_looked(dir, &open.key, &open.looked));
-        self.report("Sift could not save that you looked at this screen", saved);
-        self.recount_open();
+        let (key, screens) = (open.key.clone(), open.looked.clone());
+        if let Some(dossier) = self.prs.get_mut(&key) {
+            dossier.screens.looked.clone_from(&screens);
+        }
+        self.command(Command::Looked { key, screens });
     }
 
     pub fn show_side(&mut self, before: bool) {
@@ -228,8 +202,8 @@ impl App {
     pub fn cancel_visual_review(&mut self) {
         let Some(key) = self.chosen().filter(|key| self.capturing(key)) else { return };
         if self.cancelling.insert(key.clone()) {
-            self.background(move || (visual_run::cancel(&paths::store(), &key), key), |app, (result, key)| {
-                if let Err(error) = result {
+            self.ask(Command::CancelCapture(key.clone()), move |app, cancelled: Result<(), String>| {
+                if let Err(error) = cancelled {
                     app.cancelling.remove(&key);
                     app.fail(format!("The visual review was not cancelled: {error}"));
                 }

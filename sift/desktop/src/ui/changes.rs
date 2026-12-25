@@ -26,7 +26,7 @@ fn files(app: &App, open: &OpenPr, k: &Kit) -> El {
     for i in shown {
         let file = &all[i];
         let path = file.path();
-        let found = open.findings.findings.iter().filter(|finding| finding.file == path).count();
+        let found = open.findings().findings.iter().filter(|finding| finding.file == path).count();
         let chosen = open.file == i;
         let color = if chosen || !open.seen.contains(&i) { k.c.text_base } else { k.c.text_faint };
         let mut line = pressable(k)
@@ -65,17 +65,17 @@ fn note(app: &App, id: &str, k: &Kit) -> El {
     if id == element::DRAFT {
         return open.draft.as_ref().map_or_else(el, |draft| frame.child(composer(app, draft, k)));
     }
-    let found = id.parse::<usize>().ok().and_then(|row| Some((row, open.findings.findings.get(open.finding_at(row)?)?)));
+    let found = id.parse::<usize>().ok().and_then(|row| Some((row, open.findings().findings.get(open.finding_at(row)?)?)));
     let Some((row, finding)) = found else { return el() };
     let title = pressable(k)
         .key(format!("note-{row}"))
         .shrink()
         .min_w(0.0)
         .role("button")
-        .label(finding.title.clone())
+        .label(finding.headline())
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_muted)
-        .child(text(finding.title.clone()).font(k.ty.ui).color(k.c.text_base).truncate().min_w(0.0))
+        .child(text(finding.headline()).font(k.ty.ui).color(k.c.text_base).truncate().min_w(0.0))
         .on_press(move |app: &mut App| app.read(row));
     frame.child(rune::row().w_full().child(title))
 }

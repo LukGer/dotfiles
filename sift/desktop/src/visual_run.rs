@@ -5,7 +5,7 @@
 //!
 //! When the agent needs the reader, it ends its turn with a question. The run then waits until a
 //! reply continues its session.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +19,7 @@ use crate::pr::PrKey;
 use crate::process::{exit_code, hold, is_held, replace_file, run, run_sift, unique_id};
 use crate::{git, paths, visual};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub enum Status {
     Running(Log),
     /// With what the agent said last.
@@ -104,7 +104,7 @@ pub fn launch(key: &PrKey, start: Start) -> Result<(), String> {
     run_sift("visual", "visual review", key, &args(key, start))
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub enum Start {
     New { model: String },
     Reply(String),
@@ -144,10 +144,6 @@ impl Files {
         self.named("cancelled")
     }
 
-    fn looked(&self) -> PathBuf {
-        self.named("looked")
-    }
-
     fn create_dir(&self) -> Result<(), String> {
         self.0.parent().map_or(Ok(()), fs::create_dir_all).map_err(|e| e.to_string())
     }
@@ -164,16 +160,6 @@ impl Files {
     fn write(&self, saved: &Saved) -> Result<(), String> {
         replace_file(&self.named("json"), serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())?)
     }
-}
-
-pub fn looked(store: &Path, key: &PrKey) -> BTreeSet<String> {
-    fs::read(Files::of(store, key).looked()).ok().and_then(|saved| serde_json::from_slice(&saved).ok()).unwrap_or_default()
-}
-
-pub fn set_looked(store: &Path, key: &PrKey, looked: &BTreeSet<String>) -> Result<(), String> {
-    let files = Files::of(store, key);
-    files.create_dir()?;
-    fs::write(files.looked(), serde_json::json!(looked).to_string()).map_err(|e| e.to_string())
 }
 
 fn review(key: &PrKey, start: Start) -> Result<(), String> {
@@ -291,18 +277,6 @@ pub fn load(store: &Path) -> BTreeMap<PrKey, Status> {
             Some((saved.key, status))
         })
         .collect()
-}
-
-/// Saves a made-up run. One that is going on stays so until Sift quits.
-#[cfg(debug_assertions)]
-pub fn pretend(store: &Path, key: &PrKey, said: &str, running: bool) {
-    let files = Files::of(store, key);
-    let mut saved = Saved { said: said.into(), ..Saved::new(key, "a/b".into(), "ses_visual".into()) };
-    saved.log.add(said);
-    files.create_dir().and_then(|()| files.write(&saved)).expect("the temporary directory is writable");
-    if running {
-        std::mem::forget(hold(&files.lock()));
-    }
 }
 
 #[cfg(test)]

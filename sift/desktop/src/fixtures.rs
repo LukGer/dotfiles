@@ -1,15 +1,20 @@
 //! Kind and unkind data to look at the window with, in debug builds only:
-//! `cargo run -- --data worst`. It lives in a temporary store, and nothing outside is run.
-use std::fs;
-use std::path::PathBuf;
+//! `cargo run -- --data worst`. It has no server, so nothing outside is run.
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::SystemTime;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::inbox::{Row, Update};
+use crate::packet::Shown;
 use crate::pr::PrKey;
-use crate::store::{Meta, Saved};
-use crate::{packet, visual_run};
+use crate::protocol::{Dossier, Event, Screens};
+use crate::store::{Findings, Meta, Review, Running};
+use crate::visual;
+use crate::visual_run::{Log, Status};
 
 pub const SETS: [(&str, &str); 5] = [("demo", "Demo data"), ("worst", "Worst case"), ("empty", "Empty"), ("one", "One"), ("huge", "1,000 rows")];
 
@@ -79,36 +84,49 @@ fn fill_in(value: &mut Value) {
     }
 }
 
-/// Writes the set's reviews as Sift saves them.
-pub fn store(data: &Value) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sift-fixtures-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("the temporary directory is writable");
-    // Reviews are listed the newest first, and the fixtures list them the oldest first.
-    let mut second = 0;
-    let mut saved = |meta: Meta| {
-        second += 1;
-        let saved = Saved::new(&dir, meta, DateTime::from_timestamp(second, 0).expect("a second of 1970").naive_utc(), "fixture");
-        saved.save_meta().expect("the temporary directory is writable");
-        saved
-    };
-    let write = |file: PathBuf, text: String| fs::write(file, text).expect("the temporary directory is writable");
-    for review in data["reviews"].as_array().into_iter().flatten() {
-        let text = |field: &str| review[field].as_str().unwrap_or_default();
-        let saved = saved(Meta::deserialize(&review["meta"]).expect("a fixture names its PR"));
-        write(saved.findings_file(), review["findings"].to_string());
-        write(saved.review_file(), "review".into());
-        write(saved.packet_file(), packet::pretend(text("description"), text("diff")));
-    }
-    for run in data["running"].as_array().into_iter().flatten() {
-        let saved = saved(Meta { key: PrKey::deserialize(run).expect("a fixture names its PR"), model: "claude-agent/opus#high".into(), ..Meta::default() });
-        let passes = run["passes"].as_array().into_iter().flatten();
-        std::mem::forget(saved.hold());
-        write(saved.progress_file(), passes.map(|label| json!({"kind": "agent_start", "label": label}).to_string() + "\n").collect());
-    }
-    for run in data["visual"].as_array().into_iter().flatten() {
-        let key = PrKey::deserialize(run).expect("a fixture names its PR");
-        visual_run::pretend(&dir, &key, run["said"].as_str().unwrap_or_default(), run["running"] == true);
-    }
-    dir
+/// What the server would say.
+pub fn events(data: &Value) -> Vec<Event> {
+    let list = |name: &str| data[name].as_array().cloned().unwrap_or_default();
+    let rows: Vec<Row> = serde_json::from_value(data["rows"].clone()).expect("a fixture has inbox rows");
+    let reviews = reviews(data);
+    let dossiers = rows.iter().map(|row| {
+        let key = row.key();
+        let clone = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/code").join(key.repo_name());
+        let run = visual::find(&clone, key.number, &row.pr.branch, &row.pr.body);
+        let screens = Screens { run, can_capture: visual::can_capture(&clone), ..Screens::default() };
+        // Reviews are listed the newest first, and the fixtures list them the oldest first.
+        Event::Pr(Dossier { reviews: reviews.iter().rev().filter(|review| review.meta.key == key).cloned().collect(), key, screens })
+    });
+    let running = list("running").iter().map(|run| {
+        let passes = serde_json::from_value::<Vec<String>>(run["passes"].clone()).unwrap_or_default();
+        (key_of(run), Running { model: "claude-agent/opus#high".into(), passes: passes.into_iter().map(|pass| (pass, false)).collect(), tools: 0 })
+    }).collect();
+    let captures = list("visual").iter().map(|run| {
+        let said = run["said"].as_str().unwrap_or_default();
+        let log = Log { lines: said.lines().map(str::to_owned).enumerate().collect() };
+        (key_of(run), if run["running"] == true { Status::Running(log) } else { Status::Waiting(said.into()) })
+    }).collect();
+    let inbox = Update { error: data["error"].as_str().unwrap_or_default().into(), reloaded: true, rows: Some(rows.clone()), ..Update::default() };
+    dossiers.chain([Event::Running(running), Event::Captures(captures), Event::Inbox(inbox)]).collect()
+}
+
+fn key_of(run: &Value) -> PrKey {
+    PrKey::deserialize(run).expect("a fixture names its PR")
+}
+
+fn reviews(data: &Value) -> Vec<Review> {
+    data["reviews"].as_array().into_iter().flatten().enumerate().map(|(i, review)| Review {
+        id: i.to_string(),
+        meta: Meta::deserialize(&review["meta"]).expect("a fixture names its PR"),
+        findings: Findings::deserialize(&review["findings"]).expect("a fixture has findings"),
+        saved_at: Some(SystemTime::now()),
+        ..Review::default()
+    }).collect()
+}
+
+/// What the agents read, by review.
+pub fn packets(data: &Value) -> HashMap<String, Shown> {
+    let text = |review: &Value, field: &str| review[field].as_str().unwrap_or_default().to_owned();
+    data["reviews"].as_array().into_iter().flatten().enumerate()
+        .map(|(i, review)| (i.to_string(), Shown { description: text(review, "description"), diff: text(review, "diff") })).collect()
 }

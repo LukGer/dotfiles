@@ -1,8 +1,5 @@
 //! Rows from open PRs, and what Sift remembers about reading and hiding them.
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io::ErrorKind;
-use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -31,7 +28,7 @@ pub struct Mark {
     pub hidden: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Marking {
     Read,
     /// Until you read it again.
@@ -77,28 +74,15 @@ pub fn newest(signals: &[Signal]) -> Option<DateTime<Utc>> {
     signals.iter().map(|signal| signal.at).max().flatten()
 }
 
-/// The marks file; a missing file has no marks.
-pub fn load_marks(path: &Path) -> Result<HashMap<String, Mark>, String> {
-    match fs::read(path) {
-        Ok(data) => serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", path.display())),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(HashMap::new()),
-        Err(error) => Err(format!("{}: {error}", path.display())),
-    }
-}
-
-/// Marks `row`, and notes it in Sift's marks at `path`. Reading it on GitHub is the watch's part.
-pub fn mark(path: &Path, row: &mut Row, marking: Marking, now: DateTime<Utc>) -> Result<(), String> {
+/// Marks `row`, and `mark`, what Sift remembers of it. Reading it on GitHub is the watch's part.
+pub fn mark(mark: &mut Mark, row: &mut Row, marking: Marking, now: DateTime<Utc>) {
     row.mark(marking, now);
-    let mut marks = load_marks(path)?;
-    let mark = marks.entry(row.key().id()).or_default();
     match marking {
         Marking::Read => mark.read = row.last_read,
         Marking::Unread => (mark.unread, mark.hidden) = (Some(now), None),
         Marking::Hidden => (mark.hidden, mark.read) = (row.last_read, row.last_read),
         Marking::Shown => mark.hidden = None,
     }
-    let data = serde_json::to_vec_pretty(&marks).map_err(|e| e.to_string())?;
-    path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(path, data)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// For each row in `next`, its most urgent signal more urgent than a bot review that is newer
@@ -118,7 +102,6 @@ mod tests {
     use super::*;
     use crate::inbox::signals::tests::{at, bot, person, review, said};
     use crate::inbox::{ReviewRequest, Thread};
-    use crate::process::Scratch;
 
     fn requested(keys: &[&str]) -> HashSet<String> {
         keys.iter().map(|key| key.to_string()).collect()
@@ -201,12 +184,10 @@ mod tests {
 
     #[test]
     fn marks_survive_a_rebuild() {
-        let dir = Scratch::new("marks").unwrap();
-        let path = dir.0.join("marks.json");
-        assert_eq!(load_marks(&path), Ok(HashMap::new()));
+        let mut remembered = Mark::default();
         let pr = Pr { repo: "o/r".into(), number: 1, created_at: at(1), ..Pr::default() };
         let mut row = Row { pr: pr.clone(), signals: vec![Signal { kind: Kind::Requested, who: String::new(), at: at(1), url: String::new(), count: 0 }], unread: true, ..Row::default() };
-        let rebuilt = |pr: &Pr| build(vec![pr.clone()], &requested(&["o/r#1"]), &HashMap::new(), &load_marks(&path).unwrap(), "me").remove(0);
+        let rebuilt = |pr: &Pr, mark| build(vec![pr.clone()], &requested(&["o/r#1"]), &HashMap::new(), &one(mark), "me").remove(0);
         let state = |row: &Row| (row.hidden, row.unread);
 
         for (marking, hour, expected) in [
@@ -216,11 +197,11 @@ mod tests {
             (Marking::Shown, 5, (false, false)),
             (Marking::Hidden, 6, (true, false)),
         ] {
-            mark(&path, &mut row, marking, at(hour).unwrap()).unwrap();
-            assert_eq!((state(&row), state(&rebuilt(&pr))), (expected, expected), "{marking:?}");
+            mark(&mut remembered, &mut row, marking, at(hour).unwrap());
+            assert_eq!((state(&row), state(&rebuilt(&pr, remembered))), (expected, expected), "{marking:?}");
         }
         let replied = Pr { threads: vec![Thread { is_resolved: false, comments: vec![said(&person("me"), 2, "q"), said(&person("bob"), 7, "ping")] }], ..pr.clone() };
-        assert_eq!(state(&rebuilt(&replied)), (false, true), "a newer signal resurfaces a hidden row");
+        assert_eq!(state(&rebuilt(&replied, remembered)), (false, true), "a newer signal resurfaces a hidden row");
     }
 
     #[test]

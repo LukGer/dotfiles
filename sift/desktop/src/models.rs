@@ -12,7 +12,15 @@ const FAVORITES: [&str; 4] = [REVIEW, "claude-agent/opus#medium", "openai/gpt-6.
 
 /// The models you choose from, the first one chosen at the start.
 pub fn favorites() -> Vec<String> {
-    let saved = fs::read_to_string(paths::favorite_models()).unwrap_or_default();
+    chosen(&fs::read_to_string(paths::favorite_models()).unwrap_or_default())
+}
+
+/// The models to offer until the server has said which.
+pub fn usual() -> Vec<String> {
+    chosen("")
+}
+
+fn chosen(saved: &str) -> Vec<String> {
     let saved: Vec<&str> = saved.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     (if saved.is_empty() { &FAVORITES[..] } else { &saved }).iter().map(|model| (*model).to_owned()).collect()
 }

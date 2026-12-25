@@ -35,8 +35,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Pointer presses leave no control focused, so the next key is always the screen's.
     cx.keyboard_focus_only();
     let k = theme::kit(cx.system_dark());
-    if let Some(settings) = app.settings {
-        return settings::view(app, settings, &k);
+    if let (true, Ok(settings)) = (app.in_settings, &app.settings) {
+        return settings::view(app, *settings, &k);
     }
     let mut layer = Vec::new();
     let page = match (&app.pr, app.tab) {
@@ -82,8 +82,8 @@ fn bar(app: &App, k: &Kit) -> El {
     let title = text(open.title.clone()).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).min_w(0.0);
     let tabs = Tab::ALL.map(|tab| {
         let left = match tab {
-            _ if open.submitted.is_some() => 0,
-            Tab::Findings => open.findings.tally().undecided,
+            _ if open.submitted().is_some() => 0,
+            Tab::Findings => open.findings().tally().undecided,
             Tab::Screens => open.unlooked(),
             Tab::Changes | Tab::Chat => 0,
         };

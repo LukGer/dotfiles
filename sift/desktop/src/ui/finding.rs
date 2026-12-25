@@ -16,14 +16,14 @@ const COLUMN: f32 = 8.0;
 const GUTTER: f32 = 96.0;
 
 pub fn view(app: &App, open: &OpenPr, index: usize, k: &Kit) -> El {
-    let finding = &open.findings.findings[index];
+    let finding = &open.findings().findings[index];
     let mut body = col()
         .gap(20.0)
-        .child(col().w_full().gap(10.0).child(finding_badges(open, finding, k)).child(text(finding.title.clone()).font(title_style(k)).color(k.c.text_base).wrap_anywhere().selectable(true)));
+        .child(col().w_full().gap(10.0).child(finding_badges(open, finding, k)).child(text(finding.headline()).font(title_style(k)).color(k.c.text_base).wrap_anywhere().selectable(true)));
 
     match open.draft.as_ref().filter(|draft| draft.target == Target::Comment(index)) {
         Some(draft) => body = body.child(composer(app, draft, k)),
-        None if !finding.comment.trim().is_empty() && finding.comment.trim_end_matches('.') != finding.title => {
+        None if !finding.comment.trim().is_empty() && finding.comment.trim_end_matches('.') != finding.headline() => {
             body = body.child(markdown(finding.comment.clone()).key(format!("comment-{index}")).build(k));
         }
         None => {}

@@ -2,9 +2,9 @@
 use rune::TextEdit;
 
 use super::{App, OpenPr, Screens, focused};
-use crate::post::{self, Post, Posted, Submission};
+use crate::post::{Posted, Submission};
 use crate::pr::PrKey;
-use crate::store::{Decision, Saved};
+use crate::protocol::{Command, Post};
 use crate::words;
 
 pub struct PostDialog {
@@ -28,7 +28,7 @@ impl App {
         let submission = if self.is_mine(&open.key) || !open.picks().is_empty() {
             Some(Submission::Comment)
         } else {
-            let judged = open.review.as_ref().is_some_and(Saved::by_agent) && self.unfinished(open).is_empty();
+            let judged = open.review.as_ref().is_some_and(|review| review.meta.by_agent()) && self.unfinished(open).is_empty();
             judged.then_some(Submission::Approve)
         };
         self.posting = Some(PostDialog { head, confirm_change, retry: None, submission, message: focused(String::new()), sending: false, error: None });
@@ -36,12 +36,12 @@ impl App {
 
     /// What you would submit without having judged it.
     pub fn unfinished(&self, open: &OpenPr) -> Vec<String> {
-        if open.submitted.is_some() {
+        if open.submitted().is_some() {
             return Vec::new();
         }
-        let undecided = open.findings.tally().undecided;
+        let undecided = open.findings().tally().undecided;
         let findings = (undecided > 0).then(|| {
-            let urgent = open.findings.findings.iter().filter(|finding| finding.decision.is_none() && finding.is_urgent()).count();
+            let urgent = open.findings().findings.iter().filter(|finding| finding.decision.is_none() && finding.is_urgent()).count();
             let worst = if urgent > 0 { format!(", {urgent} of them P0 or P1") } else { String::new() };
             format!("{} still undecided{worst} · They won’t be included.", words::counted(undecided, "finding"))
         });
@@ -78,12 +78,11 @@ impl App {
             dialog.error = Some(format!("New commits arrived. Submit again to confirm posting against {:.7}.", dialog.head));
             return;
         }
-        let comments = open.review.clone().map(|saved| (saved, open.picks())).filter(|(_, picks)| !picks.is_empty());
         dialog.sending = true;
         dialog.error = None;
-        let post = Post { retry: dialog.retry.clone(), head: dialog.head.clone(), key: open.key.clone(), comments, submission, message: dialog.message.text.trim().into() };
+        let post = Post { retry: dialog.retry.clone(), head: dialog.head.clone(), key: open.key.clone(), review: open.review_id(), picks: open.picks(), submission, message: dialog.message.text.trim().into() };
         let key = open.key.clone();
-        self.background(move || post::post(&post), move |app, result| app.finish_post(&key, submission, result));
+        self.ask(Command::Post(post), move |app, result| app.finish_post(&key, submission, result));
     }
 
     pub(super) fn finish_post(&mut self, key: &PrKey, submission: Submission, result: Result<Posted, String>) {
@@ -105,25 +104,13 @@ impl App {
                 return;
             }
         };
-        let Some(dialog) = self.posting.take() else { return };
+        if self.posting.take().is_none() { return }
         let Some(open) = self.open_mut(key) else { return };
-        let mut failure = None;
-        for &index in posted.posted.iter().chain(&posted.skipped) {
-            failure = open.set_decision(index, Some(Decision::Posted)).err().or(failure);
-        }
         open.decided.clear();
-        if posted.submitted {
-            // A comment that follows an approval leaves it in place.
-            let before = open.submitted.take().filter(|_| submission == Submission::Comment);
-            let status = before.unwrap_or_else(|| format!("{} · {:.7}", submission.done(), dialog.head));
-            failure = open.review.as_ref().and_then(|saved| saved.mark_submitted(&status).err()).or(failure);
-            open.submitted = Some(status);
-        }
-        self.recount(key);
         self.advance_inbox(key, false);
         let summary = post_summary(key, submission, &posted);
-        if let Some(error) = failure {
-            self.fail(format!("{summary} Local save failed: {error}"));
+        if let Some(error) = &posted.unsaved {
+            self.fail(format!("{summary} Sift could not note it: {error}"));
         } else {
             self.tell(summary);
         }

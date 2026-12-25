@@ -7,6 +7,7 @@ mod drafts;
 pub mod element;
 mod inbox;
 pub mod keys;
+mod link;
 mod models;
 mod open_pr;
 mod pictures;
@@ -19,18 +20,20 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Instant;
 
 use rune::{AppHandle, Image, ImageCache, Key, KeyEvent, TextEdit, Tx, Waker};
 use rune_kit::diff::DiffMode;
 
-use crate::inbox::{self as github_inbox, Marking, Row};
+use crate::inbox::{Marking, Row};
+use crate::notify;
+use crate::packet::Shown;
 use crate::pr::PrKey;
-use crate::store::{Store, Tally};
-use crate::visual_run::{self, Status};
-use crate::{notify, paths};
+use crate::protocol::{Command, Dossier, Event};
+use crate::settings::Settings;
+use crate::store::Running;
+use crate::visual_run::Status;
 
 use keys::Action;
 
@@ -39,6 +42,7 @@ pub use chat::Chat;
 pub use drafts::{Draft, Target};
 use drafts::SetAside;
 pub use inbox::{Group, Item};
+use link::Link;
 pub use models::ModelPicker;
 pub use open_pr::{OpenPr, Page};
 use open_pr::Stop;
@@ -84,13 +88,24 @@ pub struct App {
     images: Option<ImageCache>,
     pub pictures: HashMap<PathBuf, Image>,
     lost: BTreeSet<PathBuf>,
-    pub store: Store,
+    link: Link,
+    /// How many commands the server has not answered, and the news it sent meanwhile.
+    unsent: usize,
+    held: Vec<Event>,
+    /// Why there is no server, once that was said.
+    server_lost: Option<String>,
+    /// Whether a server was ever there.
+    greeted: bool,
+    /// What the server has on each PR.
+    prs: BTreeMap<PrKey, Dossier>,
+    /// What the agents read of the reviews that were on show, by review.
+    packets: HashMap<String, Shown>,
+    /// The code reviews that run.
+    pub running: BTreeMap<PrKey, Running>,
     /// Each PR's latest visual review.
     pub captures: BTreeMap<PrKey, Status>,
-    pub tallies: BTreeMap<PrKey, Tally>,
-    /// How many screens are left to look at once a PR's findings are decided.
-    screens_left: BTreeMap<PrKey, usize>,
-    starting: BTreeSet<PrKey>,
+    /// The same, with all the output that `captures` still catches up with.
+    latest_captures: BTreeMap<PrKey, Status>,
     pub checking: BTreeSet<PrKey>,
     /// PRs whose visual review was told to stop.
     pub cancelling: BTreeSet<PrKey>,
@@ -102,8 +117,6 @@ pub struct App {
     pub picker: Option<ModelPicker>,
     pub inbox: Vec<Row>,
     pub inbox_loading: Loading,
-    /// Takes what you do to the inbox to GitHub and Sift's marks.
-    inbox_commands: Option<Sender<github_inbox::Command>>,
     /// The PRs that were unread at the last refresh. They stay on top, so the inbox keeps still
     /// while you read.
     unread_first: BTreeSet<PrKey>,
@@ -113,7 +126,8 @@ pub struct App {
     pub hovered_row: Option<PrKey>,
     /// What the reader looks for: a PR in the inbox, a file in the changes.
     pub search: Option<TextEdit>,
-    pub settings: Option<crate::settings::Settings>,
+    pub settings: Result<Settings, String>,
+    pub in_settings: bool,
     pub key_sheet: bool,
     /// The inbox's chosen PR, which the window always shows.
     pub pr: Option<OpenPr>,
@@ -133,7 +147,7 @@ pub struct App {
 
 impl App {
     pub fn new(handle: Option<AppHandle<App>>) -> App {
-        let mut app = App {
+        App {
             chats: HashMap::new(),
             history: Vec::new(),
             search_origin: None,
@@ -143,27 +157,32 @@ impl App {
             images: None,
             pictures: HashMap::new(),
             lost: BTreeSet::new(),
-            store: Store::load(&paths::store()),
-            captures: visual_run::load(&paths::store()),
-            tallies: BTreeMap::new(),
-            screens_left: BTreeMap::new(),
-            starting: BTreeSet::new(),
+            link: Link::Off(Vec::new()),
+            unsent: 0,
+            held: Vec::new(),
+            server_lost: None,
+            greeted: false,
+            prs: BTreeMap::new(),
+            packets: HashMap::new(),
+            running: BTreeMap::new(),
+            captures: BTreeMap::new(),
+            latest_captures: BTreeMap::new(),
             checking: BTreeSet::new(),
             cancelling: BTreeSet::new(),
-            models: crate::models::favorites(),
+            models: crate::models::usual(),
             model: 0,
             catalog: Vec::new(),
             catalog_loading: Loading::Ready,
             picker: None,
-            inbox: github_inbox::cached(),
-            inbox_loading: Loading::Ready,
-            inbox_commands: None,
+            inbox: Vec::new(),
+            inbox_loading: Loading::Busy,
             unread_first: BTreeSet::new(),
             read_all: None,
             unread_only: false,
             hovered_row: None,
             search: None,
-            settings: None,
+            settings: Ok(Settings::default()),
+            in_settings: false,
             key_sheet: false,
             pr: None,
             notifications_off: false,
@@ -176,10 +195,7 @@ impl App {
             notice: None,
             #[cfg(debug_assertions)]
             fixture: None,
-        };
-        app.settle();
-        app.count();
-        app
+        }
     }
 
     pub fn set_waker(&mut self, waker: Waker) {
@@ -188,19 +204,16 @@ impl App {
         if let Some(set) = crate::fixtures::wanted() {
             return self.show_fixture(set);
         }
-        match rune::extra_args().iter().find_map(|arg| PrKey::parse(arg)) {
-            Some(key) => self.open(key),
-            None => self.show_first(),
-        }
-        self.watch_store();
-        self.watch_captures();
-        self.watch_inbox();
         if let Some(handle) = self.handle.clone() {
+            self.link = Link::open(&handle);
             let clicked = handle.clone();
             notify::start(
                 move |key| clicked.update(move |app, _| app.open_news(key)),
                 move |off| handle.update(move |app, _| app.notifications_off = off),
             );
+        }
+        if let Some(key) = rune::extra_args().iter().find_map(|arg| PrKey::parse(arg)) {
+            self.open(key);
         }
     }
 
@@ -208,11 +221,10 @@ impl App {
     #[cfg(debug_assertions)]
     pub fn show_fixture(&mut self, set: usize) {
         let data = crate::fixtures::read(set);
-        let dir = crate::fixtures::store(&data);
-        *self = App { images: self.images.take(), fixture: Some(set), catalog: crate::fixtures::models(set), inbox: Vec::new(), store: Store::load(&dir), captures: visual_run::load(&dir), ..App::new(None) };
-        let rows = serde_json::from_value(data["rows"].clone()).expect("a fixture has inbox rows");
-        let error = data["error"].as_str().unwrap_or_default().to_owned();
-        self.take_update(github_inbox::Update { rows: Some(rows), error, reloaded: true, ..Default::default() });
+        *self = App { images: self.images.take(), fixture: Some(set), catalog: crate::fixtures::models(set), packets: crate::fixtures::packets(&data), ..App::new(None) };
+        for event in crate::fixtures::events(&data) {
+            self.hear(event);
+        }
     }
 
     fn background<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static, apply: impl FnOnce(&mut App, T) + Send + 'static) {
@@ -282,9 +294,9 @@ impl App {
 
     pub fn reload(&mut self) {
         self.inbox_loading = Loading::Busy;
-        self.tell_inbox(github_inbox::Command::Reload);
-        if let Some(open) = &mut self.pr {
-            open.find_visual();
+        self.command(Command::Reload);
+        if let Some(key) = self.open_key() {
+            self.load_from_github(key);
         }
         self.lost.clear();
         self.pictures.retain(|_, image| image.error().is_none());
@@ -348,7 +360,7 @@ impl App {
             self.run(binding.action, tx);
             return true;
         }
-        self.settings.is_none() && self.tab == Tab::Changes && self.search.is_none() && self.posting.is_none() && !self.is_drafting() && self.pr.as_mut().is_some_and(|open| open.diff.key(ev, tx))
+        !self.in_settings && self.tab == Tab::Changes && self.search.is_none() && self.posting.is_none() && !self.is_drafting() && self.pr.as_mut().is_some_and(|open| open.diff.key(ev, tx))
     }
 
     fn is_drafting(&self) -> bool {
@@ -405,11 +417,14 @@ impl App {
             }
             Action::Chat => {
                 let Some(key) = self.chosen() else { return };
-                self.chats.entry(key).or_insert_with(|| Chat::new(self.model));
+                self.chats.entry(key.clone()).or_insert_with(|| Chat::new(self.model));
+                self.command(Command::OpenChat(key));
                 self.go_to(Tab::Chat);
                 tx.focus(element::QUESTION, false);
             }
             Action::Send => self.send(),
+            Action::StopAnswer => self.stop_answer(),
+            Action::NewChat => self.new_chat(tx),
             Action::MarkRead(read) => {
                 let chosen = self.chosen();
                 self.mark(if read { Marking::Read } else { Marking::Unread }, |row| row.unread == read && Some(row.key()) == chosen);
@@ -501,11 +516,9 @@ impl App {
                 }
             }
             Action::Settings => {
-                if self.settings.take().is_none() {
-                    match crate::settings::Settings::load(&paths::settings()) {
-                        Ok(settings) => self.settings = Some(settings),
-                        Err(error) => self.fail(format!("Could not load settings: {error}")),
-                    }
+                match &self.settings {
+                    Ok(_) => self.in_settings = !self.in_settings,
+                    Err(error) => self.fail(format!("Could not load settings: {error}")),
                 }
             }
             Action::ToggleReviews => self.toggle_reviews(),
@@ -518,9 +531,10 @@ impl App {
     }
 
     pub fn toggle_reviews(&mut self) {
-        if let Some(settings) = &mut self.settings {
-            let result = settings.toggle_reviews(&paths::settings());
-            self.report("Could not save settings", result);
+        if let Ok(settings) = &mut self.settings {
+            settings.optimized_reviews = !settings.optimized_reviews;
+            let settings = *settings;
+            self.command(Command::Save(settings));
         }
     }
 

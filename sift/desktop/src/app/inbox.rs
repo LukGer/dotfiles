@@ -1,6 +1,5 @@
 //! What the inbox lists, and what you do to it.
 use std::collections::BTreeMap;
-use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -8,10 +7,11 @@ use chrono::Utc;
 use rune::Tx;
 
 use super::{App, Loading, Tab, contains, element};
-use crate::inbox::{self, Marking, Pr, Row, Section, Signal, Update};
+use crate::inbox::{Marking, Pr, Row, Section, Signal, Update};
 use crate::pr::PrKey;
+use crate::protocol::Command;
 use crate::store::Tally;
-use crate::{notify, paths, visual, words};
+use crate::{notify, words};
 
 /// How long you can take back marking everything read.
 const TAKE_BACK: Duration = Duration::from_secs(8);
@@ -56,17 +56,13 @@ pub struct Item<'a> {
 }
 
 impl App {
-    pub(super) fn watch_inbox(&mut self) {
-        let Some(handle) = self.handle.clone() else { return };
-        self.inbox_loading = Loading::Busy;
-        let (commands, taken) = mpsc::channel();
-        self.inbox_commands = Some(commands);
-        thread::spawn(move || inbox::watch(taken, |update| handle.update(|app, _| app.take_update(update))));
-    }
-
     pub(super) fn take_update(&mut self, update: Update) {
         let awaited = self.inbox_loading == Loading::Busy;
-        self.inbox_loading = if update.error.is_empty() { Loading::Ready } else { Loading::Failed(words::distinct_lines(&update.error)) };
+        self.inbox_loading = match () {
+            () if !update.error.is_empty() => Loading::Failed(words::distinct_lines(&update.error)),
+            () if update.loading => Loading::Busy,
+            () => Loading::Ready,
+        };
         if update.rows.is_some() || update.error.is_empty() {
             self.inbox = update.rows.unwrap_or_default();
             if let Some((_, keys)) = &self.read_all {
@@ -77,10 +73,6 @@ impl App {
                 self.settle();
                 self.unread_first.extend(open);
             }
-            self.count();
-        }
-        for alert in update.alerts {
-            self.alert(&alert.key, &alert.text);
         }
         match self.open_key() {
             None => self.show_first(),
@@ -102,13 +94,6 @@ impl App {
         }
     }
 
-    pub(super) fn tell_inbox(&mut self, command: inbox::Command) {
-        let Some(commands) = &self.inbox_commands else { return };
-        if commands.send(command).is_err() {
-            self.fail("The inbox stopped, so it did not take that.".to_owned());
-        }
-    }
-
     /// Marks PRs here at once, then in Sift's marks and on GitHub.
     pub(super) fn mark(&mut self, marking: Marking, which: impl Fn(&Row) -> bool) {
         let mut keys = Vec::new();
@@ -120,7 +105,7 @@ impl App {
             waiting.retain(|key| !keys.contains(key));
         }
         if !keys.is_empty() {
-            self.tell_inbox(inbox::Command::Mark(marking, keys));
+            self.command(Command::Mark { marking, keys });
         }
     }
 
@@ -147,7 +132,7 @@ impl App {
 
     pub(super) fn send_read_all(&mut self) {
         if let Some((_, keys)) = self.read_all.take().filter(|(_, keys)| !keys.is_empty()) {
-            self.tell_inbox(inbox::Command::Mark(Marking::Read, keys));
+            self.command(Command::Mark { marking: Marking::Read, keys });
         }
     }
 
@@ -203,38 +188,14 @@ impl App {
         self.open_link(&url.unwrap_or_else(|| key.url()), tx);
     }
 
-    pub(super) fn count(&mut self) {
-        (self.tallies, self.screens_left) = Default::default();
-        for key in self.inbox.iter().map(Row::key).collect::<Vec<_>>() {
-            self.recount(&key);
-        }
-    }
-
-    /// Notes how much of a PR's review is left, for its row in the inbox.
-    pub(super) fn recount(&mut self, key: &PrKey) {
-        let tally = self.store.newest(key).filter(|saved| saved.by_agent()).and_then(|saved| Some(saved.findings().ok()?.tally()));
-        let Some((tally, pr)) = tally.zip(self.inbox_pr(key)) else { return };
-        let run = (tally.undecided == 0).then(|| visual::find(&paths::clone_of(key), key.number, &pr.branch, &pr.body)).flatten();
-        let looked = self.looked(key);
-        let left = run.map_or(0, |run| run.shots.iter().filter(|shot| shot.needs_a_look(&looked)).count());
-        self.tallies.insert(key.clone(), tally);
-        self.screens_left.insert(key.clone(), left);
-    }
-
-    pub(super) fn recount_open(&mut self) {
-        if let Some(key) = self.open_key() {
-            self.recount(&key);
-        }
-    }
-
     pub fn groups(&self) -> Vec<(Group, Vec<Item<'_>>)> {
         let mut groups: BTreeMap<Group, Vec<Item>> = BTreeMap::new();
         for row in &self.inbox {
             let key = row.key();
             let asks = self.asks(&key);
-            let group = if self.store.unopened.contains(&key) {
+            let group = if self.is_unopened(&key) {
                 Group::Ready
-            } else if self.running(&key) || self.capturing(&key) {
+            } else if self.is_running(&key) || self.capturing(&key) {
                 Group::Reviewing
             } else if row.hidden {
                 Group::Hidden
@@ -251,12 +212,11 @@ impl App {
                 Some("Needs you".into())
             } else if group == Group::Reviewing {
                 Some(self.progress(&key))
-            } else if let Some(tally) = self.tallies.get(&key) {
-                let note = tally_note(*tally);
-                Some(match self.screens_left.get(&key) {
+            } else if let Some((tally, screens)) = self.left(&key) {
+                Some(match screens {
                     _ if self.stale(&key) => "New commits".into(),
-                    Some(&left) if left > 0 => format!("{} left", words::counted(left, "screen")),
-                    _ => note,
+                    0 => tally_note(tally),
+                    _ => format!("{} left", words::counted(screens, "screen")),
                 })
             } else {
                 None

@@ -1,7 +1,10 @@
 //! Sift as a native window: the PR inbox, one finding at a time, and the changes and screens to flag.
 #![forbid(unsafe_code)]
 mod app;
+mod chat;
 mod check;
+mod client;
+mod db;
 #[cfg(debug_assertions)]
 mod fixtures;
 mod git;
@@ -15,8 +18,10 @@ mod paths;
 mod post;
 mod pr;
 mod process;
+mod protocol;
 mod review;
 mod save;
+mod server;
 mod settings;
 mod snippet;
 mod store;
@@ -33,6 +38,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("check") => std::process::exit(check::main(&args[1..])),
+        Some("serve") => std::process::exit(server::main()),
         Some("save") => std::process::exit(save::main(&args[1..])),
         Some("visual") => std::process::exit(visual_run::main(&args[1..])),
         Some("review") => std::process::exit(review::main(&args[1..])),

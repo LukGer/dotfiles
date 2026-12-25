@@ -53,7 +53,8 @@ build_app() {
   mv -f "$contents/MacOS/Sift.new" "$contents/MacOS/Sift"
   codesign --force --sign - "$bundle" 2>/dev/null
   echo "  installed $bundle"
-  if pgrep -xq Sift; then echo "  reopen Sift to use this version"; fi
+  # The server runs the same program. A new window replaces it.
+  if pgrep -qf 'Sift\.app/Contents/MacOS/Sift( [^ ]+#[0-9]+)?$'; then echo "  reopen Sift to use this version"; fi
 }
 
 link_opencode() {

@@ -23,8 +23,9 @@ pub fn adopt_shell_path() {
     }
 }
 
+/// A build that is being worked on has a store, and so a server, of its own.
 pub fn store() -> PathBuf {
-    from_env("SIFT_STORE", ".local/share/sift/reviews")
+    from_env("SIFT_STORE", if cfg!(debug_assertions) { ".local/share/sift-dev/reviews" } else { ".local/share/sift/reviews" })
 }
 
 pub fn cache() -> PathBuf {
@@ -36,12 +37,12 @@ pub fn default_branch_of(key: &PrKey) -> PathBuf {
     cache().join(format!("{}-default-branch", key.repo.replace('/', "_")))
 }
 
-/// What you have read, unread and hidden in the inbox.
+/// Where the read marks were before there was a database.
 pub fn inbox_marks() -> PathBuf {
     from_env("XDG_STATE_HOME", ".local/state").join("sift/inbox-marks.json")
 }
 
-/// The inbox as it was last seen.
+/// Where the inbox as it was last seen was before there was a database.
 pub fn inbox_rows() -> PathBuf {
     cache().join("inbox-rows.json")
 }
@@ -57,6 +58,11 @@ pub fn favorite_models() -> PathBuf {
 /// The repository Sift was built from, with the prompts reviews use.
 pub fn dotfiles() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).expect("sift/desktop is two levels deep")
+}
+
+/// Where the server says how to reach it.
+pub fn server_address() -> PathBuf {
+    store().join("server.address")
 }
 
 /// Where the clone of the PR's repository is, if there is one.

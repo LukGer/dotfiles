@@ -28,9 +28,9 @@ pub fn screens_line(app: &App, open: &OpenPr, k: &Kit) -> Option<El> {
 
 pub fn context(open: &OpenPr, k: &Kit) -> El {
     let mut details = col().w_full().gap(6.0);
-    let previous = &open.findings.since_last_review;
+    let previous = &open.findings().since_last_review;
     if !previous.is_empty() {
-        let new = open.findings.findings.iter().filter(|f| f.flag.is_none() && !open.findings.reopened(f)).count();
+        let new = open.findings().findings.iter().filter(|f| f.flag.is_none() && !open.findings().reopened(f)).count();
         let fixed = previous.iter().filter(|old| old.status == "fixed").count();
         let pending = previous.iter().filter(|old| old.status == "open").count();
         details = details.child(text(format!("Since your review · {fixed} fixed · {pending} still open · {new} new")).font(k.ty.ui_medium).color(k.c.text_base));
@@ -42,7 +42,7 @@ pub fn context(open: &OpenPr, k: &Kit) -> El {
                 .on_press(|app: &mut App, tx: &mut Tx| app.run(Action::PreviousReview, tx)));
         }
     }
-    for gap in &open.findings.coverage_gaps {
+    for gap in &open.findings().coverage_gaps {
         details = details.child(label(&format!("Not covered · {gap}"), k).wrap());
     }
     details

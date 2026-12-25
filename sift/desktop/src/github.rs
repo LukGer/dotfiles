@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::paths;
@@ -16,7 +16,7 @@ pub fn gh(args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// A PR as GitHub has it now.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Pull {
     #[serde(deserialize_with = "words::read_title")]
     pub title: String,
@@ -32,7 +32,7 @@ pub struct Pull {
     pub head: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Author {
     pub login: String,
 }

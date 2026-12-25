@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use chrono::Local;
 
+use crate::db::Db;
 use crate::git::{self, Worktree};
 use crate::models::{self, Tiers};
 use crate::packet::{self, Packet, Window};
@@ -258,6 +259,16 @@ fn prepare(saved: &mut Saved, context: &packet::Context, checkout: &Checkout, pr
     Ok(packet)
 }
 
+/// The findings of the previous review with what you decided since, which its own file lacks.
+fn decided(saved: &Saved, previous: &Saved) -> PathBuf {
+    let findings = previous.dir().and_then(Db::read_only).and_then(|db| db.review(&previous.name()).ok()).map(|review| review.findings);
+    let copy = saved.previous_file();
+    match findings.map(|findings| fs::write(&copy, serde_json::json!(findings).to_string())) {
+        Some(Ok(())) => copy,
+        _ => previous.findings_file(),
+    }
+}
+
 fn brief(saved: &Saved, base: &str, packet: &Packet, previous: Option<&Saved>, resuming: bool) -> String {
     let meta = &saved.meta;
     let merge_base = Some(meta.merge_base.as_str()).filter(|base| !base.is_empty());
@@ -288,7 +299,7 @@ fn brief(saved: &Saved, base: &str, packet: &Packet, previous: Option<&Saved>, r
     if let Some(previous) = previous {
         lines.extend([
             format!("previous_review: {}", previous.review_file().display()),
-            format!("previous_findings: {}", previous.findings_file().display()),
+            format!("previous_findings: {}", decided(saved, previous).display()),
             format!("previous_sha: {}", previous.meta.sha),
         ]);
     }

@@ -12,8 +12,8 @@ use crate::inbox::{Pr, age};
 use crate::app::keys::{Action, key_of};
 use crate::{github, models};
 
-fn review_label(saved: &crate::store::Saved) -> String {
-    if !saved.by_agent() { return "your flags".into(); }
+fn review_label(saved: &crate::store::Review) -> String {
+    if !saved.meta.by_agent() { return "your flags".into(); }
     let mut by = models::short(&saved.meta.model);
     if let Some(workflow) = saved.meta.workflow {
         by.push_str(&format!(" · {}", workflow.label()));
@@ -57,18 +57,18 @@ fn news(app: &App, open: &OpenPr, k: &Kit) -> Option<El> {
 fn review(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
     let block = col().key("review").w_full().padding(16.0).gap(10.0).radius(k.radius.md).border(1.0, k.c.border_muted);
     let choices = choice_list(app, open, k, layer);
-    if app.running(&open.key) {
+    if app.is_running(&open.key) {
         return block.child(progress(app, open, k)).children(screens_line(app, open, k)).child(choices);
     }
-    let tally = open.findings.tally();
+    let tally = open.findings().tally();
     let state = match (&open.review, tally.total) {
-        _ if open.submitted.is_some() => open.submitted.clone().unwrap(),
+        _ if open.submitted().is_some() => open.submitted().unwrap_or_default().to_owned(),
         (None, _) => "Not reviewed yet".to_owned(),
         (_, 0) => "Nothing found".to_owned(),
         (_, 1) => "1 finding".to_owned(),
         (_, n) => format!("{n} findings"),
     };
-    let by = open.review.as_ref().filter(|saved| saved.by_agent()).map(|saved| label(&format!("{} · {}", review_label(saved), saved.meta.at), k).truncate().min_w(0.0));
+    let by = open.review.as_ref().filter(|saved| saved.meta.by_agent()).map(|saved| label(&format!("{} · {}", review_label(saved), saved.meta.at), k).truncate().min_w(0.0));
     let mut head = row().w_full().gap(10.0).center_y().child(text(state).font(k.ty.ui_medium).color(k.c.text_base)).children(by).child(el().grow(1.0));
     if tally.total > 0 {
         let status = match (tally.undecided, tally.kept) {
@@ -79,7 +79,7 @@ fn review(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
         };
         head = head.children(status);
     }
-    let summary = (!open.findings.tldr.is_empty()).then(|| summary(app, open, k));
+    let summary = (!open.findings().tldr.is_empty()).then(|| summary(app, open, k));
     block.child(head).children(summary).child(context(open, k)).children(screens_line(app, open, k)).child(choices)
 }
 
@@ -122,7 +122,7 @@ fn choice_row(app: &App, choice: Choice, k: &Kit) -> El {
 
 fn progress(app: &App, open: &OpenPr, k: &Kit) -> El {
     let mut steps = col().key("review-progress").w_full().gap(8.0);
-    let passes = app.store.running.get(&open.key).map_or(&[][..], |running| &running.passes);
+    let passes = app.running.get(&open.key).map_or(&[][..], |running| &running.passes);
     for (name, done) in passes {
         let mark = if *done { check(k.c.text_faint) } else { Spinner::new().size(14.0).build(k) };
         steps = steps.child(row().gap(10.0).center_y().child(mark).child(text(name.clone()).font(k.ty.ui).color(if *done { k.c.text_faint } else { k.c.text_base }).truncate()));
@@ -172,7 +172,7 @@ fn about(app: &App, open: &OpenPr, k: &Kit) -> El {
 }
 
 fn summary(app: &App, open: &OpenPr, k: &Kit) -> El {
-    let whole = &open.findings.tldr;
+    let whole = &open.findings().tldr;
     let first = whole.lines().next().unwrap_or_default();
     let shown = if open.whole_summary { whole.replace('\n', "\n\n") } else { first.to_owned() };
     let has_more = whole.len() > first.len();
@@ -195,8 +195,8 @@ fn reviews(app: &App, open: &OpenPr, trigger: El, k: &Kit, layer: &mut Vec<El>) 
         menu = menu.item(MenuItem::new("Review only the code").on_select(|app: &mut App| app.review_code(app.model)));
     }
     menu = menu.separator();
-    for saved in app.store.finished.get(&open.key).map_or(&[][..], Vec::as_slice).iter().take(8) {
-        let shown = open.review.as_ref().is_some_and(|shown| shown.id() == saved.id());
+    for saved in app.reviews(&open.key).iter().take(8) {
+        let shown = open.review.as_ref().is_some_and(|shown| shown.id == saved.id);
         let by = review_label(saved);
         let (key, name, saved) = (open.key.clone(), format!("{} · {by}", saved.meta.at), saved.clone());
         menu = menu.item(MenuItem::new(name).radio(shown).on_select(move |app: &mut App| app.open_review(key.clone(), Some(saved.clone()))));

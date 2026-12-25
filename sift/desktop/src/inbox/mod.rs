@@ -5,18 +5,16 @@ mod rows;
 mod signals;
 mod watch;
 
-use std::fs;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::pr::PrKey;
-use crate::{paths, words};
+use crate::words;
 
-pub use rows::Marking;
+pub use rows::{Mark, Marking};
 pub use watch::{Command, Update, watch};
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct Row {
     pub pr: Pr,
     #[serde(default)]
@@ -316,11 +314,6 @@ pub fn age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
         1440..525_600 => format!("{}d", minutes / 1440),
         _ => format!("{}y", minutes / 525_600),
     }
-}
-
-/// The rows last seen, so the window opens with content.
-pub fn cached() -> Vec<Row> {
-    fs::read(paths::inbox_rows()).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
 }
 
 #[cfg(test)]

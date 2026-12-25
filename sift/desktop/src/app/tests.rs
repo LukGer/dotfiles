@@ -1,48 +1,73 @@
-use std::path::Path;
-use std::sync::mpsc;
-
 use super::inbox::tally_note;
 use super::posting::post_summary;
 use super::*;
 use crate::app::choices::Choice;
 use crate::post::{Posted, Submission};
 use crate::inbox::Update;
-use crate::process::Scratch;
-use crate::store::{Decision, Finding, Meta, Saved};
+use crate::protocol::Event;
+use crate::store::{Decision, Finding, Findings, Meta, Review, Tally};
 use crate::visual::{Run, Shot, Source};
 use crate::visual_run::Log;
 
-/// A review that an agent wrote of a PR.
-fn saved(dir: &Path, number: u64, sha: &str) -> Saved {
+/// A review that an agent wrote of a PR, with a finding for each decision.
+fn review_of(number: u64, sha: &str, decisions: &[Option<Decision>]) -> Review {
     let meta = Meta { key: PrKey::new("o/r", number), tool: "opencode".into(), sha: sha.into(), ..Meta::at(chrono::NaiveDateTime::default()) };
-    Saved::new(dir, meta, chrono::NaiveDateTime::default(), "opencode")
+    let findings = decisions.iter().map(|decision| finding(*decision)).collect();
+    Review { id: format!("review of {number}"), meta, findings: Findings { findings, ..Findings::default() }, saved_at: Some(std::time::SystemTime::now()), ..Review::default() }
+}
+
+impl App {
+    fn sent(&mut self) -> Vec<Command> {
+        match &mut self.link {
+            Link::Off(sent) => std::mem::take(sent),
+            Link::Server { .. } => unreachable!("tests have no server"),
+        }
+    }
 }
 
 #[test]
-fn a_visual_review_says_once_that_it_stopped_and_takes_a_reply() {
-    let (key, other) = (PrKey::new("o/r", 1), PrKey::new("o/r", 2));
-    let captures = |status: Status| BTreeMap::from([(key.clone(), status), (other.clone(), Status::Waiting("old".into()))]);
-    for (status, news) in [
-        (Status::Running(Log::default()), None),
-        (Status::Waiting("Stop it?".into()), Some("The visual review needs you: t")),
-        (Status::Done, Some("Your screens are ready: t")),
-    ] {
-        let mut app = inbox_of(1);
-        app.notifications_off = true;
-        app.start_visual_review();
-        assert!(app.capturing(&key));
-        app.take_captures(captures(status.clone()));
-        assert_eq!(app.notice.take().map(|notice| notice.text).as_deref(), news);
-        app.take_captures(captures(status));
-        assert!(app.notice.is_none());
-    }
+fn a_visual_review_that_waits_takes_a_reply() {
+    let key = PrKey::new("o/r", 1);
     let mut app = inbox_of(1);
-    app.take_captures(captures(Status::Waiting("Stop it?".into())));
+    app.take_captures(BTreeMap::from([(key.clone(), Status::Waiting("Stop it?".into()))]));
     app.go_to(Tab::Screens);
     app.run(Action::Answer, &mut Tx::default());
     app.pr.as_mut().unwrap().draft.as_mut().unwrap().edit = TextEdit::new("Yes");
+    app.sent();
     app.save_draft();
-    assert!(app.capturing(&key) && app.pr.unwrap().draft.is_none());
+    assert!(app.capturing(&key) && app.pr.as_ref().unwrap().draft.is_none());
+    assert_eq!(app.sent(), [Command::Capture { key, start: crate::visual_run::Start::Reply("Yes".into()) }]);
+}
+
+#[test]
+fn output_that_came_together_still_moves_in_line_by_line() {
+    let key = PrKey::new("o/r", 1);
+    let log = |lines: usize| BTreeMap::from([(key.clone(), Status::Running(Log { lines: (0..lines).map(|line| (line, line.to_string())).collect() }))]);
+    let mut app = App::new(None);
+    for (captures, step) in [(log(1), "0"), (log(4), "1"), (log(4), "2"), (log(4), "3"), (log(4), "3")] {
+        app.take_captures(captures);
+        assert_eq!(app.capture_step(&key).as_deref(), Some(step));
+    }
+}
+
+/// The news that comes in while the server has not taken what you did is older than that.
+#[test]
+fn news_waits_until_the_server_knows_what_you_did() {
+    let mut app = inbox_of(1);
+    let key = app.chosen().unwrap();
+    reviewed(&mut app, &[None], 0);
+    let (old, mut new) = (app.prs[&key].clone(), app.prs[&key].clone());
+    new.reviews[0].findings.findings[0].decision = Some(Decision::Keep);
+    app.read(1);
+    app.unsent = 1;
+    app.decide(Decision::Keep);
+    let decision = |app: &App| app.pr.as_ref().unwrap().findings().findings[0].decision;
+    app.hear(Event::Pr(old));
+    assert_eq!(decision(&app), Some(Decision::Keep));
+    app.hear(Event::Pr(new));
+    app.unsent = 0;
+    for event in std::mem::take(&mut app.held) { app.hear(event); }
+    assert_eq!(decision(&app), Some(Decision::Keep));
 }
 
 #[test]
@@ -60,7 +85,6 @@ fn finding(decision: Option<Decision>) -> Finding {
 /// An inbox of unread PRs that ask for a review, numbered from 1.
 fn inbox_of(count: u64) -> App {
     let mut app = App::new(None);
-    (app.store, app.captures) = (Store::default(), BTreeMap::new());
     let row = |number| format!(r#"{{"pr":{{"Repo":"o/r","Number":{number},"Title":"t"}},"signals":[{{"kind":"review requested"}}],"unread":true}}"#);
     let rows = (1..=count).map(row).collect::<Vec<_>>().join(",");
     app.take_update(Update { rows: Some(serde_json::from_str(&format!("[{rows}]")).unwrap()), reloaded: true, ..Update::default() });
@@ -68,23 +92,17 @@ fn inbox_of(count: u64) -> App {
 }
 
 /// Opens a review of the chosen PR by an agent, with a finding for each decision, and this many
-/// screens to look at. The review is gone once the returned folder is dropped.
-#[must_use]
-fn reviewed(app: &mut App, decisions: &[Option<Decision>], screens: usize) -> Scratch {
-    reviewed_at("", app, decisions, screens)
+/// screens to look at.
+fn reviewed(app: &mut App, decisions: &[Option<Decision>], screens: usize) {
+    reviewed_at("", app, decisions, screens);
 }
 
-fn reviewed_at(sha: &str, app: &mut App, decisions: &[Option<Decision>], screens: usize) -> Scratch {
-    let dir = Scratch::new("reviewed").unwrap();
+fn reviewed_at(sha: &str, app: &mut App, decisions: &[Option<Decision>], screens: usize) {
     let key = app.chosen().unwrap();
-    let review = saved(&dir.0, key.number, sha);
-    let findings: Vec<Finding> = decisions.iter().map(|decision| finding(*decision)).collect();
-    review.save_meta().unwrap();
-    std::fs::write(review.review_file(), "review").unwrap();
-    std::fs::write(review.findings_file(), serde_json::json!({"findings": findings}).to_string()).unwrap();
+    let review = review_of(key.number, sha, decisions);
+    app.hear(Event::Pr(Dossier { reviews: vec![review.clone()], ..Dossier { key: key.clone(), ..Dossier::default() } }));
     app.open_review(key, Some(review));
     capture(app, screens);
-    dir
 }
 
 fn state(app: &App) -> (u64, bool, Vec<u64>) {
@@ -97,9 +115,9 @@ fn enter_checks_the_reviewed_commit_even_when_dates_are_missing() {
     for (sha, reviews, summary) in [("older", true, false), ("current", false, true)] {
         let mut app = inbox_of(1);
         app.inbox[0].pr.head_sha = "current".into();
-        let _review = reviewed_at(sha, &mut app, &[], 0);
+        reviewed_at(sha, &mut app, &[], 0);
         app.run(Action::Open, &mut Tx::default());
-        assert_eq!((app.running(&PrKey::new("o/r", 1)), app.pr.as_ref().unwrap().is_summary()), (reviews, summary));
+        assert_eq!((app.is_running(&PrKey::new("o/r", 1)), app.pr.as_ref().unwrap().is_summary()), (reviews, summary));
         assert!(app.posting.is_none() && !app.menu);
     }
 }
@@ -125,7 +143,7 @@ fn another_model_reviews_the_pr_or_takes_the_instructions_or_chat_in_progress() 
         for _ in 0..steps { app.run(Action::Next, &mut tx); }
         app.run(Action::UseModel, &mut tx);
         let model = if opened == Some(Action::Chat) { app.chats[&key].model } else { app.model };
-        assert_eq!((app.models[model].as_str(), app.running(&key), app.picker.is_none()), (used, reviews, true), "{opened:?} {search}");
+        assert_eq!((app.models[model].as_str(), app.is_running(&key), app.picker.is_none()), (used, reviews, true), "{opened:?} {search}");
     }
 }
 
@@ -138,7 +156,7 @@ fn leaving_the_model_picker_or_finding_nothing_starts_no_review() {
         app.run(Action::OtherModel, &mut tx);
         app.picker.as_mut().unwrap().search.text = search.into();
         app.run(action, &mut tx);
-        assert_eq!((app.picker.is_some(), app.running(&app.chosen().unwrap())), (open, false), "{search}");
+        assert_eq!((app.picker.is_some(), app.is_running(&app.chosen().unwrap())), (open, false), "{search}");
     }
 }
 
@@ -146,7 +164,7 @@ fn leaving_the_model_picker_or_finding_nothing_starts_no_review() {
 fn successful_submission_returns_to_the_next_request() {
     for submission in [Submission::Approve, Submission::Comment, Submission::Pending] {
         let mut app = inbox_of(2);
-        let _review = reviewed(&mut app, &[Some(Decision::Keep)], 0);
+        reviewed(&mut app, &[Some(Decision::Keep)], 0);
         app.read(1);
         let key = app.chosen().unwrap();
         app.ask_to_post();
@@ -201,7 +219,7 @@ fn chat_preserves_the_origin_and_isolates_each_pr() {
 fn rewrite_survives_escape_and_undo_returns_from_summary() {
     let mut app = inbox_of(1);
     let mut tx = Tx::default();
-    let _review = reviewed(&mut app, &[None], 0);
+    reviewed(&mut app, &[None], 0);
     app.read(1);
     app.run(Action::Edit, &mut tx);
     app.pr.as_mut().unwrap().draft.as_mut().unwrap().edit.text = "Rewritten".into();
@@ -213,8 +231,8 @@ fn rewrite_survives_escape_and_undo_returns_from_summary() {
     app.undo();
     let open = app.pr.unwrap();
     assert_eq!(open.current(), Some(0));
-    assert_eq!(open.findings.findings[0].comment, "Rewritten");
-    assert!(open.findings.findings[0].decision.is_none());
+    assert_eq!(open.findings().findings[0].comment, "Rewritten");
+    assert!(open.findings().findings[0].decision.is_none());
 }
 
 #[test]
@@ -251,10 +269,10 @@ fn enter_starts_a_wanted_review_and_goes_on_with_one_but_never_leaves_sift() {
     ] {
         let mut app = inbox_of(1);
         app.inbox[0].signals[0] = serde_json::from_str(&format!(r#"{{"kind":"{kind}","at":"{at}-01-01T00:00:00Z"}}"#)).unwrap();
-        let _review = review.map(|decisions| reviewed(&mut app, decisions, 0));
+        if let Some(decisions) = review { reviewed(&mut app, decisions, 0); }
         app.run(Action::Open, &mut Tx::default());
         assert_eq!(
-            (app.pr.as_ref().unwrap().cursor, app.tab, app.running(&PrKey::new("o/r", 1))),
+            (app.pr.as_ref().unwrap().cursor, app.tab, app.is_running(&PrKey::new("o/r", 1))),
             (cursor, tab, reviews),
             "{kind} {at}"
         );
@@ -266,7 +284,7 @@ fn enter_starts_a_wanted_review_and_goes_on_with_one_but_never_leaves_sift() {
 fn moving_into_review_hides_sidebar_walks_findings_to_summary_and_back() {
     let mut app = inbox_of(1);
     let mut tx = Tx::default();
-    let _review = reviewed(&mut app, &[None, None], 0);
+    reviewed(&mut app, &[None, None], 0);
     assert!(!app.in_detail_mode());
     // Enter moves into the findings walkthrough and hides the sidebar.
     app.run(Action::Open, &mut tx);
@@ -291,7 +309,8 @@ fn unread_only_filters_read_rows_but_keeps_active_reviews() {
     assert_eq!(app.shown_keys().len(), 2);
     app.run(Action::UnreadOnly, &mut Tx::default());
     assert_eq!(app.shown_keys(), vec![PrKey::new("o/r", 2)]);
-    app.store.unopened.insert(PrKey::new("o/r", 1));
+    let ready = Review { unopened: true, ..review_of(1, "", &[]) };
+    app.hear(Event::Pr(Dossier { key: PrKey::new("o/r", 1), reviews: vec![ready], ..Dossier::default() }));
     assert_eq!(app.shown_keys(), vec![PrKey::new("o/r", 1), PrKey::new("o/r", 2)]);
 }
 
@@ -385,7 +404,7 @@ fn only_an_empty_comment_is_left_behind() {
 #[test]
 fn keep_and_skip_stay_on_the_finding_and_can_be_taken_back() {
     let mut app = inbox_of(1);
-    let _review = reviewed(&mut app, &[None, None], 0);
+    reviewed(&mut app, &[None, None], 0);
     for (row, decision, decided) in [
         (1, Decision::Keep, [Some(Decision::Keep), None]),
         (2, Decision::Skip, [Some(Decision::Keep), Some(Decision::Skip)]),
@@ -395,7 +414,7 @@ fn keep_and_skip_stay_on_the_finding_and_can_be_taken_back() {
         app.read(row);
         app.run(Action::Decide(decision), &mut Tx::default());
         let open = app.pr.as_ref().unwrap();
-        assert_eq!((open.cursor, open.findings.findings.iter().map(|f| f.decision).collect::<Vec<_>>()), (row, decided.to_vec()));
+        assert_eq!((open.cursor, open.findings().findings.iter().map(|f| f.decision).collect::<Vec<_>>()), (row, decided.to_vec()));
     }
 }
 
@@ -411,7 +430,7 @@ fn no_screen_gives_a_key_two_meanings() {
     };
     check(&app, "the inbox");
     for decision in [None, Some(Decision::Keep), Some(Decision::Posted)] {
-        let _review = reviewed(&mut app, &[decision], 1);
+        reviewed(&mut app, &[decision], 1);
         for tab in Tab::ALL {
             for row in [0, 1, 2] {
                 app.read(row);
@@ -440,7 +459,7 @@ fn the_inbox_says_what_is_left_of_a_review() {
 #[test]
 fn post_summary_stays_one_clean_line() {
     let key = PrKey::new("o/unity", 15543);
-    let posted = Posted { submitted: true, retry: None, message: "8 comment(s) added\npath/a.ts 1\npath/b.ts 2".into(), posted: vec![0, 1], skipped: vec![2] };
+    let posted = Posted { submitted: true, unsaved: None, retry: None, message: "8 comment(s) added\npath/a.ts 1\npath/b.ts 2".into(), posted: vec![0, 1], skipped: vec![2] };
     assert_eq!(post_summary(&key, Submission::Comment, &posted), "Posted 2 comments to unity #15543. (1 already on GitHub)");
     assert_eq!(post_summary(&key, Submission::Pending, &Posted { posted: vec![0], ..Default::default() }), "Added 1 comment to your pending review on unity #15543.");
     assert_eq!(post_summary(&key, Submission::Approve, &Posted::default()), "Approved unity #15543.");
@@ -448,7 +467,11 @@ fn post_summary_stays_one_clean_line() {
 
 fn capture(app: &mut App, screens: usize) {
     let shots = (1..=screens).map(|i| Shot { id: i.to_string(), state: i.to_string(), ..Shot::default() }).collect();
-    app.pr.as_mut().unwrap().visual = Some(Run { source: Source::LocalRun, at: None, headline: String::new(), shots });
+    let run = Some(Run { source: Source::LocalRun, at: None, headline: String::new(), shots });
+    let key = app.chosen().unwrap();
+    let mut dossier = app.prs.get(&key).cloned().unwrap_or(Dossier { key, ..Dossier::default() });
+    dossier.screens.run = run;
+    app.hear(Event::Pr(dossier));
 }
 
 /// The tab, the row of the findings and the screen.
@@ -461,7 +484,7 @@ fn place(app: &App) -> (Tab, usize, usize) {
 fn a_review_is_one_walk_through_findings_screens_and_summary() {
     use Action::*;
     let mut app = inbox_of(1);
-    let _review = reviewed(&mut app, &[None], 2);
+    reviewed(&mut app, &[None], 2);
     for (action, at) in [
         (View(Tab::Findings), (Tab::Findings, 1, 0)),
         (Next, (Tab::Screens, 0, 0)),
@@ -501,15 +524,13 @@ fn a_review_is_one_walk_through_findings_screens_and_summary() {
 #[test]
 fn the_inbox_counts_each_decision_at_once() {
     let mut app = inbox_of(1);
-    let review = reviewed(&mut app, &[None, None], 0);
-    app.store = Store::load(&review.0);
-    app.count();
+    reviewed(&mut app, &[None, None], 0);
     let key = app.chosen().unwrap();
     app.read(1);
     let mut seen = Vec::new();
     for action in [Action::Decide(Decision::Skip), Action::Next, Action::Decide(Decision::Skip), Action::Undo] {
         app.run(action, &mut Tx::default());
-        seen.push(app.tallies[&key].undecided);
+        seen.push(app.left(&key).unwrap().0.undecided);
     }
     assert_eq!(seen, [1, 1, 0, 1]);
 }
@@ -535,13 +556,18 @@ fn a_screen_flips_in_place_and_the_next_one_shows_how_it_is_now() {
 #[test]
 fn flagging_a_screen_counts_as_looking_at_it() {
     let mut app = inbox_of(1);
-    let _review = reviewed(&mut app, &[], 2);
+    reviewed(&mut app, &[], 2);
     app.go_to(Tab::Screens);
     app.run(Action::Flag, &mut Tx::default());
     app.pr.as_mut().unwrap().draft.as_mut().unwrap().edit = TextEdit::new("Too tight");
+    app.sent();
     app.save_draft();
+    let Some(Command::Flag { finding, .. }) = app.sent().pop() else { panic!("the server hears of the flag") };
+    let mut saved = app.pr.as_ref().unwrap().review.clone().unwrap();
+    saved.findings.findings.push(*finding);
+    app.flagged(Ok(saved));
     let open = app.pr.as_ref().unwrap();
-    assert_eq!((open.unlooked(), place(&app).2, open.findings.findings[0].comment.as_str()), (1, 0, "Too tight"));
+    assert_eq!((open.unlooked(), place(&app).2, open.findings().findings[0].comment.as_str()), (1, 0, "Too tight"));
 }
 
 #[test]
@@ -561,7 +587,7 @@ fn a_review_captures_the_screens_its_pr_changes() {
         if captured { capture(&mut app, 1); }
         let key = app.chosen().unwrap();
         if only_code { app.review_code(0) } else { app.start_review(0, String::new()) }
-        assert_eq!((app.running(&key), app.capturing(&key)), (true, captures), "{path} {skill} {captured} {only_code}");
+        assert_eq!((app.is_running(&key), app.capturing(&key)), (true, captures), "{path} {skill} {captured} {only_code}");
     }
 }
 
@@ -570,7 +596,7 @@ fn a_stuck_visual_review_shows_everywhere_and_its_news_leads_to_it() {
     let key = PrKey::new("o/r", 2);
     for (said, asks) in [("Stop it?", true), ("You cancelled it. Reply to go on from here, or start over.", false)] {
         let mut app = inbox_of(2);
-        app.captures.insert(key.clone(), Status::Waiting(said.into()));
+        app.take_captures(BTreeMap::from([(key.clone(), Status::Waiting(said.into()))]));
         let note = app.groups()[0].1[1].review_note.clone();
         assert_eq!(note.as_deref(), asks.then_some("Needs you"));
         app.open_news(key.clone());
@@ -592,7 +618,7 @@ fn approving_is_only_suggested_when_the_review_is_finished() {
     ] {
         let mut app = inbox_of(1);
         app.inbox[0].mine = mine;
-        let _review = reviewed(&mut app, decisions, screens);
+        reviewed(&mut app, decisions, screens);
         app.pr.as_mut().unwrap().looked = (1..=looked).map(|i| i.to_string()).collect();
         app.ask_to_post();
         assert_eq!(app.posting.as_ref().unwrap().submission, suggested, "{decisions:?} {looked} of {screens} {mine}");
@@ -619,17 +645,13 @@ fn a_pr_can_be_submitted_and_reviewed_from_everywhere() {
 fn flags_after_submitting_can_follow() {
     for (flag, decision, can_post) in [(None, None, false), (Some("1"), Some(Decision::Keep), true), (Some("1"), Some(Decision::Posted), false)] {
         let mut app = inbox_of(1);
-        let _review = reviewed(&mut app, &[decision], 0);
-        let open = app.pr.as_mut().unwrap();
-        open.submitted = Some("Approved · abc".into());
-        open.findings.findings[0].flag = flag.map(String::from);
+        reviewed(&mut app, &[decision], 0);
+        app.change_review(|review| {
+            review.submitted = Some("Approved · abc".into());
+            review.findings.findings[0].flag = flag.map(String::from);
+        });
         app.ask_to_post();
         assert_eq!(app.posting.is_some(), can_post, "{flag:?} {decision:?}");
-        if can_post {
-            let key = app.chosen().unwrap();
-            app.finish_post(&key, Submission::Comment, Ok(Posted { submitted: true, posted: vec![0], ..Default::default() }));
-            assert_eq!(app.pr.unwrap().submitted.as_deref(), Some("Approved · abc"));
-        }
     }
 }
 
@@ -659,49 +681,74 @@ fn the_inbox_keeps_still_until_it_refreshes() {
 fn marking_everything_read_can_be_taken_back() {
     for (undone, unread, sent) in [(true, vec![1, 2], 0), (false, vec![], 1)] {
         let mut app = inbox_of(2);
-        let (commands, taken) = mpsc::channel();
-        app.inbox_commands = Some(commands);
+        app.sent();
         let before = app.inbox.clone();
         app.run(Action::ReadAll, &mut Tx::default());
         // News of another mark does not bring them back.
         app.take_update(Update { rows: Some(before), ..Update::default() });
-        assert!(state(&app).2.is_empty() && taken.try_recv().is_err());
+        assert!(state(&app).2.is_empty() && app.sent().is_empty());
         if undone { app.run(Action::UnreadAll, &mut Tx::default()); }
         app.send_read_all();
-        assert_eq!((state(&app).2, taken.try_iter().count(), app.can_unread_all()), (unread, sent, false));
+        assert_eq!((state(&app).2, app.sent().len(), app.can_unread_all()), (unread, sent, false));
     }
 }
 
 #[test]
 fn a_review_that_finished_is_ready_until_it_is_opened() {
-    let dir = Scratch::new("ready").unwrap();
-    let review = saved(&dir.0, 2, "");
-    review.save_meta().unwrap();
-    std::fs::write(review.review_file(), "review").unwrap();
-    std::fs::write(review.findings_file(), r#"{"findings":[]}"#).unwrap();
-    review.mark_unopened().unwrap();
+    let key = PrKey::new("o/r", 2);
     let mut app = inbox_of(2);
     app.notifications_off = true;
-    app.adopt(Store::load(&dir.0));
+    let ready = Review { unopened: true, ..review_of(2, "", &[None]) };
+    app.hear(Event::Pr(Dossier { key: key.clone(), reviews: vec![ready], ..Dossier::default() }));
+    app.hear(Event::Alert { key: key.clone(), text: "Your review is ready".into() });
     assert_eq!(app.notice.take().unwrap().text, "Your review is ready: t");
     assert_eq!(app.groups()[0].0, Group::Ready);
-    app.adopt(Store::load(&dir.0));
-    assert!(app.notice.is_none(), "it says so once");
-    app.open(PrKey::new("o/r", 2));
+    app.sent();
+    app.open(key.clone());
     assert_eq!(app.groups()[0].0, Group::ToReview);
-    assert!(Store::load(&dir.0).unopened.is_empty());
+    assert!(app.sent().contains(&Command::Opened(key)));
+}
+
+#[test]
+fn a_new_review_shows_at_once_unless_you_are_busy() {
+    for (tab, shown) in [(Tab::Findings, 1), (Tab::Changes, 0)] {
+        let mut app = inbox_of(1);
+        app.go_to(tab);
+        app.hear(Event::Pr(Dossier { key: app.chosen().unwrap(), reviews: vec![review_of(1, "", &[None])], ..Dossier::default() }));
+        assert_eq!(app.pr.as_ref().unwrap().findings().findings.len(), shown, "{tab:?}");
+    }
 }
 
 #[test]
 fn looked_at_screens_are_remembered_until_they_are_captured_again() {
-    let dir = Scratch::new("looked").unwrap();
     let mut app = inbox_of(1);
-    app.store = Store::load(&dir.0);
     capture(&mut app, 2);
     app.pr.as_mut().unwrap().looked.insert("gone".into());
     app.go_to(Tab::Screens);
+    app.sent();
     app.look();
-    assert_eq!(visual_run::looked(&dir.0, &PrKey::new("o/r", 1)), BTreeSet::from(["1".to_owned()]));
+    assert_eq!(app.sent(), [Command::Looked { key: PrKey::new("o/r", 1), screens: BTreeSet::from(["1".to_owned()]) }]);
+}
+
+#[test]
+fn an_answer_shows_as_it_is_written_and_can_be_stopped() {
+    let mut app = inbox_of(1);
+    let key = app.chosen().unwrap();
+    app.run(Action::Chat, &mut Tx::default());
+    app.chat_mut().unwrap().input.text = "Why?".into();
+    app.send();
+    let turn = |answer: &str, done| crate::chat::Turn { id: "msg_1".into(), question: "Why?".into(), answer: answer.into(), error: None, done };
+    let keys = |app: &App| keys::active(app).into_iter().map(|binding| binding.action).filter(|action| matches!(action, Action::Send | Action::StopAnswer | Action::NewChat)).collect::<Vec<_>>();
+    for (event, answer, offered) in [
+        (Event::Chat { key: key.clone(), turns: vec![turn("", false)] }, "", vec![Action::StopAnswer]),
+        (Event::Answer { key: key.clone(), text: "Beca".into() }, "Beca", vec![Action::StopAnswer]),
+        (Event::Chat { key: key.clone(), turns: vec![turn("Because.", true)] }, "Because.", vec![Action::Send, Action::NewChat]),
+        // It belongs to a turn that is over.
+        (Event::Answer { key: key.clone(), text: "Beca".into() }, "Because.", vec![Action::Send, Action::NewChat]),
+    ] {
+        app.hear(event);
+        assert_eq!((app.chat().unwrap().turns[0].answer.as_str(), keys(&app)), (answer, offered));
+    }
 }
 
 #[test]
@@ -743,12 +790,12 @@ fn settings_take_the_keys_and_return_to_the_same_pr_and_tab() {
         let action = |app: &App, key: &str| keys::active(app).into_iter().find(|b| b.keys.contains(&key)).map(|b| b.action);
         assert_eq!(action(&app, "⌘ ,"), Some(Action::Settings));
         app.run(Action::Settings, &mut Tx::default());
-        assert!(app.settings.is_some());
+        assert!(app.in_settings);
         assert_eq!(action(&app, "space"), Some(Action::ToggleReviews));
         assert_eq!(action(&app, "r"), None);
         assert_eq!(action(&app, "esc"), Some(Action::Settings));
         app.run(Action::Settings, &mut Tx::default());
-        assert!(app.settings.is_none());
+        assert!(!app.in_settings);
         assert_eq!(app.chosen(), before);
         assert_eq!(app.tab, tab);
     }

@@ -5,6 +5,7 @@ use rune::Image;
 
 use super::App;
 use crate::github;
+use crate::protocol::Command;
 use crate::visual::Picture;
 
 impl App {
@@ -27,7 +28,7 @@ impl App {
             }
         }
         for (path, url) in missing {
-            self.background(move || github::download(&url), |app, file| match file {
+            self.ask(Command::Picture { url }, |app, file| match file {
                 Ok(path) => app.show_picture(path),
                 Err(_) => {
                     app.lost.insert(path);
