@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::opencode::{self, Event};
 use crate::pr::PrKey;
 use crate::process::{exit_code, hold, is_held, replace_file, run, run_sift, unique_id};
-use crate::{paths, visual};
+use crate::{git, paths, visual};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -177,10 +177,7 @@ pub fn set_looked(store: &Path, key: &PrKey, looked: &BTreeSet<String>) -> Resul
 }
 
 fn review(key: &PrKey, start: Start) -> Result<(), String> {
-    let clone = paths::clone_of(key);
-    if !visual::can_capture(&clone) {
-        return Err(format!("{} has no visual-review skill.", clone.display()));
-    }
+    let clone = git::clone_for(key)?;
     let files = Files::of(&paths::store(), key);
     files.create_dir()?;
     let _lock = hold(&files.lock()).ok_or_else(|| format!("A visual review of {} is already running.", key.short()))?;
@@ -189,7 +186,9 @@ fn review(key: &PrKey, start: Start) -> Result<(), String> {
         Start::New { model } => (Saved::new(key, model, format!("ses_visual{}", unique_id()?)), brief(key)),
         Start::Reply(text) => {
             let saved = files.read().ok_or_else(|| format!("No visual review of {} is waiting for a reply.", key.short()))?;
-            (Saved { said: String::new(), process: None, done: false, ..saved }, text)
+            // The last turn ended before the agent heard of the PR.
+            let message = if saved.process.is_none() { format!("{}\n\n{text}", brief(key)) } else { text };
+            (Saved { said: String::new(), process: None, done: false, ..saved }, message)
         }
     };
     let _ = fs::remove_file(files.cancelled());
@@ -210,7 +209,11 @@ fn review(key: &PrKey, start: Start) -> Result<(), String> {
 /// cancelled before it.
 fn capture(files: &Files, saved: &mut Saved, clone: &Path, message: &str) -> Result<Result<(), String>, String> {
     let Some(_turn) = turn(files, saved)? else { return Ok(Ok(())) };
-    let mut agent = opencode::agent(clone, "sift-visual", &saved.model);
+    let checkout = match latest_skill(clone, &saved.key) {
+        Ok(checkout) => checkout,
+        Err(error) => return Ok(Err(error)),
+    };
+    let mut agent = opencode::agent(&checkout, "sift-visual", &saved.model);
     agent.args(["--session", &saved.session, "--title", &format!("#{} visual review", saved.key.number), "--", message]);
     Ok(opencode::follow(&mut agent, |event| {
         match &event {
@@ -229,6 +232,13 @@ fn capture(files: &Files, saved: &mut Saved, clone: &Path, message: &str) -> Res
             let _ = interrupt(*process);
         }
     }))
+}
+
+/// A checkout with the newest skill. Runs share it, so only the one whose turn it is may ask.
+fn latest_skill(clone: &Path, key: &PrKey) -> Result<PathBuf, String> {
+    let checkout = paths::default_branch_of(key);
+    git::check_out_default_branch(clone, &checkout).map_err(|error| format!("{error}\nCould not get the latest visual-review skill of {}.", key.repo))?;
+    if visual::can_capture(&checkout) { Ok(checkout) } else { Err(format!("{} has no visual-review skill on its default branch.", key.repo)) }
 }
 
 /// Interrupts a run, which then waits for a reply.

@@ -73,6 +73,26 @@ pub fn merge_base(clone: &Path, base: &str, head: &str) -> Option<String> {
     text(clone, &["merge-base", base, head]).ok().map(|commit| commit.trim().to_owned())
 }
 
+/// Keeps `dir` a detached checkout of the newest commit on origin's default branch, whatever the
+/// clone itself has checked out or fetched. Changes made in `dir` are thrown away.
+pub fn check_out_default_branch(clone: &Path, dir: &Path) -> Result<(), String> {
+    // Not FETCH_HEAD, which a review that fetches at the same time overwrites.
+    const NEWEST: &str = "refs/sift/default-branch";
+    text(clone, &["fetch", "-q", "origin", &format!("+HEAD:{NEWEST}")])?;
+    if dir.is_dir() {
+        text(dir, &["-c", "core.hooksPath=/dev/null", "checkout", "-q", "--force", "--detach", NEWEST]).map(drop)
+    } else {
+        add_worktree(clone, dir, NEWEST)
+    }
+}
+
+/// `--force` takes over from a worktree whose directory was deleted.
+fn add_worktree(clone: &Path, dir: &Path, commit: &str) -> Result<(), String> {
+    text(clone, &["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--force", "--detach", &dir.to_string_lossy(), commit])
+        .map(drop)
+        .map_err(|error| format!("{error}\nCould not create {}.", dir.display()))
+}
+
 /// A detached checkout of one commit for an agent to work in, removed when dropped.
 pub struct Worktree {
     clone: PathBuf,
@@ -83,8 +103,7 @@ impl Worktree {
     /// Takes over a checkout that an interrupted run left in `dir`.
     pub fn new(clone: &Path, dir: PathBuf, commit: &str) -> Result<Worktree, String> {
         if !dir.is_dir() {
-            text(clone, &["-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "--detach", &dir.to_string_lossy(), commit])
-                .map_err(|error| format!("{error}\nCould not create {}.", dir.display()))?;
+            add_worktree(clone, &dir, commit)?;
         }
         Ok(Worktree { clone: clone.into(), dir })
     }

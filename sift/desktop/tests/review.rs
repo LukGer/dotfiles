@@ -43,6 +43,7 @@ printf '%s' "$brief" > "$WORLD/brief"
 printf '%s\n' "$@" > "$WORLD/args"
 echo "$PWD" > "$WORLD/pwd"
 ls > "$WORLD/listing"
+cat .agents/skills/visual-review/SKILL.md > "$WORLD/skill" 2>/dev/null
 review=$(printf '%s\n' "$brief" | sed -n 's/^review_file: //p')
 findings=$(printf '%s\n' "$brief" | sed -n 's/^findings_file: //p')
 case $(cat "$WORLD/agent") in
@@ -51,7 +52,7 @@ case $(cat "$WORLD/agent") in
   expired) echo '{"type":"error","error":{"message":"Token expired"}}' ;;
   crashed) exit 3 ;;
   asks) echo '{"type":"text","part":{"text":"Looking."}}'; echo '{"type":"text","part":{"text":"Stop the other stack?"}}' ;;
-  captures) mkdir -p .reviews/pr-7-visual; echo '{"rows":[]}' > .reviews/pr-7-visual/states.json; echo '{"type":"text","part":{"text":"All done.\\nVISUAL REVIEW FINISHED"}}' ;;
+  captures) run=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.reviews/pr-7-visual; mkdir -p "$run"; echo '{"rows":[]}' > "$run/states.json"; echo '{"type":"text","part":{"text":"All done.\\nVISUAL REVIEW FINISHED"}}' ;;
   slow) trap "exit 130" INT; touch "$WORLD/started"; while [ ! -e "$WORLD/go" ]; do sleep 0.05; done ;;
   silent) ;;
 esac
@@ -147,10 +148,17 @@ impl World {
         (text("said"), state["done"] == true, text("session"))
     }
 
-    fn add_visual_skill(&self) {
-        let skill = self.clone_dir().join(".agents/skills/visual-review");
+    /// Commits the skill to origin's default branch. The clone is not told.
+    fn publish_visual_skill(&self, content: &str) {
+        let skill = self.origin().join(".agents/skills/visual-review");
         fs::create_dir_all(&skill).unwrap();
-        fs::write(skill.join("SKILL.md"), "Capture.").unwrap();
+        fs::write(skill.join("SKILL.md"), content).unwrap();
+        git(&self.origin(), &["add", "."]);
+        git(&self.origin(), &["commit", "-qm", "skill"]);
+    }
+
+    fn skill_checkout(&self) -> PathBuf {
+        self.0.join("cache/sift/o_r-default-branch")
     }
 
     fn prepare<'a>(&self, command: &'a mut Command) -> &'a mut Command {
@@ -400,13 +408,13 @@ fn a_review_that_cannot_start_leaves_nothing_behind() {
 #[test]
 fn a_visual_review_waits_with_its_question_and_a_reply_continues_the_session() {
     let world = World::new();
-    world.add_visual_skill();
+    world.publish_visual_skill("Capture.");
     world.set("agent", "asks");
     assert!(world.visual(&["a/b#high"]).status().unwrap().success());
     let (said, done, session) = world.visual_state();
     assert_eq!((said.as_str(), done), ("Stop the other stack?", false));
     assert!(world.get("brief").contains("https://github.com/o/r/pull/7 as reviewer"), "{}", world.get("brief"));
-    assert_eq!(world.get("pwd").trim(), world.clone_dir().to_string_lossy());
+    assert_eq!(world.get("pwd").trim(), world.skill_checkout().to_string_lossy());
 
     world.set("agent", "captures");
     assert!(world.visual(&["--reply", "--yes, stop it"]).status().unwrap().success());
@@ -416,10 +424,46 @@ fn a_visual_review_waits_with_its_question_and_a_reply_continues_the_session() {
 }
 
 #[test]
+fn a_visual_review_follows_the_newest_skill_whatever_happened_to_its_checkout() {
+    let world = World::new();
+    let clone = (git(&world.clone_dir(), &["rev-parse", "HEAD"]), git(&world.clone_dir(), &["status", "--porcelain"]));
+    let nothing = |_: &Path| {};
+    let edited = |checkout: &Path| fs::write(checkout.join(".agents/skills/visual-review/SKILL.md"), "Edited.").unwrap();
+    let deleted = |checkout: &Path| fs::remove_dir_all(checkout).unwrap();
+    for (skill, happened) in [("First.", &nothing as &dyn Fn(&Path)), ("Newer.", &nothing), ("After an edit.", &edited), ("After a cleanup.", &deleted)] {
+        happened(&world.skill_checkout());
+        world.publish_visual_skill(skill);
+        assert!(world.visual(&["a/b"]).status().unwrap().success());
+        assert_eq!(world.get("skill"), skill);
+    }
+    assert_eq!(world.worktrees(), 1);
+    assert_eq!((git(&world.clone_dir(), &["rev-parse", "HEAD"]), git(&world.clone_dir(), &["status", "--porcelain"])), clone);
+}
+
+#[test]
+fn a_visual_review_that_cannot_get_the_skill_says_so_and_a_reply_starts_it() {
+    let world = World::new();
+    world.set("agent", "asks");
+    let away = world.0.join("away");
+    let offline = || fs::rename(world.origin(), &away).unwrap();
+    for (setup, says) in [(&(|| {}) as &dyn Fn(), "o/r has no visual-review skill on its default branch."), (&offline, "Could not get the latest visual-review skill of o/r.")] {
+        setup();
+        assert!(world.visual(&["a/b"]).status().unwrap().success());
+        let (said, done, _) = world.visual_state();
+        assert!(said.contains(says) && !done && world.get("brief").is_empty(), "{said}");
+    }
+    fs::rename(&away, world.origin()).unwrap();
+    world.publish_visual_skill("Capture.");
+    assert!(world.visual(&["--reply", "Try again"]).status().unwrap().success());
+    let brief = world.get("brief");
+    assert!(brief.contains("https://github.com/o/r/pull/7 as reviewer") && brief.ends_with("Try again"), "{brief}");
+}
+
+#[test]
 fn a_visual_review_without_new_screens_is_not_done() {
     for (agent, says) in [("expired", "Token expired"), ("crashed", "opencode: exit status: 3"), ("silent", "It stopped without saying why."), ("asks", "Stop the other stack?")] {
         let world = World::new();
-        world.add_visual_skill();
+        world.publish_visual_skill("Capture.");
         world.set("agent", "captures");
         assert!(world.visual(&["a/b"]).status().unwrap().success());
         world.set("agent", agent);
@@ -430,14 +474,17 @@ fn a_visual_review_without_new_screens_is_not_done() {
 }
 
 #[test]
-fn a_visual_review_needs_the_skill_a_question_and_no_other_run() {
+fn a_visual_review_needs_a_clone_a_question_and_no_other_run() {
     let world = World::new();
     let refused = |args: &[&str], why: &str| {
         let output = world.visual(args).output().unwrap();
         assert!(!output.status.success() && stderr(&output).contains(why), "{args:?}: {}", stderr(&output));
     };
-    refused(&["a/b"], "has no visual-review skill");
-    world.add_visual_skill();
+    let away = world.0.join("away");
+    fs::rename(world.clone_dir(), &away).unwrap();
+    refused(&["a/b"], "No clone of o/r");
+    fs::rename(&away, world.clone_dir()).unwrap();
+    world.publish_visual_skill("Capture.");
     refused(&["--reply", "yes"], "waiting for a reply");
     world.set("agent", "slow");
     let mut first = world.visual(&["a/b"]).spawn().unwrap();
@@ -453,7 +500,7 @@ fn a_visual_review_needs_the_skill_a_question_and_no_other_run() {
 fn visual_reviews_take_turns_and_can_be_cancelled_while_they_wait() {
     for cancelled in [true, false] {
         let world = World::new();
-        world.add_visual_skill();
+        world.publish_visual_skill("Capture.");
         world.set("agent", "captures");
         fs::create_dir_all(world.0.join("store/visual")).unwrap();
         let other = File::create(world.0.join("store/visual/queue.lock")).unwrap();
@@ -473,7 +520,7 @@ fn visual_reviews_take_turns_and_can_be_cancelled_while_they_wait() {
 #[test]
 fn a_cancelled_visual_review_waits_for_a_reply() {
     let world = World::new();
-    world.add_visual_skill();
+    world.publish_visual_skill("Capture.");
     world.set("agent", "slow");
     let mut run = world.visual(&["a/b"]).spawn().unwrap();
     while !world.0.join("started").exists() {

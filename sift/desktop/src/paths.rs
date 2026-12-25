@@ -31,6 +31,11 @@ pub fn cache() -> PathBuf {
     from_env("XDG_CACHE_HOME", ".cache").join("sift")
 }
 
+/// Sift's own checkout of the default branch of the PR's repository.
+pub fn default_branch_of(key: &PrKey) -> PathBuf {
+    cache().join(format!("{}-default-branch", key.repo.replace('/', "_")))
+}
+
 /// What you have read, unread and hidden in the inbox.
 pub fn inbox_marks() -> PathBuf {
     from_env("XDG_STATE_HOME", ".local/state").join("sift/inbox-marks.json")

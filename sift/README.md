@@ -355,9 +355,13 @@ To save an additional review from a separate agent conversation, use
 ## Visual reviews
 
 Sift runs `sift visual <owner/repo> <pr> <provider/model#variant>`. It starts
-OpenCode's `sift-visual` agent in your clone, on the clone's own `visual-review`
-skill, so pull the clone to get a newer one. It always runs in the skill's
-reviewer mode, which leaves your checkout alone. It never writes to GitHub.
+OpenCode's `sift-visual` agent on the newest `visual-review` skill of the
+repository's default branch. Before each turn Sift fetches that branch into a
+checkout of its own, `~/.cache/sift/<owner>_<repo>-default-branch`, so it does not
+matter what your clone has checked out or when you last pulled. The clone still
+provides the installed packages and keeps the captures, in `.reviews/`. To try a
+change to the skill, merge it first or run the skill without Sift. The agent
+always runs in the skill's reviewer mode and never writes to GitHub.
 
 Runs take turns, because each starts the whole product. The run outlives the window. Its state is in `visual/` in the review store. An
 agent that needs you ends its turn with a question; `sift visual <owner/repo> <pr>
