@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -20,13 +20,15 @@ use crate::db::{Before, Db};
 use crate::github::Pull;
 use crate::inbox::{self, Row, Update};
 use crate::pr::PrKey;
-use crate::process::{exit_code, hold, replace_file, unique_id};
+use crate::process::{exit_code, hold, log_of, replace_file, unique_id};
 use crate::protocol::{Address, BUILD, Command, Dossier, Event, Post, Reply, Screens};
 use crate::settings::Settings;
 use crate::store::{Decision, Review, Running, Saved};
 use crate::visual_run::{self, Log, Start, Status};
 use crate::{github, models, opencode, packet, paths, post, review, save, verify, visual};
 
+/// Between looks at whether a review that an earlier server started still runs.
+const PATROL: Duration = Duration::from_secs(1);
 /// Between looks at what the running agents write.
 const LOOK: Duration = Duration::from_millis(250);
 /// How many looks at the captures there are to one at the reviews.
@@ -78,6 +80,8 @@ struct State {
     running: BTreeMap<PrKey, Running>,
     /// The reviews whose agent has not written anything yet, with their models.
     starting: BTreeMap<PrKey, String>,
+    /// The reviews you cancelled, until they end.
+    cancelled: BTreeSet<PrKey>,
     captures: BTreeMap<PrKey, Status>,
     /// The visual reviews that do not hold their lock yet.
     launching: BTreeSet<PrKey>,
@@ -152,6 +156,11 @@ impl Hub {
                 }
             }
         });
+        for (key, started) in self.db.open_runs().unwrap_or_default() {
+            locked(&self.state).starting.insert(key.clone(), String::new());
+            let hub = self.clone();
+            thread::spawn(move || hub.await_review(&key, started));
+        }
         for (key, turns) in self.db.unanswered().unwrap_or_default() {
             for turn in turns {
                 let hub = self.clone();
@@ -201,6 +210,7 @@ impl Hub {
         }
         windows.push(window);
         drop(windows);
+        self.tell_failures();
         let _ = self.tell_inbox(inbox::Command::Reload);
         events
     }
@@ -409,6 +419,8 @@ impl Hub {
             }
             Command::CheckFlags { review } => self.check_flags(self.db.review(&review)?),
             Command::Review { key, model, instructions } => self.review(key, model, instructions),
+            Command::CancelReview(key) => self.cancel_review(&key).and_then(reply),
+            Command::FailureSeen(key) => self.db.failure_seen(&key).and_then(reply),
             Command::Capture { key, start } => self.capture(key, start),
             Command::CancelCapture(key) => visual_run::cancel(&self.store, &key).and_then(reply),
             Command::Looked { key, screens } => {
@@ -438,7 +450,11 @@ impl Hub {
                 self.publish_chat(&key);
                 Ok(Value::Null)
             }
-            Command::Save(settings) => settings.save(&paths::settings()).and_then(reply),
+            Command::Save(settings) => {
+                settings.save(&paths::settings())?;
+                self.publish(|| Event::Settings(settings));
+                Ok(Value::Null)
+            }
             Command::Packet { review } => reply(packet::read(&Saved::named(&self.store, &review).packet_file())),
             Command::Diff(key) => github::diff(&key).and_then(reply),
             Command::Models => opencode::models().and_then(reply),
@@ -452,25 +468,72 @@ impl Hub {
     }
 
     fn review(self: &Arc<Self>, key: PrKey, model: String, instructions: String) -> Reply {
+        let started = SystemTime::now();
         {
             let mut state = locked(&self.state);
             if state.running.contains_key(&key) || state.starting.contains_key(&key) {
                 return Ok(Value::Null);
             }
+            self.db.run_started(&key, started)?;
+            state.cancelled.remove(&key);
             state.starting.insert(key.clone(), model.clone());
         }
         self.publish(|| self.running());
         let hub = self.clone();
         thread::spawn(move || {
             let done = review::launch(key.clone(), model, instructions);
-            hub.scan(false);
-            locked(&hub.state).starting.remove(&key);
-            hub.publish(|| hub.running());
-            if let Err(error) = done {
-                hub.fail(error);
-            }
+            hub.end_review(&key, done);
         });
         Ok(Value::Null)
+    }
+
+    /// Waits for a review that a server before this one started.
+    fn await_review(&self, key: &PrKey, started: SystemTime) {
+        while review::is_running(key) {
+            thread::sleep(PATROL);
+        }
+        self.scan(false);
+        let is_saved = self.db.reviews(key).is_ok_and(|reviews| reviews.iter().any(|review| review.meta.by_agent() && review.saved_at >= Some(started)));
+        let failed = || format!("The review of {} failed. Its output is in {}", key.short(), log_of("review", key).display());
+        self.end_review(key, if is_saved { Ok(()) } else { Err(failed()) });
+    }
+
+    fn end_review(&self, key: &PrKey, done: Result<(), String>) {
+        if done.is_err() {
+            review::tidy(&self.store, key);
+        }
+        self.scan(false);
+        let cancelled = locked(&self.state).cancelled.remove(key);
+        let noted = match done {
+            Err(error) if !cancelled => self.db.run_failed(key, &error),
+            _ => self.db.forget_run(key),
+        };
+        // Until here no other review of the PR can start, so this noted the right one.
+        locked(&self.state).starting.remove(key);
+        self.publish(|| self.running());
+        if let Err(error) = noted {
+            self.fail(error);
+        }
+        self.tell_failures();
+    }
+
+    /// Tells of the reviews that failed. Those stay in the database until a window has shown them.
+    fn tell_failures(&self) {
+        match self.db.failures() {
+            Ok(failures) => failures.into_iter().for_each(|(key, text)| self.publish(|| Event::ReviewFailed { key, text })),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn cancel_review(&self, key: &PrKey) -> Result<(), String> {
+        {
+            let mut state = locked(&self.state);
+            if !state.running.contains_key(key) && !state.starting.contains_key(key) {
+                return Err(review::not_running(key));
+            }
+            state.cancelled.insert(key.clone());
+        }
+        review::cancel(key).inspect_err(|_| { locked(&self.state).cancelled.remove(key); })
     }
 
     fn capture(self: &Arc<Self>, key: PrKey, start: Start) -> Reply {

@@ -96,12 +96,13 @@ notification with sound that opens the PR, or in the window's last line while yo
 at it or when notifications are off. So does a review when it is ready, which stays under
 `Reviews ready` until you open it, also when it finished while the window was closed.
 
-A flag joins the findings, in the review's `.findings` file. `c` has a read-only
+A flag joins the findings, in the database. `c` has a read-only
 agent, in a worktree at the PR head, confirm or refute each new flag and find the
 line behind a flagged screen. Posting sends a flag in your own words, without the
 agent's signature, and uploads its screenshots to GitHub just before posting.
 
-On the overview, `r` lists review models and history, `R` finds any other model,
+On the overview, `x` cancels a running code review. A new one with the same model on
+the same commit goes on from there. `r` lists review models and history, `R` finds any other model,
 `i` adds instructions, `p` opens submission, and `2` or `d` shows the changes.
 
 Sift defaults to `openai/gpt-6.2-sol#low` at Standard speed. The menu also offers
@@ -146,7 +147,9 @@ It listens on `127.0.0.1` only, at a port and with a token that are in
   events and commands.
 
 Reviews and captures are processes of their own and outlive the server too. While
-they run, their state is in their files, not in the database.
+they run, their state is in their files. The database only notes which reviews the
+server started, so that one which fails is reported, also when no window was open or
+the server was replaced meanwhile.
 
 The database is `sift.db` in the review store. It has the finished reviews with your
 decisions, the read marks, the screens you looked at and the chats. Only the server
@@ -190,7 +193,8 @@ Each question goes to OpenCode's `sift-chat` agent with the chosen model, and
 the next one continues the same OpenCode session. Chat fetches the PR description
 and diff through `gh` each turn, so it works without a local clone and never
 creates a checkout. It can use OpenCode's tools to look up current GitHub
-context, including inline review comments and replies. Large PRs must fit the
+context, including inline review comments and replies. The review plugin blocks its
+file, git, GitHub and install writes. Large PRs must fit the
 selected model's context window, and 700 KB. Opus uses the built-in Claude Agent provider
 and your Claude Code login.
 
@@ -414,7 +418,7 @@ the PR:
    body stays; you submit the review on GitHub. Comment or Approve submits it,
    with a body of only your optional message and any findings folded into a
    new review body. If any comment fails to post, the review stays pending and
-   Sift offers to retry it.
+   Sift offers to retry it. What it already folded into that body does not stand in the way.
 
 ## Files
 

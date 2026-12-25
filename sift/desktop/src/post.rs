@@ -147,7 +147,7 @@ impl Github for Gh {
 
 const PR_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    id headRefOid reviews(states: PENDING, first: 1) { nodes { id } }
+    id headRefOid reviews(states: PENDING, first: 1) { nodes { id body } }
     reviewThreads(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes { path subjectType diffSide line originalLine isResolved
@@ -281,17 +281,22 @@ fn side_by_side(pictures: &[Attached]) -> String {
     [cells(&|(label, _)| (*label).to_owned()), cells(&|_| "---".into()), cells(&|(label, url)| format!("![{label}]({url})"))].join("\n")
 }
 
+/// What a finding says in the review's body.
+fn note(finding: &Finding) -> String {
+    let Finding { severity, category, file, line, comment, .. } = finding;
+    if finding.flag.is_some() { comment_text(finding) } else { format!("- [{severity}] {} `{file}:{line}` {comment}", emoji(category)) }
+}
+
 fn review_body(tldr: &str, folded: &[&Finding]) -> String {
     let (flags, notes): (Vec<&Finding>, Vec<&Finding>) = folded.iter().partition(|finding| finding.flag.is_some());
     let mut parts: Vec<String> = Some(tldr.to_owned()).filter(|tldr| !tldr.is_empty()).into_iter().collect();
     if !notes.is_empty() {
-        let note = |finding: &&Finding| format!("- [{}] {} `{}:{}` {}", finding.severity, emoji(&finding.category), finding.file, finding.line, finding.comment);
-        parts.push(format!("**Further notes**\n{}", notes.iter().map(note).collect::<Vec<_>>().join("\n")));
+        parts.push(format!("**Further notes**\n{}", notes.into_iter().map(note).collect::<Vec<_>>().join("\n")));
     }
     if !parts.is_empty() {
         parts.push(AI_SUFFIX.into());
     }
-    flags.into_iter().map(comment_text).chain(parts).collect::<Vec<_>>().join("\n\n")
+    flags.into_iter().map(note).chain(parts).collect::<Vec<_>>().join("\n\n")
 }
 
 fn position(placement: &Placement) -> String {
@@ -383,7 +388,7 @@ fn post_comments(github: &dyn Github, post: &Post, review: &Review, keep: &Keep)
     if post.head != head {
         return Err("New commits arrived. Refresh and review the new changes before posting.".into());
     }
-    let pending = pull["reviews"]["nodes"].get(0).map(|review| text(review, "id"));
+    let (pending, pending_body) = pull["reviews"]["nodes"].get(0).map(|review| (text(review, "id"), text(review, "body"))).unzip();
     if post.retry.as_ref().is_some_and(|retry| pending.as_ref() != Some(retry)) {
         return Err("The pending review changed. Check GitHub before posting again.".into());
     }
@@ -404,11 +409,12 @@ fn post_comments(github: &dyn Github, post: &Post, review: &Review, keep: &Keep)
     }
     host_pictures(github, repo, &mut findings, &fresh.iter().map(|(pick, _)| *pick).collect::<Vec<_>>(), keep)?;
     let (folded, threads): (Vec<_>, Vec<_>) = fresh.iter().map(|(pick, placement)| (*pick, &findings.findings[*pick], placement)).partition(|(_, _, placement)| placement.kind == Kind::Body);
-    if pending.is_some() && !folded.is_empty() {
+    // A try that failed halfway has put them there already.
+    if pending_body.is_some_and(|body| folded.iter().any(|(_, finding, _)| !body.contains(&note(finding)))) {
         return Err("Some comments no longer match the diff. Review them before submitting the pending review.".into());
     }
     let tldr = if !fresh.is_empty() && event.is_none() { findings.tldr.as_str() } else { "" };
-    let body = if pending.is_some() { String::new() } else { review_body(tldr, &folded.iter().map(|(_, finding, _)| *finding).collect::<Vec<_>>()) };
+    let body = if pending.is_some() && folded.is_empty() { String::new() } else { review_body(tldr, &folded.iter().map(|(_, finding, _)| *finding).collect::<Vec<_>>()) };
 
     if head != *review_sha {
         notes.push(format!("The PR has new commits since the review ({review_sha:.7} -> {head:.7}). Lines were re-placed by anchor."));
@@ -709,6 +715,24 @@ mod tests {
             assert!(posted.message.contains(summary), "{case}: {}", posted.message);
             assert_eq!(posted.submitted, submitted.is_some(), "{case}");
             assert_eq!(posted.posted, if fail == Some(ADD_THREAD) { vec![] } else { vec![0] }, "{case}");
+        }
+    }
+
+    #[test]
+    fn notes_that_an_earlier_try_left_in_the_pending_body_do_not_block_another() {
+        let note = "**Further notes**\n- [P1] 🐛 `gone.ts:1` Fix this.\n\n(added by AI)";
+        for (body, retry, submission, message, expected) in [
+            (note, Some("pending"), Submission::Comment, "Look", Some(format!("Look\n\n{note}"))),
+            (note, None, Submission::Approve, "", Some(note.into())),
+            (note, Some("pending"), Submission::Pending, "", None),
+        ] {
+            let github = Fake { pending: Some(json!({"id": "pending", "body": body})), ..Fake::default() };
+            let mut posting = Case::new("abc", "abc", &[at("f.ts", 2), at("gone.ts", 1)]);
+            (posting.post.retry, posting.post.submission, posting.post.message) = (retry.map(String::from), submission, message.into());
+            let posted = posting.post(&github).unwrap();
+            assert_eq!((posted.posted, posted.retry), (vec![0, 1], None), "{submission:?}");
+            assert!(github.mutations(CREATE_REVIEW).is_empty(), "{submission:?}");
+            assert_eq!(github.mutations(SUBMIT_REVIEW).first().map(|input| text(input, "body")), expected, "{submission:?}");
         }
     }
 

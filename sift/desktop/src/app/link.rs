@@ -108,7 +108,12 @@ impl App {
             }
             Event::Pr(dossier) => self.take_dossier(dossier),
             Event::Inbox(update) => self.take_update(update),
-            Event::Running(running) => self.running = running.into_iter().collect(),
+            Event::Running(running) => {
+                self.running = running.into_iter().collect();
+                self.cancelling_reviews.retain(|key| self.running.contains_key(key));
+            }
+            Event::ReviewFailed { key, text } => self.review_failed(key, text),
+            Event::Settings(settings) => self.settings = Ok(settings),
             Event::Checking(checking) => self.checking = checking,
             Event::Captures(captures) => self.take_captures(captures.into_iter().collect()),
             Event::Chat { key, turns } => {

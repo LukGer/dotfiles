@@ -75,6 +75,26 @@ impl App {
         self.command(Command::Review { key, model, instructions });
     }
 
+    pub(super) fn cancel_review(&mut self) {
+        let Some(key) = self.chosen().filter(|key| self.is_running(key)) else { return };
+        if self.cancelling_reviews.insert(key.clone()) {
+            self.ask(Command::CancelReview(key.clone()), move |app, cancelled: Result<(), String>| match cancelled {
+                Ok(()) => app.tell(format!("Cancelled the code review of {}", key.short())),
+                Err(error) => {
+                    app.cancelling_reviews.remove(&key);
+                    app.fail(format!("The code review was not cancelled: {error}"));
+                }
+            });
+        }
+    }
+
+    /// Says that a review failed, below what else failed, and that you were told.
+    pub(super) fn review_failed(&mut self, key: PrKey, text: String) {
+        let earlier = self.notice.take().filter(|notice| notice.failed && !notice.text.contains(&text)).map(|notice| notice.text);
+        self.fail(earlier.into_iter().chain([text]).collect::<Vec<_>>().join("\n"));
+        self.command(Command::FailureSeen(key));
+    }
+
     pub fn can_check_flags(&self, open: &OpenPr) -> bool {
         open.unchecked() > 0 && !self.checking.contains(&open.key)
     }

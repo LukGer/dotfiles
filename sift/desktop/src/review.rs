@@ -9,7 +9,8 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 
@@ -18,7 +19,7 @@ use crate::git::{self, Worktree};
 use crate::models::{self, Tiers};
 use crate::packet::{self, Packet, Window};
 use crate::pr::PrKey;
-use crate::process::{Scratch, exit_code, run_sift, unique_id};
+use crate::process::{Scratch, exit_code, interrupt, processes_of, run_sift, unique_id};
 use crate::settings::Settings;
 use crate::store::{Meta, Saved, Workflow};
 use crate::{check, github, opencode, paths};
@@ -40,6 +41,44 @@ pub fn main(args: &[String]) -> i32 {
 pub fn launch(key: PrKey, model: String, instructions: String) -> Result<(), String> {
     let request = Request { key, model, instructions };
     run_sift("review", "review", &request.key, &request.args())
+}
+
+pub fn is_running(key: &PrKey) -> bool {
+    processes_of("review", key).is_ok_and(|processes| !processes.is_empty())
+}
+
+/// Interrupts the review of a PR with everything it started, so that it takes no other way to go
+/// on. One that was only just launched gets a moment to appear.
+pub fn cancel(key: &PrKey) -> Result<(), String> {
+    let mut interrupted = false;
+    for _ in 0..60 {
+        let processes = processes_of("review", key)?;
+        match (processes.is_empty(), interrupted) {
+            (true, true) => return Ok(()),
+            (false, false) => {
+                // Some may have ended by themselves since, which is no failure.
+                let _ = interrupt(&processes);
+                interrupted = true;
+            }
+            _ => {}
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(if interrupted { format!("The review of {} did not stop.", key.short()) } else { not_running(key) })
+}
+
+pub fn not_running(key: &PrKey) -> String {
+    format!("The review of {} is not running.", key.short())
+}
+
+/// Removes the checkouts of reviews that were stopped before they could.
+pub fn tidy(store: &Path, key: &PrKey) {
+    let stopped = Saved::all(store).into_iter().filter(|saved| saved.meta.key == *key && !saved.is_finished() && saved.running().is_none());
+    for dir in stopped.filter_map(|saved| saved.meta.cwd).filter(|dir| dir.starts_with(paths::cache()) && dir.is_dir()) {
+        if let Err(error) = git::remove_worktree(&paths::clone_of(key), &dir) {
+            eprintln!("{error}");
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -141,7 +180,7 @@ fn review(request: &Request) -> Result<(), String> {
     let optimized = Settings::load(&paths::settings())?.optimized_reviews;
     let workflow = if optimized { Workflow::Agent } else { Workflow::Classic };
     let tiers = Tiers::of(model);
-    let context = std::thread::scope(|scope| -> Result<_, String> {
+    let context = thread::scope(|scope| -> Result<_, String> {
         let models = scope.spawn(opencode::models);
         let threads = scope.spawn(|| packet::threads(key));
         let pull = github::pull(key).map_err(|error| format!("{error}\nCould not load {}.", key.id()))?;

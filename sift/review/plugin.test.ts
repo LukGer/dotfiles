@@ -215,3 +215,15 @@ test("classic reviews use their own specialist and still validate sequential sav
   await s.tools.get("finish_review").execute(finish, classic);
   assert.equal(JSON.parse(readFileSync(s.out + ".findings", "utf8")).findings.length, 1);
 });
+
+test("a chat only reads, and so do its subagents", async (t) => {
+  const s = await server(t, { sessions: { ses_child: { parentID: "ses_chat1" }, ses_other: {} } });
+  for (const sessionID of ["ses_chat1", "ses_child"]) {
+    for (const event of [{ tool: "edit" }, { tool: "write" }, { tool: "patch" }, { tool: "shell", input: { command: "git push" } }, { tool: "shell", input: { command: "gh pr comment 7 -b hi" } }]) {
+      await assert.rejects(s.before({ sessionID, ...event }), /Chat is read-only/);
+    }
+    await s.before({ sessionID, tool: "shell", input: { command: "gh api --paginate repos/o/r/pulls/7/comments" } });
+    await s.before({ sessionID, tool: "read" });
+  }
+  await s.before({ sessionID: "ses_other", tool: "edit" });
+});

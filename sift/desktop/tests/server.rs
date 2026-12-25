@@ -174,8 +174,74 @@ fn a_review_that_cannot_start_says_why() {
     let server = Server::start(&world);
     let window = server.window();
     server.tell(json!({"Review": {"key": pr(), "model": MODEL, "instructions": ""}}));
-    let error = window.hears("Failed", |error| !error.as_str().unwrap().contains("gh"));
-    assert!(error.as_str().unwrap().contains("The review of r #7 failed"), "{error}");
+    let failure = window.hears("ReviewFailed", |_| true);
+    assert!(failure["text"].as_str().unwrap().contains("The review of r #7 failed"), "{failure}");
+}
+
+#[test]
+fn a_review_that_fails_while_nobody_watches_is_told_until_a_window_saw_it() {
+    for restarts in [false, true] {
+        let world = World::new();
+        world.set("agent", "slow");
+        let mut server = Server::start(&world);
+        server.tell(json!({"Review": {"key": pr(), "model": MODEL, "instructions": ""}}));
+        wait_for("agent", || world.0.join("started").exists().then_some(()));
+        if restarts {
+            drop(server);
+            server = Server::start(&world);
+        }
+        world.set("go", "");
+        wait_for("end of the review", || (world.worktrees() == 0).then_some(()));
+        for _ in 0..2 {
+            let failure = server.window().hears("ReviewFailed", |_| true);
+            assert_eq!(failure["key"], pr());
+            assert!(failure["text"].as_str().unwrap().contains("The review of r #7 failed"), "{failure}");
+        }
+        server.tell(json!({"FailureSeen": pr()}));
+        let window = server.window();
+        server.tell(json!({"OpenChat": pr()}));
+        while let Ok(event) = window.0.recv_timeout(PATIENCE) {
+            assert!(event.get("ReviewFailed").is_none(), "{event}");
+            if event.get("Chat").is_some() { break }
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_review_stops_quietly_and_the_next_one_goes_on_from_it() {
+    for restarts in [false, true] {
+        let world = World::new();
+        world.set("agent", "slow");
+        let mut server = Server::start(&world);
+        server.tell(json!({"Review": {"key": pr(), "model": MODEL, "instructions": ""}}));
+        wait_for("agent", || world.0.join("started").exists().then_some(()));
+        if restarts {
+            drop(server);
+            server = Server::start(&world);
+        }
+        let window = server.window();
+        window.hears("Running", |running| running[0][0] == pr());
+        server.tell(json!({"CancelReview": pr()}));
+        while let Ok(event) = window.0.recv_timeout(PATIENCE) {
+            assert!(event.get("ReviewFailed").is_none() && event.get("Failed").is_none_or(|error| error.as_str().unwrap().contains("gh")), "{event}");
+            if event.get("Running") == Some(&json!([])) { break }
+        }
+        wait_for("clean-up", || (world.worktrees() == 0).then_some(()));
+        assert!(server.try_tell(json!({"CancelReview": pr()})).unwrap_err().contains("is not running"));
+        world.set("agent", "good");
+        server.tell(json!({"Review": {"key": pr(), "model": MODEL, "instructions": ""}}));
+        window.hears("Alert", |alert| alert["text"] == "Your review is ready");
+        assert!(world.get("brief").starts_with("This review was interrupted."), "{restarts}");
+    }
+}
+
+#[test]
+fn every_window_hears_of_new_settings() {
+    let world = World::new();
+    let server = Server::start(&world);
+    let window = server.window();
+    server.tell(json!({"Save": {"optimized_reviews": false}}));
+    assert_eq!(window.hears("Settings", |_| true), json!({"optimized_reviews": false}));
 }
 
 #[test]

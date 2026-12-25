@@ -23,6 +23,8 @@ pub enum Choice {
     Reviews,
     /// Captures only the screens.
     Capture,
+    /// Stops the code review that runs.
+    Cancel,
     Changes,
     Chat,
 }
@@ -35,6 +37,7 @@ impl Choice {
             Choice::Post => Some(Action::Post),
             Choice::Reviews => Some(Action::Reviews),
             Choice::Capture => Some(Action::VisualReview),
+            Choice::Cancel => Some(Action::CancelReview),
             Choice::Changes => Some(Action::View(Tab::Changes)),
             Choice::Chat => Some(Action::Chat),
             Choice::Signal(_) | Choice::AllNews | Choice::Findings | Choice::Review => None,
@@ -65,6 +68,8 @@ impl Choice {
                 let again = if open.shots().is_empty() { "" } else { " again" };
                 format!("Capture screens{again} with {}", models::short(&app.models[app.model])).into()
             }
+            Choice::Cancel if app.cancelling_reviews.contains(&open.key) => "Cancelling the code review…".into(),
+            Choice::Cancel => "Cancel the code review".into(),
             Choice::Changes => "Read the changes".into(),
             Choice::Chat => "Chat about this PR".into(),
         }
@@ -116,6 +121,7 @@ pub fn of(app: &App) -> Vec<Choice> {
         (open.can_post(), Choice::Post),
         (!running, Choice::Reviews),
         (captures, Choice::Capture),
+        (running, Choice::Cancel),
         (true, Choice::Changes),
         (true, Choice::Chat),
     ].into_iter().filter(|(offered, _)| *offered).map(|(_, choice)| choice));
@@ -136,6 +142,6 @@ pub fn chosen(app: &App) -> Option<Choice> {
     }
     let top = app.inbox_row(&open.key).and_then(|row| row.signals.first());
     let reviewed = saved.and_then(|saved| saved.saved_at);
-    let has_news = top.is_some_and(|signal| !signal.asks_for_review() && reviewed.is_none_or(|reviewed| signal.at.map(SystemTime::from) > Some(reviewed)));
-    Some(if !has_news && (saved.is_none() || app.stale(&open.key)) { Choice::Review } else { walk })
+    let asked = top.is_some_and(|signal| signal.asks_for_review() || reviewed.is_some_and(|reviewed| signal.at.map(SystemTime::from) <= Some(reviewed)));
+    Some(if asked && (saved.is_none() || app.stale(&open.key)) { Choice::Review } else { walk })
 }

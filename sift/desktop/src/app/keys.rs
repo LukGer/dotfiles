@@ -69,6 +69,8 @@ pub enum Action {
     /// Replies to the visual review.
     Answer,
     CancelVisual,
+    /// Stops the code review.
+    CancelReview,
     View(Tab),
     GitHub,
     Settings,
@@ -351,9 +353,11 @@ fn inbox(app: &App) -> Vec<Binding> {
         let enter_label = choices::chosen(app).map(|choice| choice.label(app)).unwrap_or_else(|| "Open".into());
         bindings.push(footer(&["enter"], enter_label, Action::Open));
         bindings.extend(reviewing(app));
-        if !app.is_running(&open.key) {
-            bindings.push(sheet(&["i"], "Review with instructions…", Action::Instruct));
-        }
+        bindings.push(if app.is_running(&open.key) {
+            sheet(&["x"], "Cancel the code review", Action::CancelReview)
+        } else {
+            sheet(&["i"], "Review with instructions…", Action::Instruct)
+        });
         bindings.extend(capturing(app, open));
         bindings.extend(checking(app, open));
         if let Some(row) = app.inbox_row(&open.key) {

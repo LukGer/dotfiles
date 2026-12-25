@@ -8,7 +8,6 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -16,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::opencode::{self, Event};
 use crate::pr::PrKey;
-use crate::process::{exit_code, hold, is_held, replace_file, run, run_sift, unique_id};
+use crate::process::{exit_code, hold, interrupt, is_held, replace_file, run_sift, unique_id};
 use crate::{git, paths, visual};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -215,7 +214,7 @@ fn capture(files: &Files, saved: &mut Saved, clone: &Path, message: &str) -> Res
         }
         // It was cancelled before there was a process to interrupt.
         if let (Event::Started(process), true) = (&event, files.cancelled().exists()) {
-            let _ = interrupt(*process);
+            let _ = interrupt(&[*process]);
         }
     }))
 }
@@ -231,11 +230,7 @@ fn latest_skill(clone: &Path, key: &PrKey) -> Result<PathBuf, String> {
 pub fn cancel(store: &Path, key: &PrKey) -> Result<(), String> {
     let files = Files::of(store, key);
     fs::write(files.cancelled(), "").map_err(|e| e.to_string())?;
-    files.read().filter(|_| is_held(&files.lock())).and_then(|saved| saved.process).map_or(Ok(()), interrupt)
-}
-
-fn interrupt(process: u32) -> Result<(), String> {
-    run(Command::new("kill").args(["-INT", &process.to_string()])).map(drop)
+    files.read().filter(|_| is_held(&files.lock())).and_then(|saved| saved.process).map_or(Ok(()), |process| interrupt(&[process]))
 }
 
 fn brief(key: &PrKey) -> String {

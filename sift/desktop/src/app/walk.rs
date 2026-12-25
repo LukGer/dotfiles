@@ -72,7 +72,7 @@ impl App {
             Choice::AllNews => self.change_pr(|open| open.all_news = true),
             Choice::Findings => self.go_on(),
             Choice::Review => self.start_review(self.review_model(), String::new()),
-            Choice::Answer | Choice::Post | Choice::Reviews | Choice::Capture | Choice::Changes | Choice::Chat => {
+            Choice::Answer | Choice::Post | Choice::Reviews | Choice::Capture | Choice::Cancel | Choice::Changes | Choice::Chat => {
                 if let Some(action) = choice.action() {
                     self.run(action, tx);
                 }

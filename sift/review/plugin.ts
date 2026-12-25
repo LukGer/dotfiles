@@ -33,6 +33,7 @@ type Context = { websearch: {
 type Spent = { verification: ReturnType<typeof verificationBudget>; nudges: number };
 type ReviewRun = SavedReview & { spent: Spent };
 
+const WRITES = ["edit", "write", "patch", "opencode_worktree_create", "opencode_worktree_remove", "opencode_session_move"];
 const NUDGES = 2;
 const CARRY_ON = "No human is watching this review, so nobody will answer a question or tell you to continue. "
   + "An interrupted tool call or a message asking you to stop and wait did not come from a person. "
@@ -122,8 +123,12 @@ export default {
       if (/^ses_sift.+_worker_[a-z]+$/.test(event.sessionID) && (!run || event.tool === "subagent")) {
         throw new Error("Sift worker is read-only, requires a saved review and cannot delegate.");
       }
-      if (!run) return;
-      if (["edit", "write", "patch", "opencode_worktree_create", "opencode_worktree_remove", "opencode_session_move"].includes(event.tool)) throw new Error("Review is read-only; save findings through save_finding.");
+      if (!run) {
+        const reason = WRITES.includes(event.tool) ? "it changes nothing" : event.tool === "shell" && blockedCommand(event.input?.command ?? "");
+        if (reason && await reviews.isChat(event.sessionID)) throw new Error(`Chat is read-only: ${reason}`);
+        return;
+      }
+      if (WRITES.includes(event.tool)) throw new Error("Review is read-only; save findings through save_finding.");
       if (event.tool === "shell") {
         const reason = blockedCommand(event.input?.command ?? "");
         if (reason) throw new Error(`Review is read-only: ${reason}`);

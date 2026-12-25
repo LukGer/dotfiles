@@ -281,6 +281,45 @@ fn enter_starts_a_wanted_review_and_goes_on_with_one_but_never_leaves_sift() {
 }
 
 #[test]
+fn enter_reads_the_changes_of_a_pr_that_is_not_in_the_inbox() {
+    let mut app = inbox_of(1);
+    let key = PrKey::new("o/r", 9);
+    app.open(key.clone());
+    app.run(Action::Open, &mut Tx::default());
+    assert_eq!((app.tab, app.is_running(&key)), (Tab::Changes, false));
+}
+
+#[test]
+fn a_running_review_can_be_cancelled_once() {
+    let mut app = inbox_of(1);
+    let key = app.chosen().unwrap();
+    let cancel = |app: &App| keys::active(app).into_iter().find(|binding| binding.keys == ["x"]).map(|binding| binding.action);
+    assert_eq!(cancel(&app), None);
+    app.hear(Event::Running(vec![(key.clone(), Running::default())]));
+    assert_eq!(cancel(&app), Some(Action::CancelReview));
+    app.sent();
+    for _ in 0..2 {
+        app.run(Action::CancelReview, &mut Tx::default());
+    }
+    assert_eq!(app.sent().into_iter().filter(|command| *command == Command::CancelReview(key.clone())).count(), 1);
+    app.hear(Event::Running(vec![]));
+    assert!(app.cancelling_reviews.is_empty() && cancel(&app).is_none());
+}
+
+#[test]
+fn failed_reviews_are_all_shown_and_confirmed() {
+    let mut app = inbox_of(2);
+    app.sent();
+    let keys = [1, 2].map(|number| PrKey::new("o/r", number));
+    for key in &keys {
+        app.hear(Event::ReviewFailed { key: key.clone(), text: format!("{} failed", key.short()) });
+    }
+    let notice = app.notice.as_ref().unwrap();
+    assert!(notice.failed && keys.iter().all(|key| notice.text.contains(&key.short())), "{}", notice.text);
+    assert_eq!(app.sent(), keys.map(Command::FailureSeen));
+}
+
+#[test]
 fn moving_into_review_hides_sidebar_walks_findings_to_summary_and_back() {
     let mut app = inbox_of(1);
     let mut tx = Tx::default();

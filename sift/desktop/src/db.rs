@@ -41,6 +41,8 @@ const MIGRATIONS: &[&str] = &["
     ) STRICT;
     CREATE INDEX turns_of_pr ON turns (repo, pr, asked);
     CREATE TABLE done (what TEXT PRIMARY KEY) STRICT;
+", "
+    CREATE TABLE runs (repo TEXT NOT NULL, pr INTEGER NOT NULL, started INTEGER NOT NULL, failed TEXT, PRIMARY KEY (repo, pr)) STRICT;
 "];
 
 pub struct Db(Mutex<Connection>);
@@ -246,6 +248,34 @@ impl Db {
 
     pub fn opened(&self, key: &PrKey) -> Result<(), String> {
         self.execute("UPDATE reviews SET unopened = 0 WHERE repo = ?1 AND pr = ?2", params![key.repo, key.number])
+    }
+
+    /// Notes that a code review of the PR starts, in place of what became of the one before it.
+    pub fn run_started(&self, key: &PrKey, at: SystemTime) -> Result<(), String> {
+        self.execute("INSERT OR REPLACE INTO runs VALUES (?1, ?2, ?3, NULL)", params![key.repo, key.number, millis(at)])
+    }
+
+    pub fn run_failed(&self, key: &PrKey, why: &str) -> Result<(), String> {
+        self.execute("UPDATE runs SET failed = ?3 WHERE repo = ?1 AND pr = ?2", params![key.repo, key.number, why])
+    }
+
+    pub fn forget_run(&self, key: &PrKey) -> Result<(), String> {
+        self.execute("DELETE FROM runs WHERE repo = ?1 AND pr = ?2", params![key.repo, key.number])
+    }
+
+    /// Forgets a failure that you were told of, but not a review that started since.
+    pub fn failure_seen(&self, key: &PrKey) -> Result<(), String> {
+        self.execute("DELETE FROM runs WHERE repo = ?1 AND pr = ?2 AND failed IS NOT NULL", params![key.repo, key.number])
+    }
+
+    /// The code reviews whose end was not noted, with when they started.
+    pub fn open_runs(&self) -> Result<Vec<(PrKey, SystemTime)>, String> {
+        self.all("SELECT repo, pr, started FROM runs WHERE failed IS NULL", [], |row| Ok((key_of(row)?, time(row.get(2)?))))
+    }
+
+    /// The code reviews that failed, with why, until you were told.
+    pub fn failures(&self) -> Result<Vec<(PrKey, String)>, String> {
+        self.all("SELECT repo, pr, failed FROM runs WHERE failed IS NOT NULL", [], |row| Ok((key_of(row)?, row.get(2)?)))
     }
 
     pub fn marks(&self) -> Result<HashMap<String, Mark>, String> {

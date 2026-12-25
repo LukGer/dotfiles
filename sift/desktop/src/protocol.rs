@@ -30,6 +30,9 @@ pub enum Event {
     Pr(Dossier),
     Inbox(Update),
     Running(Vec<(PrKey, Running)>),
+    /// A review ended without a result. Every window hears it until one says `FailureSeen`.
+    ReviewFailed { key: PrKey, text: String },
+    Settings(Settings),
     /// The PRs whose flags an agent checks.
     Checking(BTreeSet<PrKey>),
     Captures(Vec<(PrKey, Status)>),
@@ -74,6 +77,8 @@ pub enum Command {
     Flag { key: PrKey, review: Option<String>, finding: Box<Finding> },
     CheckFlags { review: String },
     Review { key: PrKey, model: String, instructions: String },
+    CancelReview(PrKey),
+    FailureSeen(PrKey),
     Capture { key: PrKey, start: Start },
     CancelCapture(PrKey),
     Looked { key: PrKey, screens: BTreeSet<String> },

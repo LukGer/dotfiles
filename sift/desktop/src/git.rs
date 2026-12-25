@@ -93,6 +93,10 @@ fn add_worktree(clone: &Path, dir: &Path, commit: &str) -> Result<(), String> {
         .map_err(|error| format!("{error}\nCould not create {}.", dir.display()))
 }
 
+pub fn remove_worktree(clone: &Path, dir: &Path) -> Result<(), String> {
+    text(clone, &["worktree", "remove", "--force", &dir.to_string_lossy()]).map(drop)
+}
+
 /// A detached checkout of one commit for an agent to work in, removed when dropped.
 pub struct Worktree {
     clone: PathBuf,
@@ -111,7 +115,7 @@ impl Worktree {
 
 impl Drop for Worktree {
     fn drop(&mut self) {
-        if let Err(error) = text(&self.clone, &["worktree", "remove", "--force", &self.dir.to_string_lossy()]) {
+        if let Err(error) = remove_worktree(&self.clone, &self.dir) {
             eprintln!("{error}");
         }
     }

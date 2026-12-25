@@ -52,5 +52,8 @@ export function savedReviews(sessions: Sessions) {
     return writtenBy(id.replace(/_worker_[a-z]+$/, ""));
   };
 
-  return { writtenBy, workedOnBy };
+  /** Whether a session is a chat about a PR, or a subagent of one. Sift names them in chat.rs. */
+  const isChat = async (sessionID: string) => /^ses_chat/.test(await root(sessionID));
+
+  return { writtenBy, workedOnBy, isChat };
 }

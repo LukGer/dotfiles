@@ -109,6 +109,8 @@ pub struct App {
     pub checking: BTreeSet<PrKey>,
     /// PRs whose visual review was told to stop.
     pub cancelling: BTreeSet<PrKey>,
+    /// PRs whose code review was told to stop.
+    pub cancelling_reviews: BTreeSet<PrKey>,
     pub models: Vec<String>,
     pub model: usize,
     /// Every model OpenCode lists, once the picker has asked for them.
@@ -169,6 +171,7 @@ impl App {
             latest_captures: BTreeMap::new(),
             checking: BTreeSet::new(),
             cancelling: BTreeSet::new(),
+            cancelling_reviews: BTreeSet::new(),
             models: crate::models::usual(),
             model: 0,
             catalog: Vec::new(),
@@ -494,6 +497,7 @@ impl App {
             }
             Action::VisualReview => self.start_visual_review(),
             Action::CancelVisual => self.cancel_visual_review(),
+            Action::CancelReview => self.cancel_review(),
             Action::Answer => {
                 if self.tab != Tab::Screens {
                     self.go_to(Tab::Screens);

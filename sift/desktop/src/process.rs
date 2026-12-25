@@ -37,11 +37,43 @@ pub fn run_verbose(command: &mut Command, input: &str) -> Result<Vec<u8>, String
     Err(String::from_utf8_lossy(said).trim().to_owned())
 }
 
+/// Where `run_sift` leaves the output of a command.
+pub fn log_of(command: &str, key: &PrKey) -> PathBuf {
+    paths::cache().join(format!("desktop-{command}-{}.log", key.file_name()))
+}
+
+/// The processes of `sift <command>` about a PR, whoever started it, and all that they started.
+pub fn processes_of(command: &str, key: &PrKey) -> Result<Vec<u32>, String> {
+    let sift = std::env::current_exe().map_err(|e| e.to_string())?;
+    let listed = run(Command::new("ps").args(["-axww", "-o", "pid=,ppid=,command="]))?;
+    Ok(family(&String::from_utf8_lossy(&listed), &format!("{} {command} {} {} ", sift.display(), key.repo, key.number)))
+}
+
+/// The processes in `listed` whose command starts with `wanted`, then their descendants.
+fn family(listed: &str, wanted: &str) -> Vec<u32> {
+    let processes: Vec<(u32, u32, &str)> = listed.lines().filter_map(|line| {
+        let (pid, rest) = line.trim_start().split_once(' ')?;
+        let (parent, command) = rest.trim_start().split_once(' ')?;
+        Some((pid.parse().ok()?, parent.parse().ok()?, command))
+    }).collect();
+    let mut found: Vec<u32> = processes.iter().filter(|(.., command)| command.starts_with(wanted)).map(|(pid, ..)| *pid).collect();
+    let mut at = 0;
+    while let Some(&parent) = found.get(at) {
+        let children: Vec<u32> = processes.iter().filter(|(pid, of, _)| *of == parent && !found.contains(pid)).map(|(pid, ..)| *pid).collect();
+        found.extend(children);
+        at += 1;
+    }
+    found
+}
+
+pub fn interrupt(processes: &[u32]) -> Result<(), String> {
+    run(Command::new("kill").arg("-INT").args(processes.iter().map(u32::to_string))).map(drop)
+}
+
 /// Runs `sift <command>` about a PR in its own process group, so it outlives the app.
 pub fn run_sift(command: &str, what: &str, key: &PrKey, args: &[String]) -> Result<(), String> {
-    let cache = paths::cache();
-    fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
-    let path = cache.join(format!("desktop-{command}-{}.log", key.file_name()));
+    fs::create_dir_all(paths::cache()).map_err(|e| e.to_string())?;
+    let path = log_of(command, key);
     let log = File::create(&path).map_err(|e| e.to_string())?;
     let status = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
         .arg(command)
@@ -113,6 +145,14 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_is_found_with_all_it_started() {
+        let listed = "  1     0 /sbin/launchd\n 40    30 opencode run a\n 20     1 /a b/sift review o/r 7 opencode m\n 30    20 node x\n 50     1 /a b/sift review o/r 71 opencode m\n 60    50 opencode run b\n";
+        for (wanted, found) in [("/a b/sift review o/r 7 ", &[20, 30, 40][..]), ("/a b/sift review o/r 71 ", &[50, 60]), ("/a b/sift visual o/r 7 ", &[])] {
+            assert_eq!(family(listed, wanted), found, "{wanted}");
+        }
+    }
 
     #[test]
     fn commands_take_large_input_and_say_why_they_failed() {
