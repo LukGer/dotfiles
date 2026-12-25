@@ -8,6 +8,7 @@ mod models;
 mod overview;
 mod post;
 mod screens;
+mod settings;
 mod standing;
 mod summary;
 pub mod theme;
@@ -34,6 +35,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Pointer presses leave no control focused, so the next key is always the screen's.
     cx.keyboard_focus_only();
     let k = theme::kit(cx.system_dark());
+    if let Some(settings) = app.settings {
+        return settings::view(app, settings, &k);
+    }
     let mut layer = Vec::new();
     let page = match (&app.pr, app.tab) {
         (None, _) => message(&k, "No PR to show", "Your review requests and reviews appear here."),

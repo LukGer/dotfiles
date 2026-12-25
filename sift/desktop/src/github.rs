@@ -26,6 +26,8 @@ pub struct Pull {
     pub branch: String,
     #[serde(rename = "baseRefName")]
     pub base: String,
+    #[serde(rename = "baseRefOid")]
+    pub base_sha: String,
     #[serde(rename = "headRefOid")]
     pub head: String,
 }
@@ -36,7 +38,7 @@ pub struct Author {
 }
 
 pub fn pull(key: &PrKey) -> Result<Pull, String> {
-    let json = gh(&["pr", "view", &key.number.to_string(), "--repo", &key.repo, "--json", "title,body,author,headRefName,baseRefName,headRefOid"])?;
+    let json = gh(&["pr", "view", &key.number.to_string(), "--repo", &key.repo, "--json", "title,body,author,headRefName,baseRefName,baseRefOid,headRefOid"])?;
     serde_json::from_slice(&json).map_err(|e| e.to_string())
 }
 

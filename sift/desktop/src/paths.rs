@@ -41,6 +41,10 @@ pub fn inbox_rows() -> PathBuf {
     cache().join("inbox-rows.json")
 }
 
+pub fn settings() -> PathBuf {
+    from_env("XDG_CONFIG_HOME", ".config").join("sift/settings.json")
+}
+
 pub fn favorite_models() -> PathBuf {
     from_env("XDG_CONFIG_HOME", ".config").join("sift/favorite-models")
 }

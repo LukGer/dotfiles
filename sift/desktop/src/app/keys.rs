@@ -69,6 +69,8 @@ pub enum Action {
     CancelVisual,
     View(Tab),
     GitHub,
+    Settings,
+    ToggleReviews,
     AllowNotifications,
     Refresh,
     Keys,
@@ -152,6 +154,9 @@ pub fn caps(key: &str) -> Vec<Cow<'_, str>> {
 
 /// What the keys do right now.
 pub fn active(app: &App) -> Vec<Binding> {
+    if app.settings.is_some() {
+        return vec![footer(&["esc", "⌘ ,", "q"], "Back", Action::Settings), footer(&["space"], "Toggle optimized reviews", Action::ToggleReviews)];
+    }
     if app.key_sheet {
         return vec![sheet(&["esc", "?", "q"], "Close", Action::Keys)];
     }
@@ -276,8 +281,9 @@ pub fn everywhere(app: &App) -> Vec<Binding> {
         bindings.push(sheet(&["⌘ Z"], "Undo mark all as read", Action::UnreadAll));
     }
     if app.notifications_off {
-        bindings.push(sheet(&["⌘ ,"], "Turn notifications on", Action::AllowNotifications));
+        bindings.push(sheet(&["⌘ N"], "Turn notifications on", Action::AllowNotifications));
     }
+    bindings.push(sheet(&["⌘ ,"], "Settings", Action::Settings));
     bindings.push(sheet(&["⌘ R"], "Refresh", Action::Refresh));
     bindings.push(footer(&["?"], "All keys", Action::Keys));
     bindings

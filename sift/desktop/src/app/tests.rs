@@ -733,3 +733,23 @@ fn hiding_a_pr_sorts_it_to_bottom_marks_it_read_and_advances_selection() {
     let groups: Vec<(Group, Vec<u64>)> = app.groups().into_iter().map(|(g, items)| (g, items.into_iter().map(|i| i.key.number).collect())).collect();
     assert_eq!(groups, vec![(Group::ToReview, vec![2, 1]), (Group::Hidden, vec![3])]);
 }
+
+#[test]
+fn settings_take_the_keys_and_return_to_the_same_pr_and_tab() {
+    for tab in [Tab::Findings, Tab::Changes, Tab::Screens] {
+        let mut app = inbox_of(1);
+        app.go_to(tab);
+        let before = app.chosen();
+        let action = |app: &App, key: &str| keys::active(app).into_iter().find(|b| b.keys.contains(&key)).map(|b| b.action);
+        assert_eq!(action(&app, "⌘ ,"), Some(Action::Settings));
+        app.run(Action::Settings, &mut Tx::default());
+        assert!(app.settings.is_some());
+        assert_eq!(action(&app, "space"), Some(Action::ToggleReviews));
+        assert_eq!(action(&app, "r"), None);
+        assert_eq!(action(&app, "esc"), Some(Action::Settings));
+        app.run(Action::Settings, &mut Tx::default());
+        assert!(app.settings.is_none());
+        assert_eq!(app.chosen(), before);
+        assert_eq!(app.tab, tab);
+    }
+}

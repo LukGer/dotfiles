@@ -38,7 +38,7 @@ export type Review = {
   passes?: { specialist: string; status: string; note?: string }[];
   coverage_gaps?: string[];
 };
-export type Meta = { repo: string; pr: number | string; title: string; tool: string; model: string; sha: string; instructions?: string; verification_model: string; middle_model?: string; mode?: string };
+export type Meta = { repo: string; pr: number | string; title: string; tool: string; model: string; sha: string; instructions?: string; verification_model: string; middle_model?: string; mode?: string; workflow?: string };
 
 const GIT_WRITES = /\bgit\s+(-[^\s]+\s+)*(add|am|apply|branch\s+(-[dDmM]|--delete)|checkout|cherry-pick|clean|commit|fetch|merge|mv|pull|push|rebase|reset|restore|revert|rm|stash|switch|tag\s+-d|worktree)\b/;
 const FILE_WRITES = /\brm\s|\bmv\s|\btee\b|(^|[^&<>0-9])>>?(?!\s*(&|\/dev\/null))/;

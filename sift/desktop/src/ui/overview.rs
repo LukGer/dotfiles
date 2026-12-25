@@ -12,6 +12,18 @@ use crate::inbox::{Pr, age};
 use crate::app::keys::{Action, key_of};
 use crate::{github, models};
 
+fn review_label(saved: &crate::store::Saved) -> String {
+    if !saved.by_agent() { return "your flags".into(); }
+    let mut by = models::short(&saved.meta.model);
+    if let Some(workflow) = saved.meta.workflow {
+        by.push_str(&format!(" · {}", workflow.label()));
+    }
+    if let Some(seconds) = saved.meta.seconds {
+        by.push_str(&format!(" · {seconds}s"));
+    }
+    by
+}
+
 pub fn view(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
     let title = text(open.title.clone()).font(title_style(k)).color(k.c.text_base).wrap_anywhere().selectable(true);
     col()
@@ -56,7 +68,7 @@ fn review(app: &App, open: &OpenPr, k: &Kit, layer: &mut Vec<El>) -> El {
         (_, 1) => "1 finding".to_owned(),
         (_, n) => format!("{n} findings"),
     };
-    let by = open.review.as_ref().filter(|saved| saved.by_agent()).map(|saved| label(&format!("{} · {}", models::short(&saved.meta.model), saved.meta.at), k).truncate().min_w(0.0));
+    let by = open.review.as_ref().filter(|saved| saved.by_agent()).map(|saved| label(&format!("{} · {}", review_label(saved), saved.meta.at), k).truncate().min_w(0.0));
     let mut head = row().w_full().gap(10.0).center_y().child(text(state).font(k.ty.ui_medium).color(k.c.text_base)).children(by).child(el().grow(1.0));
     if tally.total > 0 {
         let status = match (tally.undecided, tally.kept) {
@@ -185,7 +197,7 @@ fn reviews(app: &App, open: &OpenPr, trigger: El, k: &Kit, layer: &mut Vec<El>) 
     menu = menu.separator();
     for saved in app.store.finished.get(&open.key).map_or(&[][..], Vec::as_slice).iter().take(8) {
         let shown = open.review.as_ref().is_some_and(|shown| shown.id() == saved.id());
-        let by = if saved.by_agent() { models::short(&saved.meta.model) } else { "your flags".into() };
+        let by = review_label(saved);
         let (key, name, saved) = (open.key.clone(), format!("{} · {by}", saved.meta.at), saved.clone());
         menu = menu.item(MenuItem::new(name).radio(shown).on_select(move |app: &mut App| app.open_review(key.clone(), Some(saved.clone()))));
     }

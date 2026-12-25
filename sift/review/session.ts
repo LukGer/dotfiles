@@ -9,7 +9,7 @@ import type { Meta } from "./lib.ts";
 const SIFT_SESSION = /^ses_sift/;
 
 /** `out` is the path of the review's files without an extension. */
-export type SavedReview = { out: string; meta: Meta & { session: string; cwd: string; merge_base?: string } };
+export type SavedReview = { out: string; meta: Meta & { session: string; cwd: string; merge_base?: string; packet_context_lines?: number; delta?: boolean } };
 type Sessions = { get: (input: { sessionID: string }) => Promise<{ parentID?: string }> };
 
 export function savedReviews(sessions: Sessions) {
@@ -47,7 +47,10 @@ export function savedReviews(sessions: Sessions) {
   };
 
   /** The review a session works on: its own, or its root's when it is a subagent. */
-  const workedOnBy = async (sessionID: string) => writtenBy(SIFT_SESSION.test(sessionID) ? sessionID : await root(sessionID));
+  const workedOnBy = async (sessionID: string) => {
+    const id = SIFT_SESSION.test(sessionID) ? sessionID : await root(sessionID);
+    return writtenBy(id.replace(/_worker_[a-z]+$/, ""));
+  };
 
   return { writtenBy, workedOnBy };
 }

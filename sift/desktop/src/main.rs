@@ -17,6 +17,7 @@ mod pr;
 mod process;
 mod review;
 mod save;
+mod settings;
 mod snippet;
 mod store;
 mod ui;

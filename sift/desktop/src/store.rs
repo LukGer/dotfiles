@@ -12,6 +12,26 @@ use crate::pr::PrKey;
 use crate::process::{hold, is_held, replace_file};
 use crate::words;
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Workflow {
+    Classic,
+    Agent,
+    Paired,
+    Direct,
+}
+
+impl Workflow {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Agent => "Optimized · Agent",
+            Self::Paired => "Optimized · Paired",
+            Self::Direct => "Optimized · Direct",
+        }
+    }
+}
+
 /// What a review is of and how it was made. The plugins in `sift/review` read it too.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Meta {
@@ -36,6 +56,12 @@ pub struct Meta {
     pub instructions: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<Workflow>,
+    #[serde(default)]
+    pub packet_context_lines: usize,
+    #[serde(default)]
+    pub delta: bool,
     /// The OpenCode session that writes the review.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub session: String,
@@ -284,6 +310,10 @@ impl Saved {
 
     pub fn is_finished(&self) -> bool {
         self.is_written() && has_content(&self.findings_file())
+    }
+
+    pub fn ready(&self) -> bool {
+        self.is_finished() && !is_held(&self.lock_file())
     }
 
     fn lock_file(&self) -> PathBuf {

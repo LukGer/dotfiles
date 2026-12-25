@@ -31,6 +31,10 @@ pub struct Packet {
     pub mode: &'static str,
     /// How many lines come before the diff.
     pub context_lines: usize,
+    pub complete_diff: bool,
+    pub jira: Vec<String>,
+    pub discussed: bool,
+    pub changed_instructions: String,
 }
 
 /// The parts of a saved packet the app shows.
@@ -66,8 +70,17 @@ pub fn pretend(description: &str, diff: &str) -> String {
     format!("# t\n{DESCRIPTION}\n{description}\n{COMMITS}\n\n{DIFF}\n```diff\n{diff}```\n")
 }
 
-pub fn gather(key: &PrKey, window: &Window, dir: &Path) -> Result<Packet, String> {
-    build(key, window, dir, &gh_api, &|| github::diff_bytes(key))
+pub struct Context {
+    pub pull: github::Pull,
+    pub threads: Value,
+}
+
+pub fn threads(key: &PrKey) -> Result<Value, String> {
+    gh_api(&format!("repos/{}/pulls/{}/comments", key.repo, key.number))
+}
+
+pub fn gather(key: &PrKey, context: &Context, window: &Window, dir: &Path) -> Result<Packet, String> {
+    build(key, context, window, dir, &gh_api, &|| github::diff_bytes(key))
 }
 
 /// The commits a packet covers: the PR, and what changed since the previous review.
@@ -118,11 +131,11 @@ fn changed_lines(block: &str) -> usize {
     block.split_once("\n@@").map_or(0, |(_, hunks)| hunks.lines().filter(|line| line.starts_with(['+', '-'])).count())
 }
 
-fn marked_generated(cwd: &Path, paths: &[&str]) -> Result<HashSet<String>, String> {
+fn marked_generated(cwd: &Path, head: &str, paths: &[&str]) -> Result<HashSet<String>, String> {
     if paths.is_empty() {
         return Ok(HashSet::new());
     }
-    let out = git::text_with_input(cwd, &["check-attr", "--stdin", "-z", "linguist-generated"], &paths.join("\0"))?;
+    let out = git::text_with_input(cwd, &["check-attr", &format!("--source={head}"), "--stdin", "-z", "linguist-generated"], &paths.join("\0"))?;
     let fields: Vec<&str> = out.split('\0').collect();
     Ok(fields.as_chunks::<3>().0.iter().filter(|[_, _, value]| matches!(*value, "set" | "true")).map(|[path, ..]| (*path).to_owned()).collect())
 }
@@ -214,19 +227,24 @@ fn thread_line(thread: &Value) -> String {
     format!("- {}:{line} {}: {body}", text(&thread["path"]), text(&thread["user"]["login"]))
 }
 
-fn build(key: &PrKey, window: &Window, cwd: &Path, gh: &Api, diff: &dyn Fn() -> Result<Vec<u8>, String>) -> Result<Packet, String> {
+fn build(key: &PrKey, context: &Context, window: &Window, cwd: &Path, gh: &Api, diff: &dyn Fn() -> Result<Vec<u8>, String>) -> Result<Packet, String> {
     let PrKey { repo, number: pr } = key;
-    let view = gh(&format!("repos/{repo}/pulls/{pr}"))?;
-    let threads = gh(&format!("repos/{repo}/pulls/{pr}/comments"))?;
+    let Context { pull, threads } = context;
     let head = window.head;
     let (range, commits, files, names, patch): (String, Vec<String>, Vec<String>, Vec<String>, String) = match window.merge_base {
-        Some(base) => (
-            format!("git diff {base} {head}"),
-            git::text(cwd, &["log", "--format=%h %s", &format!("{base}..{head}")])?.lines().map(str::to_owned).collect(),
-            git::text(cwd, &["diff", "--stat=120", base, head])?.trim_end().lines().map(str::to_owned).collect(),
-            git::text(cwd, &["diff", "--name-only", base, head])?.lines().map(str::to_owned).collect(),
-            lossless(&git::bytes(cwd, &["diff", base, head])?),
-        ),
+        Some(base) => std::thread::scope(|scope| {
+            let log = scope.spawn(|| git::text(cwd, &["log", "--format=%h %s", &format!("{base}..{head}")]));
+            let stat = scope.spawn(|| git::text(cwd, &["diff", "--stat=120", base, head]));
+            let names = scope.spawn(|| git::text(cwd, &["diff", "--name-only", base, head]));
+            let patch = git::bytes(cwd, &["diff", base, head])?;
+            Ok::<_, String>((
+                format!("git diff {base} {head}"),
+                log.join().unwrap()?.lines().map(str::to_owned).collect(),
+                stat.join().unwrap()?.trim_end().lines().map(str::to_owned).collect(),
+                names.join().unwrap()?.lines().map(str::to_owned).collect(),
+                lossless(&patch),
+            ))
+        })?,
         None => {
             let commits = gh(&format!("repos/{repo}/pulls/{pr}/commits"))?;
             let changed = gh(&format!("repos/{repo}/pulls/{pr}/files"))?;
@@ -241,18 +259,18 @@ fn build(key: &PrKey, window: &Window, cwd: &Path, gh: &Api, diff: &dyn Fn() -> 
             )
         }
     };
-    let body = text(&view["body"]);
-    let keys = jira_keys(&[text(&view["title"]), text(&view["head"]["ref"]), body].into_iter().chain(commits.iter().map(String::as_str)).collect::<Vec<_>>().join(" "));
+    let body = pull.body.as_str();
+    let keys = jira_keys(&[pull.title.as_str(), pull.branch.as_str(), body].into_iter().chain(commits.iter().map(String::as_str)).collect::<Vec<_>>().join(" "));
     let flagged = instruction_changes(&names.iter().map(String::as_str).collect::<Vec<_>>());
     let blocks = file_diffs(&patch);
     let paths: Vec<&str> = blocks.iter().map(|(path, _)| path.as_str()).collect();
-    let generated = if window.merge_base.is_some() { marked_generated(cwd, &paths)? } else { HashSet::new() };
+    let generated = if window.merge_base.is_some() { marked_generated(cwd, head, &paths)? } else { HashSet::new() };
     let excluded: Vec<(&str, &str, String)> = blocks.iter().filter_map(|(path, block)| Some((path.as_str(), block.as_str(), exclusion(path, block, &generated)?))).collect();
     let reviewable: Vec<(&str, &str)> = blocks.iter().map(|(path, block)| (path.as_str(), block.as_str())).filter(|(path, _)| !excluded.iter().any(|(gone, ..)| gone == path)).collect();
     let mut size: usize = reviewable.iter().map(|(_, block)| changed_lines(block)).sum();
     let mut lines = vec![
-        format!("# {} {}", key.id(), text(&view["title"])),
-        format!("author: {}  branch: {} -> {}", text(&view["user"]["login"]), text(&view["head"]["ref"]), text(&view["base"]["ref"])),
+        format!("# {} {}", key.id(), pull.title),
+        format!("author: {}  branch: {} -> {}", pull.author.login, pull.branch, pull.base),
         format!("window: {range}"),
         format!("head: {head}"),
         format!("Jira: {}", if keys.is_empty() { "none".to_owned() } else { keys.join(", ") }),
@@ -302,7 +320,8 @@ fn build(key: &PrKey, window: &Window, cwd: &Path, gh: &Api, diff: &dyn Fn() -> 
     lines.push(String::new());
     let context_lines = lines.iter().map(|line| line.split('\n').count()).sum();
     lines.extend([DIFF.to_owned(), "```diff".to_owned(), diff.trim_end().to_owned(), "```".to_owned(), String::new()]);
-    Ok(Packet { text: lines.join("\n"), mode, context_lines })
+    let complete_diff = window.merge_base.is_some() && excluded.is_empty();
+    Ok(Packet { text: lines.join("\n"), mode, context_lines, complete_diff, jira: keys, discussed: !threads.is_empty(), changed_instructions: flagged })
 }
 
 #[cfg(test)]
@@ -311,16 +330,11 @@ mod tests {
     use crate::git::tests::Repo;
     use serde_json::json;
 
-    fn pr() -> Value {
-        json!({"title": "Fix ABC-12 login", "body": "Closes DEF-7.\n\nDetails.", "user": {"login": "ann"}, "head": {"ref": "feature/ABC-12-login"}, "base": {"ref": "main"}})
-    }
-
-    fn fake_gh(endpoint: &str) -> Result<Value, String> {
-        Ok(if endpoint.ends_with("/comments") {
-            json!([{"path": "a.txt", "line": 2, "user": {"login": "bob"}, "body": "Why second?"}, {"path": "a.txt", "line": null, "original_line": 1, "user": {"login": "cy"}, "body": "x".repeat(300)}])
-        } else {
-            pr()
-        })
+    fn context() -> Context {
+        Context {
+            pull: serde_json::from_value(json!({"title": "Fix ABC-12 login", "body": "Closes DEF-7.\n\nDetails.", "author": {"login": "ann"}, "headRefName": "feature/ABC-12-login", "baseRefName": "main", "headRefOid": "abc", "baseRefOid": "def"})).unwrap(),
+            threads: json!([{"path": "a.txt", "line": 2, "user": {"login": "bob"}, "body": "Why second?"}, {"path": "a.txt", "line": null, "original_line": 1, "user": {"login": "cy"}, "body": "x".repeat(300)}]),
+        }
     }
 
     fn no_diff() -> Result<Vec<u8>, String> {
@@ -348,7 +362,7 @@ mod tests {
 
         fn packet(&self, base: &str, head: &str, previous: Option<&str>, previous_base: Option<&str>) -> String {
             let window = Window { merge_base: Some(base), head, previous, previous_base };
-            build(&PrKey::new("o/r", 7), &window, self.repo.dir(), &fake_gh, &no_diff).unwrap().text
+            build(&PrKey::new("o/r", 7), &context(), &window, self.repo.dir(), &|_| unreachable!(), &no_diff).unwrap().text
         }
     }
 
@@ -379,15 +393,14 @@ mod tests {
     fn a_packet_without_a_checkout_comes_from_github() {
         let gh = |endpoint: &str| -> Result<Value, String> {
             Ok(match endpoint.rsplit('/').next() {
-                Some("comments") => json!([]),
                 Some("files") => json!([{"filename": "a.txt", "status": "modified", "additions": 1, "deletions": 1}]),
                 Some("commits") => json!([{"sha": "0123456789", "commit": {"message": "GHI-3 change second line\n\nbody"}}]),
-                _ => pr(),
+                _ => unreachable!(),
             })
         };
         let diff = || Ok(b"diff --git a/a.txt b/a.txt\n-second\n+changed\n".to_vec());
         let window = Window { merge_base: None, head: "0123456789", previous: None, previous_base: None };
-        let text = build(&PrKey::new("o/r", 7), &window, Path::new("."), &gh, &diff).unwrap().text;
+        let text = build(&PrKey::new("o/r", 7), &Context { threads: json!([]), ..context() }, &window, Path::new("."), &gh, &diff).unwrap().text;
         for expected in ["window: gh pr diff 7 (no checkout)\n", "\n0123456 GHI-3 change second line\n", " a.txt | modified +1 -1\n", "Jira: ABC-12, DEF-7, GHI-3\n", "+changed\n", "## Existing review threads\nnone\n"] {
             assert!(text.contains(expected), "{expected:?} in\n{text}");
         }
@@ -457,6 +470,9 @@ mod tests {
             let base = world.commit(&[(".gitattributes", b"marked/** linguist-generated\n")], "attributes");
             let content = "x = 1;\n".repeat(if path.contains("huge") { 20_000 } else { 1 });
             let head = world.commit(&[(path, content.as_bytes())], "change");
+            if path == "marked/output.ts" {
+                world.commit(&[(".gitattributes", b"marked/** -linguist-generated\n")], "different local attributes");
+            }
             let text = world.packet(&base, &head, None, None);
             let diff = text.split_once("## Diff").unwrap().1;
             assert_eq!(diff.contains(&format!("diff --git a/{path}")), reason.is_none(), "{path}");

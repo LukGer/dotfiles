@@ -30,6 +30,8 @@ pub fn view(app: &App, k: &Kit) -> El {
         head = head.child(Spinner::new().size(12.0).build(k));
     }
 
+    head = head.children(act_here(app, Action::Settings, "Settings", k).map(El::no_window_drag));
+
     let mut list = col().w_full().px(10.0).pb(16.0);
     if let Loading::Failed(error) = &app.inbox_loading {
         let what = text("The inbox did not refresh").font(k.ty.small).color(k.c.danger.fg).grow(1.0).min_w(0.0).truncate();

@@ -134,7 +134,7 @@ for (const session of ["ses_child", "ses_grandchild"]) {
 }
 
 const writes = [["edit", { path: "a" }], ["shell", { command: "git commit -am x" }], ["subagent", { agent: "general" }]] as const;
-for (const [session, guarded] of [[SESSION, true], ["ses_child", true], ["ses_grandchild", true], ["ses_mine", false], ["ses_siftunknown", false]] as const) {
+for (const [session, guarded] of [[SESSION, true], [SESSION + "_worker_quality", true], ["ses_child", true], ["ses_grandchild", true], ["ses_mine", false], ["ses_siftunknown", false]] as const) {
   test(`read-only guard ${guarded ? "covers" : "skips"} ${session}`, async (t) => {
     const s = await server(t, { sessions: { ses_child: { parentID: SESSION }, ses_grandchild: { parentID: "ses_child" } } });
     for (const [tool, input] of writes) {
@@ -161,4 +161,57 @@ test("a finished review goes idle without a nudge", async (t) => {
   await s.tools.get("finish_review").execute(finish, orchestrator);
   await s.idle({});
   assert.deepEqual(s.synthetic, []);
+});
+
+test("finish_review validates every finding in a batch before publishing anything", async t => {
+  const s = await server(t);
+  const submit = (findings: any[]) => s.tools.get("finish_review").execute({ ...finish, findings }, orchestrator);
+  const second = { ...finding, line: 9 };
+  await assert.rejects(submit([finding, { ...second, category: "other" }]), /category/);
+  await assert.rejects(submit([finding, finding]), /duplicate/);
+  assert.ok(!existsSync(s.out + ".md") && !existsSync(s.out + ".findings"));
+  await submit([finding, second]);
+  assert.deepEqual(JSON.parse(readFileSync(s.out + ".findings", "utf8")).findings, [finding, second]);
+});
+
+for (const delta of [false, true]) {
+  test(`specialists receive pinned context, instructions and only assigned changes (delta: ${delta})`, async (t) => {
+    const { out, tools } = await server(t, { sessions: { child: { parentID: SESSION } } });
+    const get = (agent: string, checklist = "correctness", paths = ["a.ts"]) =>
+      tools.get("specialist_context").execute({ checklist, paths }, { sessionID: "child", agent });
+    writeFileSync(`${out}.json`, JSON.stringify({ ...META, packet_context_lines: 3, delta, instructions: "Inspect\nthis" }));
+    writeFileSync(`${out}.packet.md`, "## Diff\nfake heading\nreal context\n## Diff\n```diff\ndiff --git a/a.ts b/a.ts\n+assigned\ndiff --git a/b.ts b/b.ts\n+unassigned\n```\n");
+    const { content } = await get("sift-reviewer");
+    assert.match(content, /real context/);
+    assert.match(content, /# Correctness/);
+    assert.ok(content.includes("Inspect\nthis"));
+    assert.equal(content.includes("+assigned"), !delta);
+    assert.ok(!content.includes("+unassigned"));
+    assert.doesNotMatch((await get("sift-reviewer", "local", ["*.ts"])).content, /assigned|# Correctness/);
+    assert.doesNotMatch((await get("sift-reviewer", "deep")).content, /\+assigned/);
+    await assert.rejects(get("sift-verifier"), /specialist/);
+    await assert.rejects(get("sift-reviewer", "../verification"), /checklist/);
+  });
+}
+
+test("direct workers cannot dispatch, save, or receive orchestrator nudges", async t => {
+  const s = await server(t);
+  const sessionID = SESSION + "_worker_verify";
+  await assert.rejects(s.before({ sessionID, tool: "subagent", input: { agent: "sift-reviewer" } }), /worker/);
+  await assert.rejects(s.tools.get("finish_review").execute(finish, { ...orchestrator, sessionID }), /orchestrator/);
+  await s.idle({ sessionID });
+  assert.deepEqual(s.synthetic, []);
+});
+
+test("classic reviews use their own specialist and still validate sequential saves", async t => {
+  const s = await server(t);
+  writeFileSync(s.out + ".json", JSON.stringify({ ...META, workflow: "classic", cwd: tmpdir() }));
+  const classic = { ...orchestrator, agent: "sift-classic" };
+  const pass = (agent: string) => s.before({ tool: "subagent", input: { agent } });
+  await pass("sift-classic-reviewer");
+  await assert.rejects(pass("sift-reviewer"), /sift-classic-reviewer/);
+  await assert.rejects(s.tools.get("finish_review").execute(finish, orchestrator), /orchestrator/);
+  await s.tools.get("save_finding").execute(finding, classic);
+  await s.tools.get("finish_review").execute(finish, classic);
+  assert.equal(JSON.parse(readFileSync(s.out + ".findings", "utf8")).findings.length, 1);
 });

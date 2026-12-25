@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn chat_reads_the_pr_from_a_file_with_its_description_and_diff() {
-        let pull = Pull { title: "Example".into(), body: String::new(), author: Author { login: "ann".into() }, branch: "feature".into(), base: "main".into(), head: "abc".into() };
+        let pull = Pull { title: "Example".into(), body: String::new(), author: Author { login: "ann".into() }, branch: "feature".into(), base: "main".into(), base_sha: "def".into(), head: "abc".into() };
         assert_eq!(context(&PrKey::new("o/r", 1), &pull, "+changed line\n"), "# o/r#1: Example\n\nhttps://github.com/o/r/pull/1\nBranch: feature → main\nHead when loaded: abc\n\n## Description\n\n(empty)\n\n## Diff\n\n```diff\n+changed line\n```\n");
     }
 }

@@ -37,6 +37,18 @@ that was asked for, also of new commits and then with the previous model. A curr
 review resumes at what is left of it. On any other PR it shows the changes. It never
 leaves Sift: `o` opens GitHub.
 
+Open **Settings** in the inbox or press `⌘ ,`. **Optimized reviews** is on by default.
+Click the switch or press Space to change it, then Esc to return. The app and CLI read
+`~/.config/sift/settings.json` (under `XDG_CONFIG_HOME` when set) when a code review
+starts. Changing modes leaves running reviews, model choices and visual reviews alone.
+When notifications are disabled, `⌘ N` opens macOS notification settings.
+
+For a comparison, switch modes and use the review menu (`r`) to run the same model
+on the same commit again. Sift keeps both results. The menu shows which workflow ran
+and the elapsed seconds from when the packet is ready through validation. A switch
+on the same commit starts a fresh review. New commits still use the previous review
+for comparison.
+
 A review has two halves: an agent reads the code, and you look at the screens. When a
 PR changes the UI (`.tsx`, `.css` and the like) and its repository has a `visual-review`
 skill, starting a review also captures its screens, unless the PR has current ones. The
@@ -91,7 +103,9 @@ agent's signature, and uploads its screenshots to GitHub just before posting.
 On the overview, `r` lists review models and history, `R` finds any other model,
 `i` adds instructions, `p` opens submission, and `2` or `d` shows the changes.
 
-Sift offers `claude-agent/opus#medium` and `openai/gpt-6.3-astra#high` until
+Sift defaults to `openai/gpt-6.2-sol#low` at Standard speed. The menu also offers
+`claude-agent/opus#medium`, `openai/gpt-6.3-astra#high` and
+`openai/gpt-6.2-sol-ultrafast#low` unless
 `~/.config/sift/favorite-models` exists. **Another model…** (`R`, or `⌘ 0` while writing
 instructions or a chat) searches everything `opencode models` lists. A model picked there
 stays listed until the window closes.
@@ -153,6 +167,14 @@ and your Claude Code login.
 
 ## Reviews
 
+**Classic** always uses the original agent and specialist prompts in
+`review/agents/sift-classic.md` and `review/agents/sift-classic-reviewer.md`.
+The agent reads the packet, assigns the work and saves findings one at a time.
+**Optimized** can run paired passes, dispatch specialists directly or use the
+optimized agent. History labels these paths Paired, Direct and Agent. Both
+workflows share the pinned checkout, packet builder, verification rules and
+final validation.
+
 Use OpenCode **2.2.5 or newer** and Claude Code **2.1.248 or newer** for
 Claude subscription reviews. Log in once:
 
@@ -170,7 +192,12 @@ one review. The service has one port per machine, so a second macOS account need
 its own: `opencode service set port <port>`.
 
 Sift runs `sift review <owner/repo> <pr> opencode [provider/model#variant] [--instructions <text>]`,
-which also works from any shell. Claude and OpenAI reviews use their
+which also works from any shell. The default uses Standard Sol for review
+and Luna Fast for independent verification. Pick the review model per PR.
+Screen capture follows that selection. Sift never switches providers based
+on the files changed or remaining allowance. Compare [Codex speed
+multipliers](https://learn.chatgpt.com/docs/pricing) before picking Ultrafast.
+Other Claude and OpenAI reviews use their
 provider's middle and weak tiers, fast ones for a fast OpenAI model; any other
 model fills every tier itself. Opus follows Claude Code's advertised alias; it
 is not pinned to a guessed model identifier. Before fetching, a review checks
@@ -179,9 +206,12 @@ that `opencode models` lists every model it needs, and names the
 end the brief, reach every specialist verbatim, and appear in the saved
 metadata and review.
 
-1. Fetches the PR into your clone at `~/dev/<repo>` (`SIFT_CODE_DIR` overrides
-   `~/dev`) and checks its head out into a detached worktree under
-   `~/.cache/sift/`, with git hooks off. No clone means a diff-only review.
+1. Loads the PR, review threads and model list in parallel. Sift pins both
+   commit IDs from the PR and fetches only if it cannot find their merge
+   base locally. It uses your clone at `~/dev/<repo>` (`SIFT_CODE_DIR` overrides
+   `~/dev`). It reads the pinned objects directly, including attributes at the
+   PR head, and creates a detached worktree with hooks off under
+   `~/.cache/sift/` only for the full agent. No clone means a diff-only review.
 2. Gathers the **review packet** once (`desktop/src/packet.rs`): the
    window, PR text, commits, files, Jira keys, existing review threads and
    the reviewable diff, saved as `<review>.packet.md`. Lockfiles, generated
@@ -207,13 +237,60 @@ metadata and review.
    their merge base was recorded fall back to diffing the two heads. Previous findings are still classified as
    fixed, open or dropped. Without a clone, or when the previous commit is
    gone, the full window is reviewed.
-3. Starts OpenCode's `pr-review` agent on the background service with the
-   exact `pr-review` skill path; the review plugin finds the review from its
+3. On the first review with any selected model, Sift can send a small diff
+   directly to tool-free OpenCode sessions. This requires Node 24.2 or newer,
+   a clone, single mode, a packet of at most 48,000 bytes, no excluded files
+   and no custom instructions. Jira keys require the full agent unless
+   OpenCode explicitly reports that its only connector, Atlassian, needs
+   authentication. In that case Sift records the missing tickets as a gap.
+
+   Sift labels added lines so that references resolve to the original path,
+   line number and source text. For code, two independent sessions run in
+   parallel. Both must report a clean diff or agree on the affected lines
+   and exact corrections. For Markdown, a fresh verifier checks the claims
+   against the text and requirements. Long local-review skills are filtered
+   for exclusions and reporting rules on this path. The verifier receives
+   the repository's verification traps. A refutation without a quote that matches
+   the diff or requirements becomes uncertain. Refuted and uncertain findings stay
+   visible. Disputed blockers trigger the full workflow.
+
+   These sessions inspect only the packet and supplied repository guidance.
+   Add instructions to investigate beyond the diff. Sift supplies session
+   titles so OpenCode does not spend another model call generating them.
+   Sift checks each anchor against the pinned head before accepting results.
+
+   For fresh specialist reviews with a complete pinned packet up to 48,000
+   bytes, Sift can launch six read-only workers directly. It does this when
+   the packet suggests a user-facing change through UI file extensions or
+   words such as “customer” or “screen”. The selected model runs correctness,
+   security, risk and an independent deep pass on the largest hunks. The
+   middle tier runs quality and design. Each can inspect callers and tests.
+
+   Sift merges matching corrections at the same added line and submits the
+   evidence and relevant hunks to one independent verifier. Disputed P0/P1
+   findings can escalate once to the selected model. Sift assembles the report
+   and checks anchors against the pinned head. A clean review skips verification.
+   Ambiguous overlaps or incomplete passes go to the orchestrator with
+   completed reports when they fit in 48,000 bytes.
+
+   The orchestrator handles other specialist reviews, including custom
+   `local-review` rosters, Jira tickets, existing threads, explicit instructions,
+   changed review rules, exclusions, re-reviews and interrupted runs. It
+   also handles small reviews when the compact passes need more context,
+   disagree or return invalid data.
+   It starts OpenCode's `pr-review` agent on the background service with the
+   exact `pr-review` skill path. The brief includes the skill, verification
+   guidelines and packets up to 48,000 bytes to avoid separate reads.
+   In this workflow the review plugin finds the review from its
    session. When the newest review of this PR at the same head and model never
    finished and nothing runs it, the review resumes that session instead of
    starting over; a running review holds the lock file beside it. Native `subagent` calls run scoped passes through `sift-reviewer`.
-   Each pass reads the packet's context section and only its assigned
-   paths' diff, never the whole packet diff. Repository `local-review`
+   The parent sends the assignment and any external requirements or gaps.
+   Each specialist calls `specialist_context` to get the packet header,
+   human instructions, generic checklist and up to 32 KB of complete
+   diff blocks for its assigned paths. Specialists read missing changes
+   and line ranges directly. Re-reviews use the pinned delta command
+   instead of the full packet diff. The verifier has no access to this tool. Repository `local-review`
    rosters, exclusions and Deep triggers take precedence within
    `specialists` mode; otherwise `review/specialists/` provides generic
    correctness, security, risk, quality, design, completeness and deep
@@ -223,14 +300,14 @@ metadata and review.
 
    | Tier | OpenAI | Claude | Used for |
    | --- | --- | --- | --- |
-   | strong (selected) | `gpt-6.2-sol#high` | `opus#high` | orchestrator, single pass, correctness, deep, security, risk, escalation |
+   | strong (selected) | `gpt-6.2-sol#low` | `opus#medium` | orchestrator, single pass, correctness, deep, security, risk, escalation |
    | middle | `gpt-6.1-terra#high` | `sonnet#high` | quality, design, completeness |
-   | weak | `gpt-6-luna` | `haiku` | verification |
+   | weak | `gpt-6-luna-fast#low` | `haiku` | verification |
 
    `SIFT_MIDDLE_MODEL` and `SIFT_VERIFY_MODEL` override the middle and weak
    tiers. Specialists may only use the strong or middle model.
    `review/plugin.ts` adds `save_finding` and `finish_review`: candidates
-   are validated and deduplicated before saving, and only the parent session
+   are validated and deduplicated in a single batch before saving, and only the parent session
    can write the final artifacts. The agents' own permissions allow everything: a
    plugin hook blocks file, git, GitHub and install writes in the sessions of a
    review and their subagents, and leaves every other session alone.
@@ -321,6 +398,7 @@ the PR:
 | `desktop/src/opencode.rs`, `github.rs`, `git.rs`, `process.rs` | the programs Sift runs |
 | `desktop/fixtures/` | made-up data for `cargo run -- --data demo` |
 | `desktop/tests/review.rs` | runs whole reviews and visual reviews with stand-ins for `gh` and `opencode` |
+| `review/paired.ts` | small-diff reviews, agreement checks and document verification |
 | `review/lib.ts` | shared validation, verification budget and markdown helpers, tested with `node --test` |
 | `review/specialists/`, `review/verification.md` | generic specialist checklists and the bounded verification contract |
 | `review/session.ts` | finds the review an OpenCode session works on, for both plugins |

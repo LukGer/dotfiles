@@ -68,9 +68,9 @@ pub fn fetch_pr(clone: &Path, key: &PrKey, head: &str, base: &str) -> Result<(),
         .map_err(|error| format!("{error}\nCould not fetch {} into {}.", key.id(), clone.display()))
 }
 
-/// Where `head` left `origin/<base>`.
+/// Where `head` left the pinned base commit.
 pub fn merge_base(clone: &Path, base: &str, head: &str) -> Option<String> {
-    text(clone, &["merge-base", &format!("origin/{base}"), head]).ok().map(|commit| commit.trim().to_owned())
+    text(clone, &["merge-base", base, head]).ok().map(|commit| commit.trim().to_owned())
 }
 
 /// A detached checkout of one commit for an agent to work in, removed when dropped.

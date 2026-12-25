@@ -113,6 +113,7 @@ pub struct App {
     pub hovered_row: Option<PrKey>,
     /// What the reader looks for: a PR in the inbox, a file in the changes.
     pub search: Option<TextEdit>,
+    pub settings: Option<crate::settings::Settings>,
     pub key_sheet: bool,
     /// The inbox's chosen PR, which the window always shows.
     pub pr: Option<OpenPr>,
@@ -162,6 +163,7 @@ impl App {
             unread_only: false,
             hovered_row: None,
             search: None,
+            settings: None,
             key_sheet: false,
             pr: None,
             notifications_off: false,
@@ -346,7 +348,7 @@ impl App {
             self.run(binding.action, tx);
             return true;
         }
-        self.tab == Tab::Changes && self.search.is_none() && self.posting.is_none() && !self.is_drafting() && self.pr.as_mut().is_some_and(|open| open.diff.key(ev, tx))
+        self.settings.is_none() && self.tab == Tab::Changes && self.search.is_none() && self.posting.is_none() && !self.is_drafting() && self.pr.as_mut().is_some_and(|open| open.diff.key(ev, tx))
     }
 
     fn is_drafting(&self) -> bool {
@@ -498,11 +500,27 @@ impl App {
                     self.open_on_github(&key, self.inbox_row(&key).and_then(Row::headline).cloned(), tx);
                 }
             }
+            Action::Settings => {
+                if self.settings.take().is_none() {
+                    match crate::settings::Settings::load(&paths::settings()) {
+                        Ok(settings) => self.settings = Some(settings),
+                        Err(error) => self.fail(format!("Could not load settings: {error}")),
+                    }
+                }
+            }
+            Action::ToggleReviews => self.toggle_reviews(),
             Action::AllowNotifications => {
                 self.report("System Settings did not open", rune_notify::open_settings());
             }
             Action::Refresh => self.reload(),
             Action::Keys => self.key_sheet = !self.key_sheet,
+        }
+    }
+
+    pub fn toggle_reviews(&mut self) {
+        if let Some(settings) = &mut self.settings {
+            let result = settings.toggle_reviews(&paths::settings());
+            self.report("Could not save settings", result);
         }
     }
 

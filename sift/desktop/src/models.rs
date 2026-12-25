@@ -4,10 +4,11 @@ use std::fs;
 use crate::paths;
 
 /// Reviews from a shell that name no model.
-pub const REVIEW: &str = "openai/gpt-6.2-sol#high";
+pub const REVIEW: &str = "openai/gpt-6.2-sol#low";
+const ULTRAFAST: &str = "openai/gpt-6.2-sol-ultrafast#low";
 /// Checking flags, when the review does not say what its middle model was.
 pub const FLAGS: &str = "claude-agent/sonnet#high";
-const FAVORITES: [&str; 2] = ["claude-agent/opus#medium", "openai/gpt-6.3-astra#high"];
+const FAVORITES: [&str; 4] = [REVIEW, "claude-agent/opus#medium", "openai/gpt-6.3-astra#high", ULTRAFAST];
 
 /// The models you choose from, the first one chosen at the start.
 pub fn favorites() -> Vec<String> {
@@ -31,6 +32,8 @@ impl Tiers {
     pub fn of(model: &str) -> Tiers {
         let (middle, verification) = match model.split_once('/') {
             Some(("claude-agent", _)) => ("claude-agent/sonnet#high", "claude-agent/haiku"),
+            Some(("openai", _)) if model == REVIEW => ("openai/gpt-6.1-terra#high", "openai/gpt-6-luna-fast#low"),
+            Some(("openai", name)) if name.contains("-ultrafast") => ("openai/gpt-6.1-terra-fast#high", "openai/gpt-6-luna-fast#low"),
             Some(("openai", name)) if name.contains("-fast") => ("openai/gpt-6.1-terra-fast#high", "openai/gpt-6-luna-fast"),
             Some(("openai", _)) => ("openai/gpt-6.1-terra#high", "openai/gpt-6-luna"),
             _ => (model, model),
