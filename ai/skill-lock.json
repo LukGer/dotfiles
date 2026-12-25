@@ -19,6 +19,16 @@
     "claude-code"
   ],
   "skills": {
+    "afk": {
+      "commit": "2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a",
+      "installedAt": "2026-12-25T12:15:47.795Z",
+      "skillFolderHash": "7d20ff2cfbb3d3cbdf53ca907a6f1c5d42270319",
+      "skillPath": "skills/afk/SKILL.md",
+      "source": "jakubkrehel/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/jakubkrehel/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.795Z"
+    },
     "agent-browser": {
       "commit": "04a1760c08d130cb8d2da1073d1f9cb5a7b6503d",
       "installedAt": "2026-08-02T12:29:39.024Z",
@@ -140,6 +150,16 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.413Z"
     },
+    "babysit-pr": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.912Z",
+      "skillFolderHash": "0ca84e22a287f5e7e80800f45f1fbb1ae8621688",
+      "skillPath": "skills/babysit-pr/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.912Z"
+    },
     "before-and-after": {
       "installedAt": "2026-08-10T06:30:25.534Z",
       "skillFolderHash": "9e1c84a44068f559bf2e89344bdca99a0f6dd2b7",
@@ -189,6 +209,16 @@
       "sourceUrl": "https://github.com/jakubkrehel/skills.git",
       "updatedAt": "2026-12-14T09:40:22.372Z"
     },
+    "better-motion": {
+      "commit": "2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a",
+      "installedAt": "2026-12-25T12:15:47.812Z",
+      "skillFolderHash": "5aeaba244f7e0aa75714c89cb26669dfffe76198",
+      "skillPath": "skills/better-motion/SKILL.md",
+      "source": "jakubkrehel/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/jakubkrehel/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.812Z"
+    },
     "better-typography": {
       "commit": "f8457b0f6c786ae1342d20ecd85ef8e332d652a2",
       "installedAt": "2026-10-14T07:50:58.659Z",
@@ -229,6 +259,16 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.466Z"
     },
+    "brandalf": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.120Z",
+      "skillFolderHash": "96a58ffb7a3207ca821125dae3f74d56cc275cf1",
+      "skillPath": ".agents/skills/brandalf/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.120Z"
+    },
     "break": {
       "commit": "f8457b0f6c786ae1342d20ecd85ef8e332d652a2",
       "installedAt": "2026-10-14T07:50:58.662Z",
@@ -259,15 +299,25 @@
       "sourceUrl": "https://github.com/jakubkrehel/skills.git",
       "updatedAt": "2026-12-14T09:40:22.382Z"
     },
-    "chief-of-staff": {
-      "commit": "d65391149dbb5fe76478e76fa8d5122b2aa5a70e",
-      "installedAt": "2026-10-06T06:28:53.535Z",
-      "skillFolderHash": "8fc1744b18b8c241fc6ec6f633d9c701e9be58cf",
-      "skillPath": "skills/in-progress/chief-of-staff/SKILL.md",
-      "source": "mattpocock/skills",
+    "catch-up": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.926Z",
+      "skillFolderHash": "eb913f41edd594e313908dfe787d76a0bc10082f",
+      "skillPath": "skills/catch-up/SKILL.md",
+      "source": "t3dotgg/tstack",
       "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-11-25T09:12:42.076Z"
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.926Z"
+    },
+    "check-impl-against-spec": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.132Z",
+      "skillFolderHash": "860e4811c61d9bbaea7228083acf6fbba3a0310e",
+      "skillPath": ".agents/skills/check-impl-against-spec/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.132Z"
     },
     "choreograph": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
@@ -319,6 +369,16 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.505Z"
     },
+    "complain": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.145Z",
+      "skillFolderHash": "76a68a88b9a3c4ec60fd3dedd44193c39f93b8b3",
+      "skillPath": ".agents/skills/complain/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.145Z"
+    },
     "copy": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
       "installedAt": "2026-11-10T08:17:27.299Z",
@@ -338,6 +398,26 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/t3dotgg/tstack.git",
       "updatedAt": "2026-12-14T09:40:22.396Z"
+    },
+    "create-pr": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.157Z",
+      "skillFolderHash": "2da7e09e545a77e18237fc5165d9ef48c87e344d",
+      "skillPath": ".agents/skills/create-pr/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.157Z"
+    },
+    "cross-critique": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.169Z",
+      "skillFolderHash": "e6b304505f788cd12b7174938ee2b5ccd4e7afec",
+      "skillPath": ".agents/skills/cross-critique/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.169Z"
     },
     "deconstruct": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
@@ -359,6 +439,26 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.622Z"
     },
+    "deploy-to-vercel": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.455Z",
+      "skillFolderHash": "772d5a08126c09869c642416c824cfdeeb4104b3",
+      "skillPath": "skills/deploy-to-vercel/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.455Z"
+    },
+    "diagnose-ci-failures": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.181Z",
+      "skillFolderHash": "bcea6d2791a949c4ee98fd126cb22c55a512d77a",
+      "skillPath": ".agents/skills/diagnose-ci-failures/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.181Z"
+    },
     "diagnosing-bugs": {
       "installedAt": "2026-07-15T07:03:16.753Z",
       "pluginName": "mattpocock-skills",
@@ -370,15 +470,25 @@
       "updatedAt": "2026-10-20T15:40:50.297Z"
     },
     "domain-modeling": {
-      "commit": "0cd50ebe0d89e84c0473c6f01a7874c44305149a",
+      "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
       "installedAt": "2026-07-15T07:03:16.753Z",
       "pluginName": "mattpocock-skills",
-      "skillFolderHash": "6e2e1a485c9806f700102f7da1a5b0fa8a851dda",
+      "skillFolderHash": "90d03a77a5adb39531a69455cbf1f9bf7ef4fcd1",
       "skillPath": "skills/engineering/domain-modeling/SKILL.md",
       "source": "mattpocock/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-12-07T09:09:46.769Z"
+      "updatedAt": "2026-12-25T09:02:16.372Z"
+    },
+    "ea": {
+      "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+      "installedAt": "2026-12-25T12:15:47.624Z",
+      "skillFolderHash": "6185e16a60cd53a02a95c4fc1e7b9347f812803d",
+      "skillPath": "skills/in-progress/ea/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.624Z"
     },
     "emil-design-eng": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
@@ -400,6 +510,16 @@
       "sourceUrl": "https://github.com/jakubkrehel/skills.git",
       "updatedAt": "2026-12-14T09:40:22.384Z"
     },
+    "file-pr": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.940Z",
+      "skillFolderHash": "41776bef25932b4327776d5da94c0989f31dc63f",
+      "skillPath": "skills/file-pr/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.940Z"
+    },
     "find-animation-opportunities": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
       "installedAt": "2026-11-09T14:39:41.257Z",
@@ -411,14 +531,24 @@
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
     "find-skills": {
-      "commit": "fbf1a44bbc4ba991ba6efdba08580f82dbbb8c75",
+      "commit": "a98cce9c19b1f2a123b8e8e1b6e1a634f568d99b",
       "installedAt": "2026-01-29T10:05:38.868Z",
-      "skillFolderHash": "0608b9862f6392aae590a5c5fc936dd76c7206ad",
+      "skillFolderHash": "6cb366873ddff7901347c9518a34e9c0a828eaa0",
       "skillPath": "skills/find-skills/SKILL.md",
       "source": "vercel-labs/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/vercel-labs/skills.git",
-      "updatedAt": "2026-12-21T07:21:54.087Z"
+      "updatedAt": "2026-12-22T07:34:06.263Z"
+    },
+    "fix-errors": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.193Z",
+      "skillFolderHash": "6c8c6f7e07a2d99809c40cb52747d8af30d3cf6d",
+      "skillPath": ".agents/skills/fix-errors/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.193Z"
     },
     "fix-layout-shift": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
@@ -430,6 +560,16 @@
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
+    "forms": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.589Z",
+      "skillFolderHash": "3e8665b1d0b6afcec06ad1d5bf85df765bc55695",
+      "skillPath": "skills/forms/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.589Z"
+    },
     "frames": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
       "installedAt": "2026-11-10T08:17:27.300Z",
@@ -439,6 +579,26 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.661Z"
+    },
+    "full-send": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.953Z",
+      "skillFolderHash": "587876e9f070885b28ca1d89239068a82d978ed8",
+      "skillPath": "skills/full-send/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.953Z"
+    },
+    "full-stop": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.966Z",
+      "skillFolderHash": "d6c9563e122ce8f0f5dc0f2582480236f8019100",
+      "skillPath": "skills/full-stop/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.966Z"
     },
     "gather": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
@@ -521,6 +681,16 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.758Z"
     },
+    "iconset": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.603Z",
+      "skillFolderHash": "682f62efe906d7606e8b6746ae80b7ba8fd080b6",
+      "skillPath": "skills/iconset/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.603Z"
+    },
     "implement": {
       "commit": "0cf239c83ccd814b53e8d526dd7bef0e9a49aca3",
       "installedAt": "2026-07-15T07:03:16.754Z",
@@ -542,6 +712,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-12-07T09:09:46.957Z"
+    },
+    "implement-specs": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.205Z",
+      "skillFolderHash": "20b6815171d349fc4b05ee3a55e960c609faaeef",
+      "skillPath": ".agents/skills/implement-specs/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.205Z"
     },
     "improve": {
       "installedAt": "2026-07-15T07:03:35.808Z",
@@ -572,6 +752,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-12-16T10:42:55.646Z"
+    },
+    "insta-snapshots": {
+      "commit": "5f3c3f7f7c3ba69a459a19f644da22968df3df37",
+      "installedAt": "2026-12-25T12:15:48.486Z",
+      "skillFolderHash": "34ad9ba7d0ba0399ef8e64502cfd916e264aef61",
+      "skillPath": ".agents/skills/insta-snapshots/SKILL.md",
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oxc-project/oxc.git",
+      "updatedAt": "2026-12-25T12:15:48.486Z"
     },
     "interface-review": {
       "commit": "f8457b0f6c786ae1342d20ecd85ef8e332d652a2",
@@ -633,6 +823,16 @@
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
+    "leaving-pr-comments": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.977Z",
+      "skillFolderHash": "676a9387a6b4a9e0d3ac2ed0eca3e86fe97598c0",
+      "skillPath": "skills/leaving-pr-comments/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.977Z"
+    },
     "loop-me": {
       "installedAt": "2026-07-15T07:03:16.759Z",
       "skillFolderHash": "a0dfdc3562686d920900973b50289b36e2f7eafe",
@@ -672,6 +872,16 @@
       "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
       "updatedAt": "2026-12-16T10:30:43.997Z"
     },
+    "migrate-oxfmt": {
+      "commit": "5f3c3f7f7c3ba69a459a19f644da22968df3df37",
+      "installedAt": "2026-12-25T12:15:48.501Z",
+      "skillFolderHash": "3742089647bcade1d4db30d4c872ffaeed59c2cb",
+      "skillPath": ".agents/skills/migrate-oxfmt/SKILL.md",
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oxc-project/oxc.git",
+      "updatedAt": "2026-12-25T12:15:48.501Z"
+    },
     "migrate-oxlint": {
       "commit": "73a70ab788a8578bbd34f03f67993bf0c6e2f9a3",
       "installedAt": "2026-06-25T11:17:45.700Z",
@@ -681,6 +891,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/oxc-project/oxc.git",
       "updatedAt": "2026-12-01T20:53:03.578Z"
+    },
+    "migrate-to-factory": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.217Z",
+      "skillFolderHash": "0a1f848bf9ffdcc47045c6e5215d8084c12cf279",
+      "skillPath": ".agents/skills/migrate-to-factory/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.217Z"
     },
     "migrate-to-shoehorn": {
       "installedAt": "2026-07-15T07:03:16.759Z",
@@ -721,6 +941,66 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:38.959Z"
     },
+    "origin-api": {
+      "commit": "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
+      "installedAt": "2026-12-25T12:15:49.163Z",
+      "skillFolderHash": "14b50d8f98859b6feea86aa0fb70aa5c7250c99d",
+      "skillPath": "origin-apps/skills/origin-api/SKILL.md",
+      "source": "cursor/plugins",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/cursor/plugins.git",
+      "updatedAt": "2026-12-25T12:15:49.163Z"
+    },
+    "overlays": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.615Z",
+      "skillFolderHash": "1929886b18b960dc9802c34d4283d7c7be25497f",
+      "skillPath": "skills/overlays/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.615Z"
+    },
+    "oxc-playground-url": {
+      "commit": "5f3c3f7f7c3ba69a459a19f644da22968df3df37",
+      "installedAt": "2026-12-25T12:15:48.515Z",
+      "skillFolderHash": "b20da8de66ce24474d102f14f6bd0e4c55a2721f",
+      "skillPath": ".agents/skills/oxc-playground-url/SKILL.md",
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oxc-project/oxc.git",
+      "updatedAt": "2026-12-25T12:15:48.515Z"
+    },
+    "package-my-work": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.627Z",
+      "skillFolderHash": "e68c5fbd214aadd3894ebc5ca63e7c318d3e3beb",
+      "skillPath": "skills/package-my-work/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.627Z"
+    },
+    "perfect-docs": {
+      "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+      "installedAt": "2026-12-25T12:15:47.637Z",
+      "skillFolderHash": "e2bd81a0373198077502fe587598dbf60f1f0f6b",
+      "skillPath": "skills/in-progress/perfect-docs/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.637Z"
+    },
+    "performance-lint-rules": {
+      "commit": "5f3c3f7f7c3ba69a459a19f644da22968df3df37",
+      "installedAt": "2026-12-25T12:15:48.529Z",
+      "skillFolderHash": "898b609e489bd3e655fcd46c0181db6eaf9ab0b0",
+      "skillPath": ".agents/skills/performance-lint-rules/SKILL.md",
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oxc-project/oxc.git",
+      "updatedAt": "2026-12-25T12:15:48.529Z"
+    },
     "pick-ui-library": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
       "installedAt": "2026-11-09T14:39:41.259Z",
@@ -731,6 +1011,16 @@
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
+    "port-github-app-to-origin": {
+      "commit": "3f7f415a493a0d5d42c8a178469f0146e8e7f6a1",
+      "installedAt": "2026-12-25T12:15:49.177Z",
+      "skillFolderHash": "a7bcc5ee9c6697724bdc14358d1b7c36ab5f25e7",
+      "skillPath": "origin-apps/skills/port-github-app-to-origin/SKILL.md",
+      "source": "cursor/plugins",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/cursor/plugins.git",
+      "updatedAt": "2026-12-25T12:15:49.177Z"
+    },
     "pr": {
       "installedAt": "2026-10-06T06:28:53.531Z",
       "pluginName": "mattpocock-skills",
@@ -740,6 +1030,36 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-10-20T15:40:50.300Z"
+    },
+    "pr-walkthrough": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.230Z",
+      "skillFolderHash": "6c3e2d7fbfe568f5278ce595dac933c8fff97329",
+      "skillPath": ".agents/skills/pr-walkthrough/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.230Z"
+    },
+    "pr-writer": {
+      "commit": "5f3c3f7f7c3ba69a459a19f644da22968df3df37",
+      "installedAt": "2026-12-25T12:15:48.542Z",
+      "skillFolderHash": "fb8407d65cf2275a55da42f9bb1cc108add8e026",
+      "skillPath": ".agents/skills/pr-writer/SKILL.md",
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oxc-project/oxc.git",
+      "updatedAt": "2026-12-25T12:15:48.542Z"
+    },
+    "product-shot": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.640Z",
+      "skillFolderHash": "a144cb9c24fedee6971b4a86c7b3a0343c6515a6",
+      "skillPath": "skills/product-shot/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.640Z"
     },
     "prose": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
@@ -761,6 +1081,27 @@
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
+    "prune-tests": {
+      "commit": "d5b68dace378219890d821adb3685538e2c69b04",
+      "installedAt": "2026-12-25T12:15:49.405Z",
+      "pluginName": "prune-tests",
+      "skillFolderHash": "ce146c99c6d45423256d855fc17a5ec48126862a",
+      "skillPath": "skills/prune-tests/SKILL.md",
+      "source": "caldoai/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/caldoai/skills.git",
+      "updatedAt": "2026-12-25T12:15:49.405Z"
+    },
+    "readout": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.243Z",
+      "skillFolderHash": "cdc17199439f26016409c91f1575671e4851c8fe",
+      "skillPath": ".agents/skills/readout/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.243Z"
+    },
     "remove-animations": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
       "installedAt": "2026-11-09T14:39:41.260Z",
@@ -771,6 +1112,16 @@
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
+    "reproduce-bug-report": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.257Z",
+      "skillFolderHash": "3857228de929fa3ed232cefd942eae3dc292c5fd",
+      "skillPath": ".agents/skills/reproduce-bug-report/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.257Z"
+    },
     "research": {
       "installedAt": "2026-07-15T07:03:16.755Z",
       "pluginName": "mattpocock-skills",
@@ -780,6 +1131,26 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-11-10T08:21:08.514Z"
+    },
+    "resolve-merge-conflicts": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.271Z",
+      "skillFolderHash": "f62fff286d3ba22ae59e8c99c3ad0b5c96a5a8e8",
+      "skillPath": ".agents/skills/resolve-merge-conflicts/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.271Z"
+    },
+    "respond-to-pr-comments-in-blocklist": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.284Z",
+      "skillFolderHash": "2064d298296ff9a893690124ab6df0e223e988bf",
+      "skillPath": ".agents/skills/respond-to-pr-comments-in-blocklist/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.284Z"
     },
     "restraint": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
@@ -822,6 +1193,16 @@
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
     },
+    "review-pr": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.297Z",
+      "skillFolderHash": "0e3adc3eb19a22af35afe03c7e51e06a25733f3b",
+      "skillPath": ".agents/skills/review-pr/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.297Z"
+    },
     "rule": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
       "installedAt": "2026-11-10T08:17:27.309Z",
@@ -832,6 +1213,16 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:39.111Z"
     },
+    "saga": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.308Z",
+      "skillFolderHash": "9798e16682592cd9d435a37812c262e3bb4719ae",
+      "skillPath": ".agents/skills/saga/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.308Z"
+    },
     "scaffold-exercises": {
       "installedAt": "2026-07-15T07:03:16.760Z",
       "skillFolderHash": "44a0ee332b9d67ebbd59389c7eb4e5aff1ce845c",
@@ -840,6 +1231,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-10-20T15:40:50.310Z"
+    },
+    "scan-new-specs": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.320Z",
+      "skillFolderHash": "c2cffdfccd0cf1c25880ee609033e754cf5567d3",
+      "skillPath": ".agents/skills/scan-new-specs/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.320Z"
     },
     "scope": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
@@ -860,15 +1261,6 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-12-21T07:21:54.047Z"
-    },
-    "setup-pre-commit": {
-      "installedAt": "2026-07-15T07:03:16.760Z",
-      "skillFolderHash": "5b63f9f665bacc9be04cae51982e9ef1469d6699",
-      "skillPath": "skills/misc/setup-pre-commit/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-10-20T15:40:50.311Z"
     },
     "setup-ts-deep-modules": {
       "commit": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
@@ -900,6 +1292,46 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:39.232Z"
     },
+    "skill-doctor": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.333Z",
+      "skillFolderHash": "d190888fba49125a7f1f097f6988d3e5d01c6bff",
+      "skillPath": ".agents/skills/skill-doctor/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.333Z"
+    },
+    "software-factory": {
+      "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+      "installedAt": "2026-12-25T12:15:47.650Z",
+      "skillFolderHash": "6562f61d6af157b109e7e1f61f670966d62218de",
+      "skillPath": "skills/in-progress/software-factory/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.650Z"
+    },
+    "sol-loop": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:47.990Z",
+      "skillFolderHash": "1e5b5a3b5469af92676b2aa711933664848ce470",
+      "skillPath": "skills/sol-loop/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:47.990Z"
+    },
+    "spec-driven-implementation": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.345Z",
+      "skillFolderHash": "9fbd02664e40ca597519fd54b88c9cb82fd70fd2",
+      "skillPath": ".agents/skills/spec-driven-implementation/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.345Z"
+    },
     "state-machine": {
       "commit": "2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a",
       "installedAt": "2026-10-14T07:50:58.665Z",
@@ -909,6 +1341,46 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/jakubkrehel/skills.git",
       "updatedAt": "2026-12-21T07:21:54.074Z"
+    },
+    "states": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.652Z",
+      "skillFolderHash": "3f9b34b8ff8b06cce0034e2557e1a6ea700bcf82",
+      "skillPath": "skills/states/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.652Z"
+    },
+    "stress": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.664Z",
+      "skillFolderHash": "1fd341f7702fff97154f2df87626c5e9800666e1",
+      "skillPath": "skills/stress/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.664Z"
+    },
+    "suggestion-box": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.358Z",
+      "skillFolderHash": "b63c39b7ca78c370f7a4405f3dff6f554a4fc375",
+      "skillPath": ".agents/skills/suggestion-box/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.358Z"
+    },
+    "takeover": {
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "installedAt": "2026-12-25T12:15:48.003Z",
+      "skillFolderHash": "54cfa8d25b9a356cc826daa964979e8cdce377ad",
+      "skillPath": "skills/takeover/SKILL.md",
+      "source": "t3dotgg/tstack",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/t3dotgg/tstack.git",
+      "updatedAt": "2026-12-25T12:15:48.003Z"
     },
     "tdd": {
       "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
@@ -982,6 +1454,16 @@
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-10-20T15:40:50.304Z"
     },
+    "triage-bot-pr-writer": {
+      "commit": "5f3c3f7f7c3ba69a459a19f644da22968df3df37",
+      "installedAt": "2026-12-25T12:15:48.555Z",
+      "skillFolderHash": "478e68eed5d0638ea224328fe7c62b16121e8d6f",
+      "skillPath": ".agents/skills/triage-bot-pr-writer/SKILL.md",
+      "source": "oxc-project/oxc",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/oxc-project/oxc.git",
+      "updatedAt": "2026-12-25T12:15:48.555Z"
+    },
     "ui-research": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
       "installedAt": "2026-12-21T07:56:05.847Z",
@@ -1002,6 +1484,36 @@
       "sourceUrl": "https://github.com/caldoai/skills.git",
       "updatedAt": "2026-11-12T11:27:50.950Z"
     },
+    "update-skill": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.370Z",
+      "skillFolderHash": "84f703bb1c52d3fb9697f3a570c54b5103a3fbf0",
+      "skillPath": ".agents/skills/update-skill/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.370Z"
+    },
+    "upskill": {
+      "commit": "2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a",
+      "installedAt": "2026-12-25T12:15:47.827Z",
+      "skillFolderHash": "8ed674f310bce71e8e8c0a6884e246a741120e38",
+      "skillPath": "skills/upskill/SKILL.md",
+      "source": "jakubkrehel/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/jakubkrehel/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.827Z"
+    },
+    "validate-changes-match-specs": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.382Z",
+      "skillFolderHash": "56a6c8187c1472a98e312912b7017d20efa974cd",
+      "skillPath": ".agents/skills/validate-changes-match-specs/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.382Z"
+    },
     "variant": {
       "commit": "2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a",
       "installedAt": "2026-10-14T07:50:58.666Z",
@@ -1011,6 +1523,36 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/jakubkrehel/skills.git",
       "updatedAt": "2026-12-21T07:21:54.079Z"
+    },
+    "vercel-cli-with-tokens": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.494Z",
+      "skillFolderHash": "279c8760375cb6a47a4a8a312b652b0745c6d776",
+      "skillPath": "skills/vercel-cli-with-tokens/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.494Z"
+    },
+    "vercel-composition-patterns": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.443Z",
+      "skillFolderHash": "e55d99229b270a9a9ae203937ae20fc0868db07f",
+      "skillPath": "skills/composition-patterns/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.443Z"
+    },
+    "vercel-optimize": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.513Z",
+      "skillFolderHash": "a23c5f4b45ae66cd00e2b69e6ea4f56a3e2fb57c",
+      "skillPath": "skills/vercel-optimize/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.513Z"
     },
     "vercel-react-best-practices": {
       "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
@@ -1022,6 +1564,26 @@
       "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
       "updatedAt": "2026-12-14T09:40:22.408Z"
     },
+    "vercel-react-native-skills": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.470Z",
+      "skillFolderHash": "4b7d85b94b5ecfe2c26a872647fcbebe74b090c2",
+      "skillPath": "skills/react-native-skills/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.470Z"
+    },
+    "vercel-react-view-transitions": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.482Z",
+      "skillFolderHash": "05dd9148a0484dc2333d85a9fbf2451f5e88a00f",
+      "skillPath": "skills/react-view-transitions/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.482Z"
+    },
     "verify": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
       "installedAt": "2026-11-10T08:17:27.310Z",
@@ -1032,6 +1594,16 @@
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:39.270Z"
     },
+    "viewport-audit": {
+      "commit": "2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a",
+      "installedAt": "2026-12-25T12:15:47.843Z",
+      "skillFolderHash": "4be4dfe4d38686cfea8a1edcab767cbfb3ac318f",
+      "skillPath": "skills/viewport-audit/SKILL.md",
+      "source": "jakubkrehel/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/jakubkrehel/skills.git",
+      "updatedAt": "2026-12-25T12:15:47.843Z"
+    },
     "viewports": {
       "commit": "aa9f452b1de4c8fb22168a73c8024787200d94d7",
       "installedAt": "2026-11-10T08:17:27.310Z",
@@ -1041,6 +1613,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
       "updatedAt": "2026-11-23T07:29:39.314Z"
+    },
+    "vitals": {
+      "commit": "80c0b852733da6a1b992ee0da72f2784c5797eee",
+      "installedAt": "2026-12-25T12:15:37.676Z",
+      "skillFolderHash": "d777b740504cf3aa12d723a4271222df91646095",
+      "skillPath": "skills/vitals/SKILL.md",
+      "source": "raphaelsalaja/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/raphaelsalaja/skills.git",
+      "updatedAt": "2026-12-25T12:15:37.676Z"
     },
     "wait-what": {
       "installedAt": "2026-08-06T07:05:15.968Z",
@@ -1063,6 +1645,16 @@
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-12-21T07:21:54.051Z"
     },
+    "web-design-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.526Z",
+      "skillFolderHash": "8ff770c9b25b9fdb5a97503fc98d86b723813031",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.526Z"
+    },
     "wizard": {
       "commit": "6634aff3416b6cd9cc6ac825ab68349096ff35eb",
       "installedAt": "2026-07-15T07:03:16.761Z",
@@ -1074,6 +1666,36 @@
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-12-21T07:21:54.054Z"
     },
+    "write-feature-docs": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.394Z",
+      "skillFolderHash": "cf67a4b1b24a427079e766cf6cff8226218b4fad",
+      "skillPath": ".agents/skills/write-feature-docs/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.394Z"
+    },
+    "write-pr-description": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.407Z",
+      "skillFolderHash": "a13f8ec1e8f0697fe7836746e6b3b88b998b988a",
+      "skillPath": ".agents/skills/write-pr-description/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.407Z"
+    },
+    "write-product-spec": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.419Z",
+      "skillFolderHash": "73e93a06b7ea2a98a0418cfab7592f617f9c5074",
+      "skillPath": ".agents/skills/write-product-spec/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.419Z"
+    },
     "write-swift": {
       "commit": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
       "installedAt": "2026-11-09T14:39:41.261Z",
@@ -1083,6 +1705,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/emilkowalski/skills.git",
       "updatedAt": "2026-12-21T07:56:05.847Z"
+    },
+    "write-tech-spec": {
+      "commit": "9b5c6382de5459fcb7aeb9a8de4aa9bb9a821e9d",
+      "installedAt": "2026-12-25T12:15:48.431Z",
+      "skillFolderHash": "69530fc10b5441eeb178532084fa7a047e28fd3f",
+      "skillPath": ".agents/skills/write-tech-spec/SKILL.md",
+      "source": "warpdotdev/common-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/warpdotdev/common-skills.git",
+      "updatedAt": "2026-12-25T12:15:48.431Z"
     },
     "writing-beats": {
       "installedAt": "2026-07-15T07:03:16.761Z",
@@ -1111,6 +1743,16 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/mattpocock/skills.git",
       "updatedAt": "2026-10-20T15:40:50.308Z"
+    },
+    "writing-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "installedAt": "2026-12-25T12:15:49.538Z",
+      "skillFolderHash": "17d954cadfb8dec50bf0c707c9e7634be9ae9fe8",
+      "skillPath": "skills/writing-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "updatedAt": "2026-12-25T12:15:49.538Z"
     },
     "writing-shape": {
       "installedAt": "2026-07-15T07:03:16.761Z",
