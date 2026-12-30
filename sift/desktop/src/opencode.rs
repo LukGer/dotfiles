@@ -4,13 +4,21 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::process::{run, run_with_input};
+use crate::process::{is_from_earlier_login, run, run_with_input};
 
 const DETAIL_KEYS: [&str; 7] = ["specialist", "description", "title", "path", "command", "pattern", "code"];
 
 pub fn models() -> Result<Vec<String>, String> {
     let listed = run(Command::new("opencode").arg("models"))?;
     Ok(String::from_utf8_lossy(&listed).split_whitespace().map(str::to_owned).collect())
+}
+
+/// Restarts the background service if it is left from an earlier login.
+pub fn renew_service() -> Result<(), String> {
+    if is_from_earlier_login("opencode serve --service")? {
+        run(Command::new("opencode").args(["service", "restart"]))?;
+    }
+    Ok(())
 }
 
 /// `opencode run` of an agent in `dir`, with `PWD` following as it does after a shell's `cd`. Its

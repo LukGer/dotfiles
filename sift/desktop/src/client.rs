@@ -1,5 +1,5 @@
 //! A window's line to Sift's server. It starts the server when there is none, and replaces one that
-//! is older than the window.
+//! is older than the window or your login.
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::paths;
+use crate::process::is_from_earlier_login;
 use crate::protocol::{Address, BUILD, Command, Event, Reply};
+use crate::{opencode, paths};
 
 /// How long the server may take to start.
 const START: Duration = Duration::from_secs(20);
@@ -111,11 +112,12 @@ fn text(mut body: ureq::Body) -> Result<String, String> {
 
 /// The address of a server as old as this window, which it starts if it has to.
 fn reach() -> Result<Address, String> {
+    opencode::renew_service()?;
     if let Some((address, build)) = running() {
         match build.parse::<u64>().ok().cmp(&BUILD.parse().ok()) {
-            std::cmp::Ordering::Equal => return Ok(address),
+            std::cmp::Ordering::Equal if !is_from_earlier_login("/Sift serve")? => return Ok(address),
             std::cmp::Ordering::Greater => return Err("Sift was updated. Close this window and open Sift again.".into()),
-            std::cmp::Ordering::Less => address.post("stop", "").map(drop)?,
+            std::cmp::Ordering::Equal | std::cmp::Ordering::Less => address.post("stop", "").map(drop)?,
         }
     }
     let started = Instant::now();

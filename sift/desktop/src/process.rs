@@ -66,6 +66,28 @@ fn family(listed: &str, wanted: &str) -> Vec<u32> {
     found
 }
 
+/// Whether the process whose command ends with `wanted` was started before you logged in. Logging out
+/// leaves background processes running, but without network names, the keychain or a screen.
+pub fn is_from_earlier_login(wanted: &str) -> Result<bool, String> {
+    let user = run(Command::new("id").arg("-u"))?;
+    // `ps -x` leaves out `loginwindow`, which root starts.
+    let listed = run(Command::new("ps").args(["-axww", "-o", "uid=,etime=,command="]))?;
+    Ok(outlived_login(&String::from_utf8_lossy(&listed), String::from_utf8_lossy(&user).trim(), wanted))
+}
+
+fn outlived_login(listed: &str, user: &str, wanted: &str) -> bool {
+    let own: Vec<(&str, &str)> = listed.lines().filter_map(|line| {
+        let (_, rest) = line.trim_start().split_once(' ').filter(|(uid, _)| *uid == user)?;
+        rest.trim_start().split_once(' ')
+    }).collect();
+    // `[[days-]hours:]minutes:seconds`, padded with zeros, so a longer one is always older.
+    let age = |matches: &dyn Fn(&str) -> bool| {
+        own.iter().filter(|(_, command)| matches(command.trim())).map(|(age, _)| (age.len(), *age)).max()
+    };
+    let login = age(&|command| command.contains("/loginwindow.app/"));
+    login.is_some_and(|login| age(&|command| command.ends_with(wanted)) > Some(login))
+}
+
 pub fn interrupt(processes: &[u32]) -> Result<(), String> {
     run(Command::new("kill").arg("-INT").args(processes.iter().map(u32::to_string))).map(drop)
 }
@@ -151,6 +173,26 @@ mod tests {
         let listed = "  1     0 /sbin/launchd\n 40    30 opencode run a\n 20     1 /a b/sift review o/r 7 opencode m\n 30    20 node x\n 50     1 /a b/sift review o/r 71 opencode m\n 60    50 opencode run b\n";
         for (wanted, found) in [("/a b/sift review o/r 7 ", &[20, 30, 40][..]), ("/a b/sift review o/r 71 ", &[50, 60]), ("/a b/sift visual o/r 7 ", &[])] {
             assert_eq!(family(listed, wanted), found, "{wanted}");
+        }
+    }
+
+    #[test]
+    fn a_process_older_than_the_login_is_from_an_earlier_one() {
+        let login = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow console";
+        for (login_age, age, expected) in [
+            ("24:18", "06:40", false),
+            ("24:18", "24:19", true),
+            ("24:18", "01:02:03", true),
+            ("23:59:59", "04-17:12:00", true),
+            ("09-00:00:00", "10-00:00:00", true),
+            ("10-00:00:00", "09-00:00:00", false),
+            ("01:02:03", "59:59", false),
+        ] {
+            let listed = format!("  501 {login_age:>11} {login}\n  501 {age:>11} /bin/opencode serve --service\n  502 20-00:00:00 {login}\n  502 30-00:00:00 /bin/opencode serve --service\n");
+            assert_eq!(outlived_login(&listed, "501", "opencode serve --service"), expected, "{age} against {login_age}");
+        }
+        for unknown in [format!("501 24:18 {login}\n"), "501 24:18 /bin/opencode serve --service\n".into()] {
+            assert!(!outlived_login(&unknown, "501", "opencode serve --service"), "{unknown}");
         }
     }
 

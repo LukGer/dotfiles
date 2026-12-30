@@ -224,6 +224,10 @@ a private server shares the session database, so two servers can end up driving
 one review. The service has one port per machine, so a second macOS account needs
 its own: `opencode service set port <port>`.
 
+Logging out of macOS leaves this service and Sift's server running, but without
+DNS, the keychain or a screen. When a Sift window connects, it restarts whichever
+of the two is older than your login.
+
 Sift runs `sift review <owner/repo> <pr> opencode [provider/model#variant] [--instructions <text>]`,
 which also works from any shell. The default uses Standard Sol for review
 and Luna Fast for independent verification. Pick the review model per PR.
