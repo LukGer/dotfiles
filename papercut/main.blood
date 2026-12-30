@@ -1,0 +1,209 @@
+namespace papercut
+
+// Agents are told to call this in the moment (see ai/AGENTS.md). It must never
+// punish them for doing so: every failure path prints a note and exits 0, since
+// a logging tool that returns non-zero teaches agents to stop logging.
+
+priv const USAGE: str = """
+papercut — log small friction to ~/.papercuts/papercuts.sqlite
+
+  papercut "what you were doing, what got in the way, a guess at the cause"
+  papercut -m claude-opus-5 "..."     record the model alongside the harness
+  echo "..." | papercut               read the message from stdin
+  papercut list [--all] [--json] [--current-repo]
+                                      show papercuts across all sources
+                                      or only the current repo and its worktrees
+  papercut resolve <id>...             delete fixed entries
+  papercut dismiss <id>... --reason "..."
+                                      keep a won't-fix decision
+
+Use -- before a message that starts with a command name.
+
+Two or three sentences. Log it in the moment; don't stop to fix it.
+"""
+
+priv const SCHEMA: str = """
+    CREATE TABLE IF NOT EXISTS papercuts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      harness TEXT NOT NULL,
+      model TEXT,
+      repository TEXT,
+      directory TEXT NOT NULL,
+      branch TEXT,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed')),
+      reason TEXT
+    );
+    """
+
+priv fn env(key: str) -> str needs { std.sys.Env } {
+    std.os.env(key) ?? ""
+}
+
+// Harness is detectable; the model is not — agents are unreliable narrators
+// about their own ID, so it only appears when passed explicitly via -m.
+priv fn harness() -> str needs { std.sys.Env } {
+    if env("CLAUDECODE") != "" || env("CLAUDE_CODE_ENTRYPOINT") != "" { return "claude-code" }
+    if env("CODEX_SANDBOX") != "" || env("CODEX_HOME") != "" || env("CODEX_THREAD_ID") != "" { return "codex" }
+    if env("CURSOR_AGENT") != "" || env("CURSOR_TRACE_ID") != "" { return "cursor" }
+    if env("OPENCODE") != "" || env("OPENCODE_BIN_PATH") != "" { return "opencode" }
+    let agent = env("AI_AGENT")
+    if agent == "" { return "shell" }
+    agent.split("_")[0].clone()
+}
+
+priv fn git(args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args = args.clone()
+    let output = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return "",
+        std.sys.Nonzero { .. } => return "",
+    }
+    output.stdout.trim()
+}
+
+priv fn repository() -> str needs { std.sys.Process } {
+    git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+}
+
+// A papercut is two or three sentences. Anything past this is a pasted README,
+// PR body, or command output that an agent piped in by accident — truncate it
+// rather than letting one entry bury the whole log.
+priv const MAX_CHARS: u64 = 1500
+
+priv fn utf16_width(c: std.text.Char) -> u64 {
+    let code: u32 = c
+    if code > 65535 { 2 } else { 1 }
+}
+
+priv fn truncate(message: str) -> str {
+    if message.len() <= MAX_CHARS { return message.clone() }
+    let units: u64 = 0
+    let prefix = ""
+    for c in message.chars() {
+        units += utf16_width(c)
+        if units <= MAX_CHARS { std.text.push_char(mut prefix, c) }
+    }
+    if units <= MAX_CHARS { return prefix }
+    "${prefix.trim_end()}… [truncated ${units - MAX_CHARS} chars]"
+}
+
+priv struct Entry { model: str, message: str }
+
+priv fn parse_entry(args: Vec<str>) -> Entry needs { std.sys.Stdio } fails { Problem } {
+    let model = ""
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--" {
+            for j in (i + 1)..args.len() { words.push(args[j].clone()) }
+            break
+        }
+        if arg == "-m" || arg == "--model" {
+            i += 1
+            if i == args.len() || args[i] == "" { fail Problem { message: "--model requires a model name" } }
+            model = args[i].clone()
+        } else { words.push(arg.clone()) }
+        i += 1
+    }
+    let message = std.text.join(words, " ").trim()
+    if message == "" && !std.sys.Stdio.is_tty(0) {
+        let input = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch {
+            std.sys.IoError { .. } => fail Problem { message: "cannot read stdin" },
+        }
+        message = std.text.from_utf8_lossy(input.view_of()).trim()
+    }
+    Entry { model, message: truncate(message) }
+}
+
+priv fn run(args: Vec<str>, command: str, logging: bool) -> str needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.FsSys, std.os.Libc, Sqlite, std.mem.Arena } fails { Problem } {
+    if command == "--help" || command == "-h" { return USAGE }
+    let entry = if logging { parse_entry(args)? } else { Entry { model: "", message: "" } }
+    if logging && entry.message == "" { return USAGE }
+    let home = env("HOME")
+    if home == "" { fail Problem { message: "HOME is unset" } }
+    let dir = "$home/.papercuts"
+    std.os.mkdir(dir, 0o700) catch {
+        std.os.Errno { code } => if code != std.os.EEXIST { fail Problem { message: "cannot create $dir" } },
+    }
+    let path = "$dir/papercuts.sqlite"
+    let db: u64 = 0
+    let result = Sqlite.open(c_string(path)?, mut db)
+    defer { let _ = Sqlite.close(db) }
+    if result != 0 { fail problem(db) }
+    execute(db, "PRAGMA busy_timeout = 5000", [])?
+    execute(db, "PRAGMA journal_mode = WAL", [])?
+    execute(db, SCHEMA, [])?
+    if !logging {
+        let rest = args.slice(1, args.len())
+        if command == "list" { return list(db, rest)? }
+        return settle(db, command, rest)?
+    }
+    let repo = repository()
+    let branch = if repo == "" { "" } else { git(["branch", "--show-current"]) }
+    if repo != "" && branch == "" { branch = "detached" }
+    let cwd = std.sys.cwd() catch {
+        std.sys.IoError { .. } => fail Problem { message: "cannot read working directory" },
+    }
+    execute(db, """
+        INSERT INTO papercuts (created_at, harness, model, repository, directory, branch, message)
+        VALUES (strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?, nullif(?,''), nullif(?,''), ?, nullif(?,''), ?)
+        """,
+        [harness(), entry.model, repo, cwd, branch, entry.message])?
+    "papercut #${Sqlite.last_id(db)} logged → $path"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.mem.Arena, Sqlite, std.sys.FsSys } {
+        let args = std.os.args()
+        let command = args.get(0) ?? ""
+        let logging = command != "list" && command != "resolve" && command != "dismiss"
+        let output = run(args, command, logging) catch {
+            Problem { message } => {
+                let suffix = if logging { " (not logged)" } else { "" }
+                std.sys.Stdio.eprintln("papercut: $message$suffix")
+                return if logging { 0 } else { 1 }
+            },
+        }
+        std.sys.Stdio.write_out("$output\n") ?? ()
+        0
+    }
+}
+
+priv fn settle(db: u64, command: str, args: Vec<str>) -> str needs { Sqlite, std.mem.Arena } fails { Problem } {
+    let dismiss = command == "dismiss"
+    let usage = if dismiss { "usage: papercut dismiss <id>... --reason \"...\"" } else { "usage: papercut resolve <id>..." }
+    let ids: Vec<str> = []
+    let reason = ""
+    for i in 0..args.len() {
+        let id = args[i]
+        if dismiss && id == "--reason" {
+            reason = std.text.join(args.slice(i + 1, args.len()), " ").trim()
+            break
+        }
+        let number = std.num.parse_u64(id) ?? 0
+        if number == 0 || number > 9007199254740991 || "$number" != id { fail Problem { message: usage } }
+        ids.push(id.clone())
+    }
+    if ids.is_empty() || (dismiss && reason == "") { fail Problem { message: usage } }
+    execute(db, "BEGIN IMMEDIATE", [])?
+    let labels: Vec<str> = []
+    for id in ids {
+        let label = "#$id"
+        if !labels.contains(label) {
+            if dismiss {
+                execute(db, "UPDATE papercuts SET status = 'dismissed', reason = ? WHERE id = ?", [reason.clone(), id.clone()])?
+            } else {
+                execute(db, "DELETE FROM papercuts WHERE id = ?", [id.clone()])?
+            }
+            if Sqlite.changes(db) == 0 { fail Problem { message: "no papercut $label" } }
+        }
+        labels.push(label)
+    }
+    execute(db, "COMMIT", [])?
+    let verb = if dismiss { "Dismissed" } else { "Resolved" }
+    let summary = std.text.join(labels, ", ")
+    "$verb $summary"
+}

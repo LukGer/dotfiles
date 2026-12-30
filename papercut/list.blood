@@ -1,0 +1,106 @@
+namespace papercut
+
+@derive(std.Json)
+priv struct Row {
+    id: u64
+    created_at: str
+    harness: str
+    model: Option<str>
+    repository: Option<str>
+    directory: str
+    branch: Option<str>
+    message: str
+    status: str
+    reason: Option<str>
+}
+
+priv fn wrap(message: str) -> str {
+    let output = ""
+    let width: u64 = 0
+    let paragraph = false
+    for line in message.lines() {
+        if line.trim() == "" { paragraph = true }
+        for word in std.text.split_whitespace(line) {
+            let size: u64 = 0
+            for c in word.chars() { size += utf16_width(c) }
+            if paragraph && width > 0 {
+                output.push("\n\n")
+                width = 0
+            } else if width > 0 && width + size + 1 > 80 {
+                output.push("\n")
+                width = 0
+            } else if width > 0 {
+                output.push(" ")
+                width += 1
+            }
+            output.push(word)
+            width += size
+            paragraph = false
+        }
+    }
+    output
+}
+
+priv fn list(db: u64, args: Vec<str>) -> str needs { Sqlite, std.mem.Arena, std.sys.Process } fails { Problem } {
+    for arg in args {
+        if arg != "--all" && arg != "--json" && arg != "--current-repo" {
+            fail Problem { message: "usage: papercut list [--all] [--json] [--current-repo]" }
+        }
+    }
+    let all = args.contains("--all")
+    let scope = "across all sources"
+    let sql = "SELECT id, created_at, harness, model, repository, directory, branch, message, status, reason FROM papercuts WHERE 1"
+    if !all { sql.push(" AND status = 'open'") }
+    let values: Vec<str> = []
+    if args.contains("--current-repo") {
+        let repo = repository()
+        if repo == "" { fail Problem { message: "--current-repo requires a Git repository" } }
+        scope = "in repository $repo"
+        sql.push(" AND repository = ?")
+        values.push(repo)
+    }
+    sql.push(" ORDER BY created_at, id")
+    let stmt = prepare(db, sql, values)?
+    defer { let _ = Sqlite.finalize(stmt) }
+    let rows: Vec<Row> = []
+    while next_row(db, stmt)? {
+        rows.push(Row {
+            id: std.num.parse_u64(column(stmt, 0).unwrap_or("")) ?? 0,
+            created_at: column(stmt, 1).unwrap_or(""),
+            harness: column(stmt, 2).unwrap_or(""),
+            model: column(stmt, 3),
+            repository: column(stmt, 4),
+            directory: column(stmt, 5).unwrap_or(""),
+            branch: column(stmt, 6),
+            message: column(stmt, 7).unwrap_or(""),
+            status: column(stmt, 8).unwrap_or(""),
+            reason: column(stmt, 9),
+        })
+    }
+    if args.contains("--json") {
+        let json = std.json.encode(rows)
+        return std.json.format_pretty(json) ?? json
+    }
+    let output = ""
+    for row in rows {
+        output.push("#${row.id} – ${row.status} – ${row.created_at} – ${row.harness}")
+        if row.model is .Some(model) { output.push("/$model") }
+        output.push("\n${row.directory}")
+        if row.branch is .Some(branch) { output.push(" – $branch") }
+        output.push("\n\n${wrap(row.message)}")
+        if row.reason is .Some(reason) { output.push("\n\nReason: $reason") }
+        output.push("\n\n")
+    }
+    let kind = if all { "total" } else { "open" }
+    let noun = if rows.len() == 1 { "papercut" } else { "papercuts" }
+    "$output${rows.len()} $kind $noun $scope"
+}
+
+test "wrap folds single newlines and keeps paragraph breaks" {
+    assert wrap("a  b\nc\n  \nd") == "a b c\n\nd"
+}
+
+test "wrap measures Unicode text in UTF-16 units" {
+    let line = "é".repeat(78)
+    assert wrap("$line x y") == "$line x\ny"
+}

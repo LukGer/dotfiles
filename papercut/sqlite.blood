@@ -1,0 +1,55 @@
+namespace papercut
+
+priv extern service Sqlite {
+    fn open(path: std.ffi.CStr, mut db: u64) -> i32 = "sqlite3_open"
+    fn close(db: u64) -> i32 = "sqlite3_close"
+    fn prepare(db: u64, sql: std.ffi.CStr, len: i32, mut stmt: u64, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    fn bind(stmt: u64, index: i32, value: std.ffi.CStr, len: i32, destructor: u64) -> i32 = "sqlite3_bind_text"
+    fn step(stmt: u64) -> i32 = "sqlite3_step"
+    fn finalize(stmt: u64) -> i32 = "sqlite3_finalize"
+    fn error_message(db: u64) -> std.ffi.CStr = "sqlite3_errmsg"
+    fn column(stmt: u64, index: i32) -> Option<std.ffi.CStr> = "sqlite3_column_text"
+    fn changes(db: u64) -> i32 = "sqlite3_changes"
+    fn last_id(db: u64) -> i64 = "sqlite3_last_insert_rowid"
+}
+
+priv struct Problem { message: str }
+
+priv fn problem(db: u64) -> Problem needs { Sqlite } {
+    Problem { message: Sqlite.error_message(db).to_str() ?? "SQLite error" }
+}
+
+priv fn c_string(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Problem } {
+    std.ffi.CStr.from_str(text) catch {
+        std.Malformed { .. } => fail Problem { message: "unexpected NUL in text" },
+    }
+}
+
+priv fn prepare(db: u64, sql: str, values: Vec<str>) -> u64 needs { Sqlite, std.mem.Arena } fails { Problem } {
+    let stmt: u64 = 0
+    if Sqlite.prepare(db, c_string(sql)?, -1, mut stmt, 0) != 0 { fail problem(db) }
+    errdefer { let _ = Sqlite.finalize(stmt) }
+    for i in 0..values.len() {
+        if Sqlite.bind(stmt, (i + 1).to_i32(), c_string(values[i])?, -1, 0) != 0 { fail problem(db) }
+    }
+    stmt
+}
+
+priv fn next_row(db: u64, stmt: u64) -> bool needs { Sqlite } fails { Problem } {
+    match Sqlite.step(stmt) {
+        100 => true,
+        101 => false,
+        _ => fail problem(db),
+    }
+}
+
+priv fn execute(db: u64, sql: str, values: Vec<str>) needs { Sqlite, std.mem.Arena } fails { Problem } {
+    let stmt = prepare(db, sql, values)?
+    defer { let _ = Sqlite.finalize(stmt) }
+    while next_row(db, stmt)? {}
+}
+
+priv fn column(stmt: u64, index: i32) -> Option<str> needs { Sqlite } {
+    if Sqlite.column(stmt, index) is .Some(value) { return .Some(value.to_str() ?? "") }
+    .None
+}

@@ -10,3 +10,4 @@ npm/npmrc.symlink
 
 __pycache__/
 .pytest_cache/
+/papercut/papercut

@@ -25,7 +25,7 @@ function run(cwd: string, command: string[]) {
 }
 
 function papercut(cwd: string, ...args: string[]) {
-  return run(cwd, [process.execPath, cli, ...args]);
+  return run(cwd, [cli, ...args]);
 }
 
 function git(cwd: string, ...args: string[]) {
@@ -34,6 +34,8 @@ function git(cwd: string, ...args: string[]) {
 }
 
 beforeAll(() => {
+  const build = Bun.spawnSync(["sh", join(import.meta.dir, "../papercut/install.sh"), "--build-only"]);
+  expect(build.exitCode, build.stderr.toString()).toBe(0);
   root = mkdtempSync(join(tmpdir(), "papercut-test-"));
   repository = join(root, "repository");
   worktree = join(root, "worktree");
@@ -113,4 +115,39 @@ test("current-repo with no entries returns an empty list", () => {
   const result = papercut(empty, "list", "--current-repo", "--json");
   expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual([]);
+});
+
+test.each(["dismiss", "resolve"])("%s rolls back the entire batch for an unknown id", command => {
+  const reason = command === "dismiss" ? ["--reason", "don't keep"] : [];
+  const result = papercut(outside, command, "1", "999", ...reason);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("no papercut #999");
+  expect(JSON.parse(papercut(outside, "list", "--json").stdout)[0].id).toBe(1);
+});
+
+test.each([["--model"], ["-m", ""]])("missing model logs a warning and exits successfully (%s)", (...args) => {
+  const result = papercut(outside, ...args);
+  expect(result.status).toBe(0);
+  expect(result.stderr).toContain("--model requires a model name (not logged)");
+});
+
+test("stdin, model, literal commands and settlement round-trip through SQLite", () => {
+  const home = join(root, "isolated");
+  mkdirSync(home);
+  function invoke(args: string[], input = "") {
+    const result = Bun.spawnSync([cli, ...args], {
+      cwd: outside, env: { ...process.env, HOME: home }, stdin: Buffer.from(input),
+    });
+    expect(result.stderr.toString()).toBe("");
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString();
+  }
+  invoke(["-m", "agent's model"], "  " + "é".repeat(1501) + "\n");
+  invoke(["--", "list", "-m", "literal"]);
+  invoke(["dismiss", "2", "--reason", "won't", "fix"]);
+  const rows = JSON.parse(invoke(["list", "--all", "--json"]));
+  expect(rows[0]).toMatchObject({ model: "agent's model", message: "é".repeat(1500) + "… [truncated 1 chars]" });
+  expect(rows[1]).toMatchObject({ message: "list -m literal", reason: "won't fix", branch: null });
+  invoke(["resolve", "1", "2"]);
+  expect(JSON.parse(invoke(["list", "--all", "--json"]))).toEqual([]);
 });

@@ -70,6 +70,11 @@ to upgrade them too.
 | `papercut` | log small friction to the shared `~/.papercuts/papercuts.sqlite`; agents call it mid-task (see `ai/AGENTS.md`) |
 
 Papercuts from all repositories and shells share one local SQLite database.
+`sh papercut/install.sh` installs [Blood](https://blood-lang.org/) if needed
+and builds the native CLI against system SQLite. The launcher rebuilds it
+when the Blood sources change. Run `bun test tests/papercut.test.ts` for the
+CLI tests and `(cd papercut && ~/.blood/bin/blood test)` for the Blood tests.
+
 `papercut list` shows open entries with their source paths; add `--all` to include
 won't-fix entries or `--json` for structured output. `/papercuts` guides triage.
 Add `--current-repo` to list entries only from the current Git repository,
