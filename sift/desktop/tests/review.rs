@@ -214,6 +214,27 @@ fn a_review_that_cannot_start_leaves_nothing_behind() {
 }
 
 #[test]
+fn visual_reviews_prefer_webkit_unless_disabled() {
+    for (settings, webkit) in [(None, true), (Some(r#"{"optimized_reviews":false}"#), true), (Some(r#"{"webkit_visual_reviews":false}"#), false)] {
+        let world = World::new();
+        if let Some(json) = settings {
+            world.set("config/sift/settings.json", json);
+        }
+        fs::create_dir_all(world.0.join("config/sift/fixtures/o_r/seeds")).unwrap();
+        world.set("config/sift/fixtures/o_r/seeds/member.json", r#"{"app":"frontend"}"#);
+        world.set("config/sift/fixtures/o_r/pr-8.json", "{}");
+        world.publish_visual_skill("Capture.");
+        world.set("agent", "captures");
+        assert!(world.visual(&["a/b"]).status().unwrap().success());
+        let brief = world.get("brief");
+        assert_eq!(brief.contains("dev proof review"), webkit);
+        assert_eq!(brief.contains("o_r/seeds/member.json"), webkit);
+        assert!(!brief.contains("pr-8.json"));
+        assert!(brief.contains(if webkit { "fall back to Playwright" } else { "Playwright only" }), "{brief}");
+    }
+}
+
+#[test]
 fn a_visual_review_waits_with_its_question_and_a_reply_continues_the_session() {
     let world = World::new();
     world.publish_visual_skill("Capture.");
@@ -261,9 +282,11 @@ fn a_visual_review_that_cannot_get_the_skill_says_so_and_a_reply_starts_it() {
         assert!(said.contains(says) && !done && world.get("brief").is_empty(), "{said}");
     }
     fs::rename(&away, world.origin()).unwrap();
+    world.set("config/sift/settings.json", r#"{"webkit_visual_reviews":false}"#);
     world.publish_visual_skill("Capture.");
     assert!(world.visual(&["--reply", "Try again"]).status().unwrap().success());
     let brief = world.get("brief");
+    assert!(brief.contains("dev proof review"));
     assert!(brief.contains("https://github.com/o/r/pull/7 as reviewer") && brief.ends_with("Try again"), "{brief}");
 }
 

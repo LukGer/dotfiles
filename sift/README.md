@@ -37,10 +37,11 @@ that was asked for, also of new commits and then with the previous model. A curr
 review resumes at what is left of it. On any other PR it shows the changes. It never
 leaves Sift: `o` opens GitHub.
 
-Open **Settings** in the inbox’s bottom bar or press `⌘ ,`. **Optimized reviews** is on by default.
-Click the switch or press Space to change it, then Esc to return. The app and CLI read
-`~/.config/sift/settings.json` (under `XDG_CONFIG_HOME` when set) when a code review
-starts. Changing modes leaves running reviews, model choices and visual reviews alone.
+Open **Settings** in the inbox’s bottom bar or press `⌘ ,`. Both switches default to on.
+Click **Optimized reviews** or press Space to change how code reviews run.
+Click **Prefer WebKit** or press `w` to change how visual reviews run. Press Esc to return.
+The app and CLI read `~/.config/sift/settings.json` (under `XDG_CONFIG_HOME` when set)
+when a review starts. Running reviews and replies keep their original settings.
 When notifications are disabled, `⌘ N` opens macOS notification settings.
 
 For a comparison, switch modes and use the review menu (`r`) to run the same model
@@ -401,7 +402,18 @@ provides the installed packages and keeps the captures, in `.reviews/`. To try a
 change to the skill, merge it first or run the skill without Sift. The agent
 always runs in the skill's reviewer mode and never writes to GitHub.
 
-Runs take turns, because each starts the whole product. The run outlives the window. Its state is in `visual/` in the review store. An
+By default, the agent tries `dev proof review` with WebKit and synthetic fixtures.
+Sift lists the PR’s [local fixture pack](../dev/README.md#dev-proof-review) and
+shared seeds under `~/.config/sift/fixtures/<owner>_<repo>/seeds/*.json` in the
+agent’s brief. A seed is a normal fixture pack with an optional `description`
+of the scenario, IDs and dates. Use it for stable data such as a guest session
+or a signed-in commuter. The agent checks the seed against both revisions and
+overrides individual responses in the plan. It can also use project mocks. If it cannot verify every state, it logs why
+and uses the live Playwright workflow for the entire plan. Turn off **Prefer WebKit**
+(`"webkit_visual_reviews": false`) to go directly to Playwright.
+
+Visual reviews run one at a time because they share the skill checkout and may
+need live services. The run outlives the window. Its state is in `visual/` in the review store. An
 agent that needs you ends its turn with a question; `sift visual <owner/repo> <pr>
 --reply <text>` continues the same session. A failed or cancelled run waits for a
 reply too. It is done when the agent says so and `states.json` is new.

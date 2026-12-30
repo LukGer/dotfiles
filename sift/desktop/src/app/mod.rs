@@ -526,6 +526,7 @@ impl App {
                 }
             }
             Action::ToggleReviews => self.toggle_reviews(),
+            Action::ToggleWebKit => self.toggle_webkit(),
             Action::AllowNotifications => {
                 self.report("System Settings did not open", rune_notify::open_settings());
             }
@@ -535,8 +536,17 @@ impl App {
     }
 
     pub fn toggle_reviews(&mut self) {
+        self.toggle_setting(|s| &mut s.optimized_reviews);
+    }
+
+    pub fn toggle_webkit(&mut self) {
+        self.toggle_setting(|s| &mut s.webkit_visual_reviews);
+    }
+
+    fn toggle_setting(&mut self, field: impl FnOnce(&mut Settings) -> &mut bool) {
         if let Ok(settings) = &mut self.settings {
-            settings.optimized_reviews = !settings.optimized_reviews;
+            let value = field(settings);
+            *value = !*value;
             let settings = *settings;
             self.command(Command::Save(settings));
         }

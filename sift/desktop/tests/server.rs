@@ -240,8 +240,11 @@ fn every_window_hears_of_new_settings() {
     let world = World::new();
     let server = Server::start(&world);
     let window = server.window();
-    server.tell(json!({"Save": {"optimized_reviews": false}}));
-    assert_eq!(window.hears("Settings", |_| true), json!({"optimized_reviews": false}));
+    for webkit in [false, true] {
+        let settings = json!({"optimized_reviews": false, "webkit_visual_reviews": webkit});
+        server.tell(json!({"Save": settings}));
+        assert_eq!(window.hears("Settings", |_| true), settings);
+    }
 }
 
 #[test]

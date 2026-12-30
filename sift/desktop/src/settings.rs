@@ -9,11 +9,12 @@ use crate::process::replace_file;
 #[serde(default)]
 pub struct Settings {
     pub optimized_reviews: bool,
+    pub webkit_visual_reviews: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { optimized_reviews: true }
+        Self { optimized_reviews: true, webkit_visual_reviews: true }
     }
 }
 
@@ -43,11 +44,13 @@ mod tests {
     fn reviews_default_to_optimized_and_only_change_when_saved() {
         let dir = Scratch::new("settings").unwrap();
         let file = dir.0.join("sift/settings.json");
-        assert!(Settings::load(&file).unwrap().optimized_reviews);
+        assert_eq!(Settings::load(&file), Ok(Settings { optimized_reviews: true, webkit_visual_reviews: true }));
         for optimized_reviews in [false, true] {
-            let settings = Settings { optimized_reviews };
-            settings.save(&file).unwrap();
-            assert_eq!(Settings::load(&file), Ok(settings));
+            for webkit_visual_reviews in [true, false] {
+                let settings = Settings { optimized_reviews, webkit_visual_reviews };
+                settings.save(&file).unwrap();
+                assert_eq!(Settings::load(&file), Ok(settings));
+            }
         }
         assert!(Settings::default().save(&file.join("bad")).is_err());
     }

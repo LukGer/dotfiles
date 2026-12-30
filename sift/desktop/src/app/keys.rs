@@ -75,6 +75,7 @@ pub enum Action {
     GitHub,
     Settings,
     ToggleReviews,
+    ToggleWebKit,
     AllowNotifications,
     Refresh,
     Keys,
@@ -159,7 +160,11 @@ pub fn caps(key: &str) -> Vec<Cow<'_, str>> {
 /// What the keys do right now.
 pub fn active(app: &App) -> Vec<Binding> {
     if app.in_settings {
-        return vec![footer(&["esc", "⌘ ,", "q"], "Back", Action::Settings), footer(&["space"], "Toggle optimized reviews", Action::ToggleReviews)];
+        return vec![
+            footer(&["esc", "⌘ ,", "q"], "Back", Action::Settings),
+            footer(&["space"], "Toggle optimized reviews", Action::ToggleReviews),
+            footer(&["w"], "Toggle WebKit", Action::ToggleWebKit),
+        ];
     }
     if app.key_sheet {
         return vec![sheet(&["esc", "?", "q"], "Close", Action::Keys)];

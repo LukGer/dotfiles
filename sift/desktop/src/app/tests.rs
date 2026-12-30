@@ -848,6 +848,10 @@ fn settings_take_the_keys_and_return_to_the_same_pr_and_tab() {
         app.run(Action::Settings, &mut Tx::default());
         assert!(app.in_settings);
         assert_eq!(action(&app, "space"), Some(Action::ToggleReviews));
+        assert_eq!(action(&app, "w"), Some(Action::ToggleWebKit));
+        app.run(Action::ToggleWebKit, &mut Tx::default());
+        let settings = app.settings.as_ref().unwrap();
+        assert!(!settings.webkit_visual_reviews && settings.optimized_reviews);
         assert_eq!(action(&app, "r"), None);
         assert_eq!(action(&app, "esc"), Some(Action::Settings));
         app.run(Action::Settings, &mut Tx::default());

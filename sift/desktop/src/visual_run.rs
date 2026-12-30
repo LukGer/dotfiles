@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::opencode::{self, Event};
 use crate::pr::PrKey;
+use crate::settings::Settings;
 use crate::process::{exit_code, hold, interrupt, is_held, replace_file, run_sift, unique_id};
 use crate::{git, paths, visual};
 
@@ -76,6 +77,8 @@ struct Saved {
     key: PrKey,
     model: String,
     session: String,
+    #[serde(default)]
+    webkit: bool,
     started: SystemTime,
     said: String,
     log: Log,
@@ -85,8 +88,8 @@ struct Saved {
 }
 
 impl Saved {
-    fn new(key: &PrKey, model: String, session: String) -> Saved {
-        Saved { key: key.clone(), model, session, started: SystemTime::now(), said: String::new(), log: Log::default(), process: None, done: false }
+    fn new(key: &PrKey, model: String, session: String, webkit: bool) -> Saved {
+        Saved { key: key.clone(), model, session, webkit, started: SystemTime::now(), said: String::new(), log: Log::default(), process: None, done: false }
     }
 }
 
@@ -168,11 +171,14 @@ fn review(key: &PrKey, start: Start) -> Result<(), String> {
     let _lock = hold(&files.lock()).ok_or_else(|| format!("A visual review of {} is already running.", key.short()))?;
 
     let (mut saved, message) = match start {
-        Start::New { model } => (Saved::new(key, model, format!("ses_visual{}", unique_id()?)), brief(key)),
+        Start::New { model } => {
+            let webkit = Settings::load(&paths::settings())?.webkit_visual_reviews;
+            (Saved::new(key, model, format!("ses_visual{}", unique_id()?), webkit), brief(key, webkit))
+        }
         Start::Reply(text) => {
             let saved = files.read().ok_or_else(|| format!("No visual review of {} is waiting for a reply.", key.short()))?;
             // The last turn ended before the agent heard of the PR.
-            let message = if saved.process.is_none() { format!("{}\n\n{text}", brief(key)) } else { text };
+            let message = if saved.process.is_none() { format!("{}\n\n{text}", brief(key, saved.webkit)) } else { text };
             (Saved { said: String::new(), process: None, done: false, ..saved }, message)
         }
     };
@@ -233,8 +239,28 @@ pub fn cancel(store: &Path, key: &PrKey) -> Result<(), String> {
     files.read().filter(|_| is_held(&files.lock())).and_then(|saved| saved.process).map_or(Ok(()), |process| interrupt(&[process]))
 }
 
-fn brief(key: &PrKey) -> String {
-    format!("Run the visual-review skill, {}, for {} as reviewer.", visual::SKILL, key.url())
+fn brief(key: &PrKey, webkit: bool) -> String {
+    let task = format!("Run the visual-review skill, {}, for {} as reviewer.", visual::SKILL, key.url());
+    if !webkit {
+        return format!("{task}\n\nUse Playwright only. Skip fixture discovery and run the complete live visual-review workflow.");
+    }
+    let workflow = include_str!("../../review/visual-webkit.md").trim();
+    let dir = paths::settings().with_file_name("fixtures").join(key.repo.replace('/', "_"));
+    let mut fixtures = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir.join("seeds")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "json") && path.is_file() {
+                fixtures.push(path.display().to_string());
+            }
+        }
+        fixtures.sort();
+    }
+    let pack = dir.join(format!("pr-{}.json", key.number));
+    if pack.is_file() {
+        fixtures.insert(0, pack.display().to_string());
+    }
+    format!("{task}\n\n{workflow}\n\nAvailable local fixtures: {}", serde_json::json!(fixtures))
 }
 
 /// Waits until no other run is capturing, because each starts the whole product. `None` when it is
