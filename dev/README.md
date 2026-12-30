@@ -238,3 +238,29 @@ and signed-out sessions. Plan and shot stubs take precedence. Sift's visual
 agent looks for a local pack at
 `${XDG_CONFIG_HOME:-$HOME/.config}/sift/fixtures/<owner>_<repo>/pr-<number>.json`
 with an `app` field naming the frontend package relative to the repo root.
+
+## Email and PDF captures
+
+Pass `--documents /absolute/path/to/pr-123.documents.mjs` to `dev proof review`
+for a plan that includes documents. Sift looks for this optional module
+beside the local fixture pack. It executes as local Node code. Only use
+trusted adapters outside the PR checkout. The adapter exports a list of
+screen IDs and renders each requested state once per revision.
+
+```js
+export const screens = ["confirmation", "invoice"];
+export async function render({ root, commit, side, screen, state }) {
+  const html = await renderTemplateAtCommit(root, commit, screen, state, side);
+  return screen === "invoice"
+    ? { html, pdf: true }
+    : { html, widths: { desktop: 680, mobile: 390 }, height: 900 };
+}
+```
+
+Implement `renderTemplateAtCommit` with the project's template engine and
+synthetic data. Check link targets there. Inline images and fonts as data
+URLs. WebKit disables page scripts and blocks external assets. Email height
+grows to fit content up to 8192 CSS pixels. PDFs use a single US Letter
+page and fail on vertical overflow. The runner saves each PDF beside its
+2× PNG in `raw/` and includes the PDF path in the manifest. Verify delivery
+and downloads separately when required. Document-only plans skip app builds.

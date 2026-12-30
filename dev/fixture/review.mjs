@@ -1,3 +1,4 @@
+import { sidesFor } from "./shots.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -15,13 +16,16 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+import { captureDocuments } from "./documents.mjs";
 import { states } from "./states.mjs";
 
 const start = performance.now();
+const env = { ...process.env };
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     prepare: { type: "boolean" },
+    documents: { type: "string" },
     fixtures: { type: "string" },
     output: { type: "string" },
     scripts: { type: "string" },
@@ -40,7 +44,7 @@ function checkCommit(sha) {
 }
 const tool = (name) => fileURLToPath(new URL(name + ".mjs", import.meta.url));
 async function run(command, args, cwd) {
-  const child = spawn(command, args, { cwd, stdio: "inherit" });
+  const child = spawn(command, args, { cwd, env, stdio: "inherit" });
   const [code] = await once(child, "exit");
   if (code !== 0) throw Error(basename(args[0]) + " failed in " + cwd);
 }
@@ -54,6 +58,7 @@ async function build(commit) {
         app,
         commit,
         process.version,
+        env.NODE_ENV,
         ...dependencies.map((path) => statSync(path).mtimeMs),
       ]),
     )
@@ -105,12 +110,7 @@ const fixtures = resolve(values.fixtures);
 read(fixtures);
 const head = plan.meta?.pr?.headSha;
 const base = plan.meta?.mergeBase;
-const captureSides = plan.shots.flatMap((s) =>
-  s.verdict === "not-applicable"
-    ? []
-    : (s.sides ?? (s.kind === "state" ? ["after"] : ["before", "after"])),
-);
-const sides = [...new Set(captureSides)];
+const sides = [...new Set(plan.shots.flatMap(sidesFor))];
 if (
   plan.meta?.mode !== "reviewer" ||
   !plan.meta.pr?.url ||
@@ -127,6 +127,11 @@ mkdirSync(join(out, "raw"));
 const snapshot = join(out, "plan.json");
 writeFileSync(snapshot, JSON.stringify({ ...plan, repo: root, out }));
 const times = {};
+const adapter = values.documents ? await import(resolve(values.documents)) : null;
+const isDocument = (shot) => adapter?.screens.includes(shot.screen);
+const pages = plan.shots.filter((shot) => !isDocument(shot));
+const browserPlan = adapter ? join(out, "browser.json") : snapshot;
+if (adapter) writeFileSync(browserPlan, JSON.stringify({ ...plan, shots: pages, repo: root, out }));
 async function capture(side) {
   const commit = side === "before" ? base : head;
   const { listener, cached } = await build(commit);
@@ -136,7 +141,7 @@ async function capture(side) {
     process.execPath,
     [
       tool("run"),
-      snapshot,
+      browserPlan,
       "--fixtures",
       fixtures,
       "--output",
@@ -165,9 +170,23 @@ async function capture(side) {
   rmSync(dir, { recursive: true });
   return entries;
 }
-const results = await Promise.allSettled(sides.map(capture));
+const tasks = [...new Set(pages.flatMap(sidesFor))].map(capture);
+if (adapter) {
+  tasks.push(
+    captureDocuments(adapter, plan.shots.filter(isDocument), { root, head, base, out }).then(
+      (entries) => {
+        times.documentsMs = Math.round(performance.now() - start);
+        return entries;
+      },
+    ),
+  );
+}
+const results = await Promise.allSettled(tasks);
+if (adapter) rmSync(browserPlan);
 for (const result of results) if (result.status === "rejected") throw result.reason;
 const shots = results.flatMap((r) => r.value);
+if (new Set(shots.map((s) => s.file)).size !== shots.length)
+  throw Error("Duplicate capture filename");
 const manifest = { plan: snapshot, commit: head, generated: new Date().toISOString(), shots };
 writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2));
 const captured = performance.now();

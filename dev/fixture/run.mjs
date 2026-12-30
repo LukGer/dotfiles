@@ -1,3 +1,4 @@
+import { imageName, sidesFor } from "./shots.mjs";
 import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -33,11 +34,6 @@ const base = fixtures ? read(fixtures) : {};
 const sizes = { desktop: [1440, 900], mobile: [390, 844], ...plan.viewports };
 const forSide = (v) =>
   v && typeof v === "object" && ("before" in v || "after" in v) ? v[side] : v;
-const slug = (s) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 const dir = resolve(output ?? ".");
 const jobs = [];
 const shots = [];
@@ -70,8 +66,7 @@ function prepare(shot) {
 }
 for (const shot of plan.shots) {
   const { screen, state } = shot;
-  const sides = shot.sides ?? (shot.kind === "state" ? ["after"] : ["before", "after"]);
-  if (shot.verdict === "not-applicable" || !sides.includes(side)) continue;
+  if (!sidesFor(shot).includes(side)) continue;
   if (only && only !== screen && only !== screen + "/" + state) continue;
   let options, error;
   try {
@@ -82,7 +77,7 @@ for (const shot of plan.shots) {
   const reason = error ?? "candidate";
   counts[reason] = (counts[reason] ?? 0) + 1;
   for (const viewport of shot.viewports ?? ["desktop"]) {
-    const file = join(dir, "raw", [screen, state, viewport, side].map(slug).join("__") + ".png");
+    const file = join(dir, "raw", imageName(screen, state, viewport, side));
     if (!sizes[viewport]) throw Error("Unknown viewport " + viewport);
     if (files.has(file)) throw Error("Duplicate capture " + file);
     files.add(file);

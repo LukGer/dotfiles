@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -126,4 +126,61 @@ test("Sift rows pair revisions, keep one screen title and require every planned 
   assert.equal(rows[1].after.src, "raw/aftererror.png");
   manifest.shots.pop();
   assert.throws(render, /Missing after image/);
+});
+
+test("documents render both revisions, expand tall emails and rasterize a single Letter PDF", async (t) => {
+  const { captureDocuments } = await import("./documents.mjs");
+  const out = mkdtempSync(join(tmpdir(), "proof-docs-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  mkdirSync(join(out, "raw"));
+  const context = { out, head: "new", base: "old" };
+  const shots = [
+    { screen: "mail", state: "paid", viewports: ["desktop", "mobile"] },
+    { screen: "receipt", state: "guest", kind: "state" },
+    { screen: "receipt", state: "empty", verdict: "not-applicable" },
+  ];
+  const calls = [];
+  const adapter = {
+    render({ commit, screen }) {
+      calls.push([commit, screen]);
+      if (screen === "receipt") return { pdf: true, html: "<p>Receipt</p>" };
+      return {
+        widths: { desktop: 680, mobile: 390 },
+        html:
+          '<body style="margin:0"><div style="height:1100px">' +
+          commit +
+          "</div><script>document.body.remove()</script>",
+      };
+    },
+  };
+  const entries = await captureDocuments(adapter, shots, context);
+  assert.deepEqual(calls, [
+    ["old", "mail"],
+    ["new", "mail"],
+    ["new", "receipt"],
+  ]);
+  assert.deepEqual(
+    entries.map(({ file }) => {
+      const bytes = readFileSync(file);
+      return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+    }),
+    [
+      [1360, 2200],
+      [780, 2200],
+      [1360, 2200],
+      [780, 2200],
+      [1224, 1584],
+    ],
+  );
+  assert.equal(readFileSync(entries.at(-1).pdf, "ascii").slice(0, 5), "%PDF-");
+  for (const [html, reason] of [
+    ['<div style="height:1300px">overflow</div>', /exceeds page/],
+    ['<img src="https://invalid.example/missing.png">', /Missing document image/],
+  ]) {
+    await assert.rejects(
+      captureDocuments({ render: () => ({ html, pdf: true }) }, [shots[1]], context),
+      reason,
+    );
+    assert(!existsSync(join(out, "documents.json")));
+  }
 });

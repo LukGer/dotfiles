@@ -10,7 +10,7 @@
 
 @implementation Render
 - (void)fail:(NSString *)reason {
-    fprintf(stderr, "%s: %s\n", [self.shot[@"viewport"] UTF8String], reason.UTF8String);
+    fprintf(stderr, "%s: %s\n", [(self.shot[@"viewport"] ?: self.shot[@"file"]) UTF8String], reason.UTF8String);
     self.failed = YES;
     self.done = YES;
 }
@@ -27,6 +27,16 @@
     [self fail:@"WebKit content process terminated"];
 }
 
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    if (self.shot[@"html"] && ![action.request.URL.scheme isEqual:@"about"]) {
+        [self fail:@"Unexpected document navigation"];
+        decide(WKNavigationActionPolicyCancel);
+        return;
+    }
+    decide(WKNavigationActionPolicyAllow);
+}
+
 - (void)webView:(WKWebView *)view decidePolicyForNavigationResponse:(WKNavigationResponse *)response
  decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
     if (response.isForMainFrame && [response.response isKindOfClass:NSHTTPURLResponse.class]) {
@@ -40,12 +50,59 @@
     decide(WKNavigationResponsePolicyAllow);
 }
 
+- (void)save:(NSImage *)image rect:(NSRect)rect scale:(CGFloat)scale {
+    CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!pixels || CGImageGetWidth(pixels) != rect.size.width * scale ||
+            CGImageGetHeight(pixels) != rect.size.height * scale) {
+        [self fail:@"Unexpected snapshot size"];
+        return;
+    }
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:pixels];
+    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (![png writeToFile:self.shot[@"file"] atomically:YES]) {
+        [self fail:@"Could not write PNG"];
+        return;
+    }
+    self.done = YES;
+}
+
+- (void)renderPDF:(NSRect)rect {
+    WKPDFConfiguration *config = [WKPDFConfiguration new];
+    config.rect = rect;
+    [self.view createPDFWithConfiguration:config completionHandler:^(NSData *data, NSError *error) {
+        if (self.done) return;
+        NSString *path = [[self.shot[@"file"] stringByDeletingPathExtension] stringByAppendingPathExtension:@"pdf"];
+        NSPDFImageRep *page = data ? [NSPDFImageRep imageRepWithData:data] : nil;
+        if (!page || page.pageCount != 1 || ![data writeToFile:path atomically:YES]) {
+            [self fail:error.localizedDescription ?: @"Could not create single-page PDF"];
+            return;
+        }
+        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+            pixelsWide:rect.size.width * 2 pixelsHigh:rect.size.height * 2 bitsPerSample:8 samplesPerPixel:4
+            hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+        BOOL drawn = [page drawInRect:NSMakeRect(0, 0, bitmap.pixelsWide, bitmap.pixelsHigh)];
+        [NSGraphicsContext restoreGraphicsState];
+        if (!drawn) { [self fail:@"Could not rasterize PDF"]; return; }
+        NSImage *image = [[NSImage alloc] initWithCGImage:bitmap.CGImage size:rect.size];
+        [self save:image rect:rect scale:2];
+    }];
+}
+
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)nav {
     [view callAsyncJavaScript:self.script arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
         completionHandler:^(id state, NSError *error) {
         if (self.done) return;
         NSRect rect = view.bounds;
-        if ([state isKindOfClass:NSDictionary.class]) {
+        if ([state isKindOfClass:NSNumber.class] && self.shot[@"html"]) {
+            BOOL pdf = [self.shot[@"pdf"] boolValue];
+            CGFloat height = ceil([state doubleValue] * view.pageZoom);
+            if (height > (pdf ? rect.size.height : 8192)) { [self fail:@"Document exceeds page"]; return; }
+            if (pdf) { [self renderPDF:rect]; return; }
+            rect.size.height = MAX(height, rect.size.height);
+            view.frame = rect;
+        } else if ([state isKindOfClass:NSDictionary.class]) {
             rect = NSIntersectionRect(rect, NSIntegralRect(NSMakeRect([state[@"x"] doubleValue], [state[@"y"] doubleValue],
                 [state[@"width"] doubleValue], [state[@"height"] doubleValue])));
             if (NSIsEmptyRect(rect)) { [self fail:@"Empty fixture crop"]; return; }
@@ -53,26 +110,14 @@
             [self fail:error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription ?: [state description]];
             return;
         }
-        CGFloat scale = [self.shot[@"scale"] doubleValue];
+        CGFloat scale = self.shot[@"html"] ? 2 : [self.shot[@"scale"] doubleValue];
         WKSnapshotConfiguration *snapshot = [WKSnapshotConfiguration new];
         snapshot.rect = rect;
         snapshot.snapshotWidth = @(rect.size.width * scale);
         [view takeSnapshotWithConfiguration:snapshot completionHandler:^(NSImage *image, NSError *error) {
             if (self.done) return;
             if (!image) { [self fail:error.localizedDescription]; return; }
-            CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
-            if (!pixels || CGImageGetWidth(pixels) != rect.size.width * scale ||
-                    CGImageGetHeight(pixels) != rect.size.height * scale) {
-                [self fail:@"Unexpected snapshot size"];
-                return;
-            }
-            NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:pixels];
-            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            if (![png writeToFile:self.shot[@"file"] atomically:YES]) {
-                [self fail:@"Could not write PNG"];
-                return;
-            }
-            self.done = YES;
+            [self save:image rect:rect scale:scale];
         }];
     }];
 }
@@ -138,6 +183,8 @@ int proof_render(const char *json, bool shared) {
         if (fixture && !fixtureViews) fixtureViews = [NSMutableArray array];
         NSMutableArray<WKWebView *> *pool = fixture ? fixtureViews : shared ? sharedViews : nil;
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        BOOL documents = shots.firstObject[@"html"] != nil;
+        if (documents) config.defaultWebpagePreferences.allowsContentJavaScript = NO;
         config.websiteDataStore = pool.firstObject.configuration.websiteDataStore ?: WKWebsiteDataStore.nonPersistentDataStore;
         if (fixture && pool.count) {
             config.userContentController = pool.firstObject.configuration.userContentController;
@@ -165,11 +212,13 @@ int proof_render(const char *json, bool shared) {
             NSRange range = NSMakeRange(i, MIN(parallelism, shots.count - i));
             NSMutableArray<Render *> *batch = [NSMutableArray array];
             for (NSDictionary *task in [shots subarrayWithRange:range]) {
-                NSDictionary *shot = task[@"shot"];
-                NSURL *address = [NSURL URLWithString:task[@"url"]];
-                if (!address.host) return 1;
+                NSDictionary *shot = documents ? task : task[@"shot"];
+                NSURL *address = documents ? nil : [NSURL URLWithString:task[@"url"]];
+                if (!documents && !address.host) return 1;
                 Render *render = [Render new];
-                render.script = [@"return " stringByAppendingString:task[@"script"]];
+                render.script = documents ?
+                    @"await document.fonts.ready; if ([...document.images].some(i=>!i.naturalWidth)) throw Error('Missing document image'); return document.documentElement.scrollHeight"
+                    : [@"return " stringByAppendingString:task[@"script"]];
                 render.shot = shot;
                 NSRect frame = NSMakeRect(0, 0, [shot[@"width"] doubleValue], [shot[@"height"] doubleValue]);
                 if (batch.count < pool.count) {
@@ -181,7 +230,11 @@ int proof_render(const char *json, bool shared) {
                 }
                 render.view.navigationDelegate = render;
                 [batch addObject:render];
-                [render.view loadRequest:[NSURLRequest requestWithURL:address
+                if (documents) {
+                    if ([shot[@"pdf"] boolValue]) render.view.pageZoom = 72.0 / 96.0;
+                    NSString *policy = @"<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:\">";
+                    [render.view loadHTMLString:[policy stringByAppendingString:shot[@"html"]] baseURL:nil];
+                } else [render.view loadRequest:[NSURLRequest requestWithURL:address
                     cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20]];
             }
             NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:20];

@@ -1,3 +1,4 @@
+import { sidesFor, slug } from "./shots.mjs";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -10,11 +11,6 @@ const order = [
   "unchanged",
   "not-applicable",
 ];
-const slug = (value) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 export function states(plan, manifest, numberStates) {
   const screens = new Map();
   for (const shot of plan.shots) {
@@ -27,9 +23,7 @@ export function states(plan, manifest, numberStates) {
       const images = { before: null, after: null };
       const files = [];
       let widest = 0;
-      for (const side of viewport
-        ? (shot.sides ?? (kind === "state" ? ["after"] : ["before", "after"]))
-        : []) {
+      for (const side of sidesFor(shot)) {
         const entry = manifest.shots.find(
           (e) =>
             e.screen === shot.screen &&
@@ -40,7 +34,10 @@ export function states(plan, manifest, numberStates) {
         if (!entry?.ok)
           throw Error("Missing " + side + " image for " + shot.screen + "/" + shot.state);
         const png = readFileSync(entry.file);
-        widest = Math.max(widest, png.readUInt32BE(16) / (shot.scale ?? plan.scale ?? 2));
+        widest = Math.max(
+          widest,
+          png.readUInt32BE(16) / (entry.scale ?? shot.scale ?? plan.scale ?? 2),
+        );
         files.push(png);
         images[side] = { src: "raw/" + basename(entry.file) };
       }
