@@ -62,6 +62,7 @@ to upgrade them too.
 | Script | Purpose |
 | --- | --- |
 | `dev doctor` | check Git stacks, worktrees and project setup. See [the doctor guide](dev/README.md) |
+| `dev proof capture` | render and compare responsive PNGs with WebKit or Chrome. See [capture options](dev/README.md#dev-proof-capture) |
 | `dot` | pull, `brew update`, re-run installers; `dot upgrade` also upgrades Homebrew packages |
 | `e` | open a path in the editor (defaults to `.`) |
 | `sift` | opens Sift, the PR inbox with agent reviews, which `dot` builds into `~/Applications`; see [`sift/README.md`](sift/README.md) |

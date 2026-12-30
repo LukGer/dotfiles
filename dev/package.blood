@@ -3,4 +3,13 @@ Package {
     version: "0.1.0"
     entry: "dev.main"
     toolchain: "0.0.28"
+    ffi: Ffi {
+        symbols: ["proof_render"]
+        macos: Link {
+            c_sources: ["webkit.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "WebKit"]
+        }
+    }
+    deps: [Dep { name: "image", source: .Blood }]
 }

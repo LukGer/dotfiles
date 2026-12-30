@@ -1,0 +1,70 @@
+namespace dev
+
+priv struct CaptureError { message: str }
+priv struct Pipe {
+    pending: std.bytes.Bytes
+    session: str = ""
+    id: u64 = 0
+    loaded: Vec<str> = []
+}
+
+priv fn receive(mut child: std.sys.IoChild, mut pipe: Pipe, loader: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, CaptureError } {
+    let start: u64 = 0
+    loop {
+        let end = std.bytes.find_byte(pipe.pending.view_of(), start, pipe.pending.len(), 0)
+        if end < pipe.pending.len() {
+            let frame = std.text.from_utf8_lossy(pipe.pending.view_of()[0..end])
+            pipe.pending.consume(end + 1)
+            let msg = std.json.Cursor.new(frame)
+            if loader == "" && msg.u64_or("id", 0)? == pipe.id {
+                if msg.get_field("error")? is .Some(error) {
+                    fail CaptureError { message: error.str_or("message", "Chrome rejected request")? }
+                }
+                return frame
+            }
+            let event = msg.str_or("method", "")?
+            if event == "Page.lifecycleEvent" {
+                let info = msg.field("params")?
+                if info.str_or("name", "")? == "load" {
+                    let id = info.str_or("loaderId", "")?
+                    if loader != "" && loader == id { return frame }
+                    pipe.loaded.push(id)
+                }
+            }
+            if event == "Log.entryAdded" {
+                let entry = msg.field("params")?.field("entry")?
+                if entry.str_or("source", "")? == "network" {
+                    let url = entry.str_or("url", "")?.split("?")[0].clone()
+                    let reason = entry.str_or("text", "")?
+                    std.sys.Stdio.eprintln("resource $url $reason")
+                }
+            }
+            start = 0
+            continue
+        }
+        start = pipe.pending.len()
+        if start > 67108864 { fail CaptureError { message: "Chrome response exceeds 64 MiB" } }
+        if child.read_stdout_within(mut pipe.pending, 15000000000)? == 0 {
+            fail CaptureError { message: "Chrome closed the debugging pipe" }
+        }
+    }
+}
+
+priv fn send(mut child: std.sys.IoChild, mut pipe: Pipe, method: str, params: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, CaptureError } {
+    pipe.id += 1
+    let session = if pipe.session == "" { "" } else { ",\"sessionId\":${std.json.encode(pipe.session)}" }
+    let packet = "{\"id\":${pipe.id},\"method\":\"$method\",\"params\":$params$session}"
+    child.write_all(packet)?
+    child.write_all([0])?
+    receive(mut child, mut pipe, "")?
+}
+
+priv fn attach(mut child: std.sys.IoChild, mut pipe: Pipe) needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, CaptureError } {
+    let page = send(mut child, mut pipe, "Target.createTarget", r#"{"url":"about:blank"}"#)?
+    let target = std.json.Cursor.new(page).field("result")?.field("targetId")?.as_str()?
+    let response = send(mut child, mut pipe, "Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}")?
+    pipe.session = std.json.Cursor.new(response).field("result")?.field("sessionId")?.as_str()?
+    let _ = send(mut child, mut pipe, "Page.enable", "{}")?
+    let _ = send(mut child, mut pipe, "Page.setLifecycleEventsEnabled", r#"{"enabled":true}"#)?
+    let _ = send(mut child, mut pipe, "Log.enable", "{}")?
+}

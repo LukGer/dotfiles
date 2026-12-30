@@ -1,0 +1,241 @@
+namespace dev
+
+priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
+
+@derive(std.Json)
+priv struct Shot {
+    engine: str
+    scene: str
+    viewport: str
+    width: u64
+    height: u64
+    scale: u64 = 1
+    file: str
+}
+
+@derive(std.Json)
+priv struct Scene { name: str, path: str, wait: str = "" }
+
+@derive(std.Json)
+priv struct Task { shot: Shot, url: str, script: str }
+
+priv struct Plan { engine: str, dir: str, tasks: Vec<Task> }
+
+priv fn plan(args: Vec<str>) -> Plan needs { std.sys.Fs } fails { CaptureError } {
+    let url = args.get(2) ?? ""
+    if (args.get(1) ?? "") != "capture" || (!url.starts_with("http://") && !url.starts_with("https://")) {
+        fail CaptureError { message: PROOF_USAGE }
+    }
+    let engine = "webkit"
+    let sizes = "390x844,1440x900"
+    let dir = ".context/evidence"
+    let wait = ""
+    let scenes = ""
+    let i: u64 = 3
+    while i < args.len() {
+        let value = args.get(i + 1) ?? ""
+        if value == "" { fail CaptureError { message: PROOF_USAGE } }
+        match args[i] {
+            "--scenes" => { scenes = value },
+            "--engine" => { engine = value },
+            "--viewport" => { sizes = value },
+            "--wait-for" => { wait = value },
+            "--output" => { dir = value },
+            _ => fail CaptureError { message: PROOF_USAGE },
+        }
+        i += 2
+    }
+    let tasks: Vec<Task> = []
+    let list: Vec<Scene> = [Scene { name: "", path: "" }]
+    if scenes != "" {
+        list = std.json.decode<Vec<Scene>>(read(scenes)) catch {
+            std.json.Bad { .. } => fail CaptureError { message: "Invalid scene file $scenes" },
+        }
+        if list.is_empty() { fail CaptureError { message: "Empty scene file" } }
+    }
+    let viewports = sizes.split(",")
+    let names: Vec<str> = []
+    let base = if scenes == "" { url.clone() } else { std.text.strip_suffix(url, "/") ?? url.clone() }
+    for scene in list {
+        if scenes != "" && (scene.name == "" || scene.name.contains("/") || !scene.path.starts_with("/") || scene.path.starts_with("//")) {
+            fail CaptureError { message: "Each scene needs a name without slashes and a path starting with /" }
+        }
+        let prefix = if scenes == "" { "" } else { "${scene.name}--" }
+        let script = readiness(if scene.wait == "" { wait } else { scene.wait })
+        for size in viewports {
+            let parts = size.split("x")
+            let width = std.num.parse_u64(parts.get(0) ?? "") ?? 0
+            let height = std.num.parse_u64(parts.get(1) ?? "") ?? 0
+            if width == 0 || height == 0 || width > 4096 || height > 4096 || size != "${width}x$height" {
+                fail CaptureError { message: "Expected WIDTHxHEIGHT with dimensions from 1 to 4096" }
+            }
+            let file = "$dir/$prefix$size.png"
+            if names.contains(std.text.ascii_lower_str(file)) { fail CaptureError { message: "Duplicate capture $file" } }
+            names.push(std.text.ascii_lower_str(file))
+            let shot = Shot { engine: engine.clone(), scene: scene.name.clone(), viewport: size.clone(), width, height, file }
+            tasks.push(Task { shot, url: "$base${scene.path}", script: script.clone() })
+        }
+    }
+    Plan { engine, dir, tasks }
+}
+
+priv fn readiness(wait: str) -> str {
+    """
+    (async () => {
+      const status = performance.getEntriesByType('navigation')[0]?.responseStatus;
+      if (status >= 400) return 'HTTP ' + status;
+      const expected = ${std.json.encode(wait)};
+      const ready = async () => {
+        while (!document.body?.innerText.includes(expected))
+          await new Promise(resolve => setTimeout(resolve, 50));
+        await document.fonts.ready;
+        if (!document.hidden) await new Promise(requestAnimationFrame);
+        const finite = document.getAnimations().filter(a =>
+          a.playState === 'running' && Number.isFinite(a.effect.getComputedTiming().endTime));
+        if (document.hidden) {
+          for (const animation of finite) {
+            if (animation.playbackRate) animation.finish();
+          }
+        } else {
+          await Promise.allSettled(finite.map(a => a.finished));
+        }
+        return 'ready';
+      };
+      const timeout = new Promise(resolve => setTimeout(() => {
+        const failed = performance.getEntriesByType('resource')
+          .filter(r => r.responseStatus >= 400)
+          .map(r => r.responseStatus + ' ' + new URL(r.name).pathname);
+        resolve(['timed out waiting for text, fonts or animations', ...failed, ...(window.__proofErrors || [])].join(' · '));
+      }, 8000));
+      return Promise.race([ready(), timeout]);
+    })()
+    """
+}
+
+priv fn capture(mut child: std.sys.IoChild, job: Plan) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, CaptureError } {
+    let pipe = Pipe { pending: std.bytes.Bytes.new() }
+    attach(mut child, mut pipe)?
+    for task in job.tasks {
+        let shot = task.shot
+        let metrics = "{\"width\":${shot.width},\"height\":${shot.height},\"deviceScaleFactor\":1,\"mobile\":false}"
+        let _ = send(mut child, mut pipe, "Emulation.setDeviceMetricsOverride", metrics)?
+        pipe.loaded.clear()
+        let nav = send(mut child, mut pipe, "Page.navigate", "{\"url\":${std.json.encode(task.url)}}")?
+        let error = std.json.Cursor.new(nav).field("result")?.str_or("errorText", "")?
+        if error != "" { fail CaptureError { message: error } }
+        let loader = std.json.Cursor.new(nav).field("result")?.field("loaderId")?.as_str()?
+        if !pipe.loaded.contains(loader) {
+            let _ = receive(mut child, mut pipe, loader)?
+        }
+        let expression = std.json.encode(task.script)
+        let ready = send(mut child, mut pipe, "Runtime.evaluate", "{\"expression\":$expression,\"awaitPromise\":true,\"returnByValue\":true}")?
+        let state = std.json.Cursor.new(ready).field("result")?.field("result")?.str_or("value", "readiness script failed")?
+        if state != "ready" { fail CaptureError { message: "${shot.viewport}: $state" } }
+        let reply = send(mut child, mut pipe, "Page.captureScreenshot", r#"{"format":"png","optimizeForSpeed":true}"#)?
+        let encoded = std.json.Cursor.new(reply).field("result")?.field("data")?.as_str_raw()?
+        let png = std.enc.base64_decode_vec(encoded, .Standard) catch {
+            std.Malformed { .. } => fail CaptureError { message: "Invalid screenshot encoding" },
+        }
+        std.sys.Fs.write_atomic(shot.file, png)?
+    }
+}
+
+priv extern service WebKit {
+    fn render(shots: std.ffi.CStr, shared: bool) -> i32 = "proof_render"
+}
+
+priv fn render(job: Plan, shared: bool) needs { WebKit, std.mem.Arena, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, CaptureError, std.Malformed } {
+    std.sys.Fs.make_dir_all(job.dir)?
+    if job.engine == "webkit" {
+        let result = WebKit.render(std.ffi.CStr.from_str(std.json.encode(job.tasks))?, shared)
+        if result != 0 { fail CaptureError { message: "WebKit capture failed or timed out" } }
+    } else if job.engine == "chrome" {
+        launch(job)?
+    } else { fail CaptureError { message: "Unknown engine" } }
+    let shots: Vec<Shot> = []
+    for task in job.tasks {
+        let shot = task.shot
+        let png = std.sys.Fs.read(shot.file)?
+        if png.len() < 24 || std.bytes.load_u32_be(png, 0) != 0x89504e47 ||
+           std.bytes.load_u32_be(png, 16).to_u64() != shot.width || std.bytes.load_u32_be(png, 20).to_u64() != shot.height {
+            fail CaptureError { message: "PNG dimensions do not match ${shot.viewport}" }
+        }
+        shots.push(shot.clone())
+    }
+    let manifest = std.json.encode(shots)
+    std.sys.Fs.write_atomic("${job.dir}/manifest.json", manifest)?
+    std.sys.Stdio.write_out("$manifest\n")?
+}
+
+priv fn launch(job: Plan) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, CaptureError } {
+    let chrome = std.os.env("CHROME_BIN") ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    let .Some(profile) = run(["mktemp", "-d"]) else { fail CaptureError { message: "Cannot create temporary profile" } }
+    defer { std.sys.Fs.remove_tree(profile) ?? () }
+    let cmd = std.sys.argv_command(["/bin/sh", "-c", r#"exec "$@" 3<&0 4>&1 </dev/null >/dev/null"#, "proof",
+        chrome.clone(), "--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+        "--remote-debugging-pipe", "--user-data-dir=$profile", "--no-startup-window"])
+    std.sys.timeout(mut cmd, 60000000000)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options)?
+    defer { child.abort() }
+    capture(mut child, job)?
+}
+
+priv fn execute_proof(args: Vec<str>, shared: bool) -> u8 needs { WebKit, std.mem.Arena, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let message = try {
+        if (args.get(1) ?? "") == "compare" { compare(args)? } else { render(plan(args)?, shared)? }
+        return 0
+    } catch {
+        std.Malformed { .. } => "Invalid input",
+        CaptureError { message } => message,
+        std.sys.IoError { path, .. } => "I/O failed or timed out at $path",
+        std.json.Bad { .. } => "Invalid capture manifest or Chrome response",
+    }
+    std.sys.Stdio.eprintln("proof: $message")
+    1
+}
+
+priv fn serve_request(line: str, shared: bool) needs { WebKit, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let values = std.json.decode<Vec<str>>(line) catch {
+        std.json.Bad { .. } => {
+            std.sys.Stdio.write_out("{\"error\":\"Expected a JSON array of capture arguments\"}\n")?
+            return
+        },
+    }
+    let args: Vec<str> = ["proof", "capture"]
+    for value in values { args.push(value.clone()) }
+    provide { std.mem.Arena } {
+        if execute_proof(args, shared) != 0 {
+            std.sys.Stdio.write_out("{\"error\":\"Capture failed. See stderr\"}\n")?
+        }
+    }
+}
+
+priv fn serve(shared: bool) -> u8 needs { WebKit, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Stdio.read_in(mut buffer)?
+        loop {
+            let end = std.bytes.find_byte(buffer.view_of(), 0, buffer.len(), 10)
+            if end > 1048576 {
+                std.sys.Stdio.eprintln("proof: request exceeds 1 MiB")
+                return 1
+            }
+            if end == buffer.len() && n != 0 { break }
+            let line = std.text.from_utf8_lossy(buffer.view_of()[0..end])
+            if !line.trim().is_empty() { serve_request(line, shared)? }
+            if end == buffer.len() { return 0 }
+            buffer.consume(end + 1)
+        }
+    }
+}
+
+priv fn proof(args: Vec<str>) -> u8 needs { WebKit, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if (args.get(1) ?? "") == "serve" {
+        let shared = args.len() == 3 && args[2] == "--shared-session"
+        if args.len() != 2 && !shared { std.sys.Stdio.eprintln(PROOF_USAGE); return 1 }
+        return serve(shared) ?? 1
+    }
+    provide { std.mem.Arena } { execute_proof(args, false) }
+}

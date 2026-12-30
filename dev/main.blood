@@ -37,12 +37,13 @@ priv fn read(path: str) -> str needs { std.sys.Fs } {
 priv const USAGE: str = "Usage: dev doctor [before rebase | after push] [--json]"
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WebKit } {
         let args = std.os.args()
         if args.contains("--help") || args.contains("-h") {
-            std.sys.Stdio.write_out("$USAGE\n") ?? ()
+            std.sys.Stdio.write_out("$USAGE\n$PROOF_USAGE\n") ?? ()
             return 0
         }
+        if (args.get(0) ?? "") == "proof" { return proof(args) }
         let words = args.filter { arg => arg != "--json" }
         let mode = std.text.join(words, " ")
         if mode != "doctor" && mode != "doctor before rebase" && mode != "doctor after push" {

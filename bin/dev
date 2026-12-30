@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 dir=$(dirname "$0")/../dev
-for source in "$dir"/*.blood; do
+for source in "$dir"/*.blood "$dir"/*.m "$dir"/package.lock; do
   if [ ! -x "$dir/dev" ] || [ "$source" -nt "$dir/dev" ]; then
     (
       cd "$dir"
