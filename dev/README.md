@@ -129,3 +129,75 @@ state and potentially cached resources. Each top-level navigation requests
 a reload. Use separate workers for different accounts or independent
 baselines. Restart the worker for a guaranteed reset after a failed capture.
 Chrome captures still launch a fresh browser for each request.
+
+# dev proof fixture
+
+Run an existing visual-review plan against a trusted local app with synthetic
+responses. Blood and WebKit capture the images. A Node adapter runs the app,
+so browser requests and SSR calls back to the same origin see the same rules.
+Use the project's Node version and installed dependencies.
+
+From the frontend directory, audit the selected side without starting the app.
+A candidate has supported steps and a readiness check. It can still need data.
+
+```sh
+dev proof fixture plan.json --audit
+dev proof fixture plan.json --fixtures fixtures.json --output shots --only orders
+```
+
+The second command uses the project's Vite server and replaces its proxy routes.
+For repeated runs on a TanStack Start app, build once into a new directory
+under the app. This uses Vite's client and SSR environments, sirv and
+@hono/node-server from the installed dependency tree. Rebuild after source
+changes. An existing Node module exporting an HTTP request listener as
+`listener` or the default export works too.
+
+```sh
+dev proof fixture build .proof-app
+dev proof fixture plan.json --listener .proof-app/listener.mjs \
+  --fixtures fixtures.json --output shots-built --only orders/empty
+```
+
+A small fixture file might look like this.
+
+```json
+{
+  "prefixes": ["/api"],
+  "localStorage": {"showDevTools": "false"},
+  "waitUntilGone": ".skeleton",
+  "states": {"orders/loading": {"waitUntilGone": ""}},
+  "stubs": [
+    {"url": "**/api/session", "method": "GET", "json": {"user": null}},
+    {"url": "**/api/orders", "json": []}
+  ]
+}
+```
+
+- List **all** API prefixes. Missing responses under these paths return 501
+  and fail the shot. Vite also supplies its literal proxy prefixes. Built
+  listeners require explicit prefixes. Other paths go to the app.
+- A shot's stubs override plan stubs, which override the fixture file. Later
+  matches win. URLs match the full URL including the query. Use `**` across
+  slashes or `*` within one segment. Rules support method, status, json,
+  body, contentType, delayMs, times and abort. Counters reset per capture.
+- WebKit blocks off-origin HTTP(S). Map external image URLs to image data
+  URLs in `images`. A visible image that fails to decode fails the shot.
+  Server-side code can still contact other hosts. Use trusted code and local
+  fixtures. The runner ignores plan origins, token files and output paths.
+- Choose `--side before` or `--side after` (default) and supply the matching
+  checkout or build. `--only` accepts a screen or screen/state. Each run
+  needs a new output directory. It writes raw PNGs and a manifest with
+  timings, matched paths, misses and failures. Any failed shot exits nonzero.
+- Built apps use up to five workers automatically. Override with `--jobs 1`
+  through `--jobs 8`. Each uses its own loopback port starting at `--port`
+  (default 18755) and a persistent WebKit view. Between shots it unloads the
+  page and clears website data except resource caches. Vite uses one worker.
+- Each shot needs a visible `waitFor`. Supported steps are wait, waitFor,
+  click, fill and scrollTo. Locators cover CSS, text, common roles, labels,
+  placeholders and test IDs. DOM actions and accessible names are approximate.
+  Mobile means viewport size. Clips stay inside the viewport. The default
+  snapshot scale is 2. Use the existing runner for arbitrary evaluate steps,
+  keyboard or hover interactions, full-page shots and Playwright selectors.
+
+Run `node --test dev/fixture/fixture.test.mjs` from the dotfiles checkout
+to smoke-test the CLI with a disposable app on macOS.

@@ -1,6 +1,6 @@
 namespace dev
 
-priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
+priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof fixture build <new directory>\ndev proof fixture <plan.json> --audit\ndev proof fixture <plan.json> --fixtures <file> --output <new directory> [--listener file] [--jobs N] [--only screen/state] [--side after|before]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
 
 @derive(std.Json)
 priv struct Shot {
@@ -17,7 +17,7 @@ priv struct Shot {
 priv struct Scene { name: str, path: str, wait: str = "" }
 
 @derive(std.Json)
-priv struct Task { shot: Shot, url: str, script: str }
+priv struct Task { shot: Shot, url: str, script: str, fixture: bool, init: str }
 
 priv struct Plan { engine: str, dir: str, tasks: Vec<Task> }
 
@@ -31,11 +31,17 @@ priv fn plan(args: Vec<str>) -> Plan needs { std.sys.Fs } fails { CaptureError }
     let dir = ".context/evidence"
     let wait = ""
     let scenes = ""
+    let prepare = ""
+    let init = ""
+    let scale: u64 = 1
     let i: u64 = 3
     while i < args.len() {
         let value = args.get(i + 1) ?? ""
         if value == "" { fail CaptureError { message: PROOF_USAGE } }
         match args[i] {
+            "--fixture-init" => { init = value },
+            "--fixture-script" => { prepare = value },
+            "--scale" => { scale = std.num.parse_u64(value) ?? 0 },
             "--scenes" => { scenes = value },
             "--engine" => { engine = value },
             "--viewport" => { sizes = value },
@@ -45,6 +51,11 @@ priv fn plan(args: Vec<str>) -> Plan needs { std.sys.Fs } fails { CaptureError }
         }
         i += 2
     }
+    if init != "" && prepare == "" { fail CaptureError { message: PROOF_USAGE } }
+    if (engine != "webkit" && (prepare != "" || scale != 1)) || scale < 1 || scale > 2 {
+        fail CaptureError { message: "Expected WebKit scale 1 or 2" }
+    }
+    if prepare != "" && (scenes != "" || sizes.contains(",")) { fail CaptureError { message: "Expected one fixture viewport" } }
     let tasks: Vec<Task> = []
     let list: Vec<Scene> = [Scene { name: "", path: "" }]
     if scenes != "" {
@@ -62,6 +73,9 @@ priv fn plan(args: Vec<str>) -> Plan needs { std.sys.Fs } fails { CaptureError }
         }
         let prefix = if scenes == "" { "" } else { "${scene.name}--" }
         let script = readiness(if scene.wait == "" { wait } else { scene.wait })
+        if prepare != "" {
+            script = "(async () => { const measure = await ($prepare)(); const state = await $script; return state === 'ready' ? measure() : state; })()"
+        }
         for size in viewports {
             let parts = size.split("x")
             let width = std.num.parse_u64(parts.get(0) ?? "") ?? 0
@@ -72,8 +86,8 @@ priv fn plan(args: Vec<str>) -> Plan needs { std.sys.Fs } fails { CaptureError }
             let file = "$dir/$prefix$size.png"
             if names.contains(std.text.ascii_lower_str(file)) { fail CaptureError { message: "Duplicate capture $file" } }
             names.push(std.text.ascii_lower_str(file))
-            let shot = Shot { engine: engine.clone(), scene: scene.name.clone(), viewport: size.clone(), width, height, file }
-            tasks.push(Task { shot, url: "$base${scene.path}", script: script.clone() })
+            let shot = Shot { scale, engine: engine.clone(), scene: scene.name.clone(), viewport: size.clone(), width, height, file }
+            tasks.push(Task { init: init.clone(), fixture: prepare != "", shot, url: "$base${scene.path}", script: script.clone() })
         }
     }
     Plan { engine, dir, tasks }
@@ -147,6 +161,7 @@ priv extern service WebKit {
 priv fn render(job: Plan, shared: bool) needs { WebKit, std.mem.Arena, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, CaptureError, std.Malformed } {
     std.sys.Fs.make_dir_all(job.dir)?
     if job.engine == "webkit" {
+        if shared && job.tasks[0].fixture { fail CaptureError { message: "Fixtures require isolated views" } }
         let result = WebKit.render(std.ffi.CStr.from_str(std.json.encode(job.tasks))?, shared)
         if result != 0 { fail CaptureError { message: "WebKit capture failed or timed out" } }
     } else if job.engine == "chrome" {
@@ -154,13 +169,19 @@ priv fn render(job: Plan, shared: bool) needs { WebKit, std.mem.Arena, std.sys.P
     } else { fail CaptureError { message: "Unknown engine" } }
     let shots: Vec<Shot> = []
     for task in job.tasks {
-        let shot = task.shot
+        let shot = task.shot.clone()
         let png = std.sys.Fs.read(shot.file)?
-        if png.len() < 24 || std.bytes.load_u32_be(png, 0) != 0x89504e47 ||
-           std.bytes.load_u32_be(png, 16).to_u64() != shot.width || std.bytes.load_u32_be(png, 20).to_u64() != shot.height {
+        if png.len() < 24 || std.bytes.load_u32_be(png, 0) != 0x89504e47 {
+            fail CaptureError { message: "Invalid PNG" }
+        }
+        let width = std.bytes.load_u32_be(png, 16).to_u64()
+        let height = std.bytes.load_u32_be(png, 20).to_u64()
+        if !task.fixture && (width != shot.width * shot.scale || height != shot.height * shot.scale) {
             fail CaptureError { message: "PNG dimensions do not match ${shot.viewport}" }
         }
-        shots.push(shot.clone())
+        shot.width = width
+        shot.height = height
+        shots.push(shot)
     }
     let manifest = std.json.encode(shots)
     std.sys.Fs.write_atomic("${job.dir}/manifest.json", manifest)?

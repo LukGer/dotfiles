@@ -44,14 +44,28 @@
     [view callAsyncJavaScript:self.script arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
         completionHandler:^(id state, NSError *error) {
         if (self.done) return;
-        if (error || ![state isEqual:@"ready"]) {
-            [self fail:error.localizedDescription ?: [state description]];
+        NSRect rect = view.bounds;
+        if ([state isKindOfClass:NSDictionary.class]) {
+            rect = NSIntersectionRect(rect, NSIntegralRect(NSMakeRect([state[@"x"] doubleValue], [state[@"y"] doubleValue],
+                [state[@"width"] doubleValue], [state[@"height"] doubleValue])));
+            if (NSIsEmptyRect(rect)) { [self fail:@"Empty fixture crop"]; return; }
+        } else if (error || ![state isEqual:@"ready"]) {
+            [self fail:error.userInfo[@"WKJavaScriptExceptionMessage"] ?: error.localizedDescription ?: [state description]];
             return;
         }
-        [view takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *error) {
+        CGFloat scale = [self.shot[@"scale"] doubleValue];
+        WKSnapshotConfiguration *snapshot = [WKSnapshotConfiguration new];
+        snapshot.rect = rect;
+        snapshot.snapshotWidth = @(rect.size.width * scale);
+        [view takeSnapshotWithConfiguration:snapshot completionHandler:^(NSImage *image, NSError *error) {
             if (self.done) return;
             if (!image) { [self fail:error.localizedDescription]; return; }
             CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
+            if (!pixels || CGImageGetWidth(pixels) != rect.size.width * scale ||
+                    CGImageGetHeight(pixels) != rect.size.height * scale) {
+                [self fail:@"Unexpected snapshot size"];
+                return;
+            }
             NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:pixels];
             NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             if (![png writeToFile:self.shot[@"file"] atomically:YES]) {
@@ -64,22 +78,88 @@
 }
 @end
 
+static BOOL waitForWebKit(BOOL (^finished)(void)) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!finished() && deadline.timeIntervalSinceNow > 0) {
+        @autoreleasepool {
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        }
+    }
+    return finished();
+}
+
+static WKContentRuleList *fixtureRules(NSURL *url) {
+    if (![url.scheme isEqual:@"http"] || ![url.host isEqual:@"127.0.0.1"] || !url.port) return nil;
+    static WKContentRuleList *rules;
+    static NSNumber *port;
+    if ([port isEqual:url.port]) return rules;
+    NSString *json = [NSString stringWithFormat:
+        @"[{\"trigger\":{\"url-filter\":\"^https?://\"},\"action\":{\"type\":\"block\"}},"
+         "{\"trigger\":{\"url-filter\":\"^http://127[.]0[.]0[.]1:%@/\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]",url.port];
+    __block BOOL done = NO;
+    __block WKContentRuleList *compiled;
+    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:
+        [@"proof-loopback-" stringByAppendingString:url.port.stringValue] encodedContentRuleList:json
+        completionHandler:^(WKContentRuleList *list, NSError *error) {
+            compiled = list;
+            if (error) fprintf(stderr, "%s\n", error.localizedDescription.UTF8String);
+            done = YES;
+        }];
+    if (!waitForWebKit(^BOOL{ return done; }) || !compiled) return nil;
+    port = url.port;
+    rules = compiled;
+    return rules;
+}
+
+// A URL differing only by its fragment may never fire didFinishNavigation.
+// Unload the previous page before clearing state, preserving only resource caches.
+static BOOL resetFixture(WKWebView *view) {
+    view.navigationDelegate = nil;
+    [view loadHTMLString:@"<html></html>" baseURL:nil];
+    if (!waitForWebKit(^BOOL{ return !view.loading; })) return NO;
+    NSMutableSet *types = [WKWebsiteDataStore.allWebsiteDataTypes mutableCopy];
+    [types removeObject:WKWebsiteDataTypeMemoryCache];
+    [types removeObject:WKWebsiteDataTypeDiskCache];
+    __block BOOL cleared = NO;
+    [view.configuration.websiteDataStore removeDataOfTypes:types modifiedSince:NSDate.distantPast
+        completionHandler:^{ cleared = YES; }];
+    return waitForWebKit(^BOOL{ return cleared; });
+}
+
 int proof_render(const char *json, bool shared) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         NSArray *shots = [NSJSONSerialization JSONObjectWithData:[@(json) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         if (!shots.count) return 1;
-        static NSMutableArray<WKWebView *> *pool;
-        if (shared && !pool) pool = [NSMutableArray array];
+        static NSMutableArray<WKWebView *> *sharedViews, *fixtureViews;
+        if (shared && !sharedViews) sharedViews = [NSMutableArray array];
+        BOOL fixture = [shots.firstObject[@"fixture"] boolValue] && shots.count == 1;
+        if (fixture && !fixtureViews) fixtureViews = [NSMutableArray array];
+        NSMutableArray<WKWebView *> *pool = fixture ? fixtureViews : shared ? sharedViews : nil;
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = pool.firstObject.configuration.websiteDataStore ?: WKWebsiteDataStore.nonPersistentDataStore;
+        if (fixture && pool.count) {
+            config.userContentController = pool.firstObject.configuration.userContentController;
+            [config.userContentController removeAllUserScripts];
+        }
+        if (fixture) {
+            WKContentRuleList *rules = fixtureRules([NSURL URLWithString:shots.firstObject[@"url"]]);
+            if (!rules) return 1;
+            [config.userContentController removeAllContentRuleLists];
+            [config.userContentController addContentRuleList:rules];
+        }
         NSString *errors = @"window.__proofErrors = []; addEventListener('error', event => {"
             "const url = event.target?.src || event.target?.href;"
             "if (url) window.__proofErrors.push(new URL(url, location.href).pathname);"
             "}, true);";
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:errors
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+        NSString *init = shots.firstObject[@"init"];
+        if (init.length) {
+            [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:init
+                injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+        }
         const NSUInteger parallelism = 4;
         for (NSUInteger i = 0; i < shots.count; i += parallelism) @autoreleasepool {
             NSRange range = NSMakeRange(i, MIN(parallelism, shots.count - i));
@@ -123,6 +203,7 @@ int proof_render(const char *json, bool shared) {
                 }
             }
         }
+        if (fixture && !resetFixture(pool.firstObject)) [pool removeAllObjects];
         return 0;
     }
 }
