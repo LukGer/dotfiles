@@ -1,6 +1,6 @@
 namespace dev
 
-priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof fixture build <new directory>\ndev proof fixture <plan.json> --audit\ndev proof fixture <plan.json> --fixtures <file> --output <new directory> [--listener file] [--jobs N] [--only screen/state] [--side after|before]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
+priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof review --prepare HEAD [MERGE_BASE]\ndev proof review PLAN --fixtures FILE --output NEW_DIRECTORY\ndev proof fixture build <new directory>\ndev proof fixture <plan.json> --audit\ndev proof fixture <plan.json> --fixtures <file> --output <new directory> [--listener file] [--jobs N] [--only screen/state] [--side after|before]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
 
 @derive(std.Json)
 priv struct Shot {

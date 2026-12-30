@@ -85,3 +85,45 @@ test("fixture captures isolate visits, override responses and reject unhandled r
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [160, 80]);
   }
 });
+
+test("Sift rows pair revisions, keep one screen title and require every planned image", async (t) => {
+  const { states } = await import("./states.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "proof-rows-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const main = { screen: "profile", screenTitle: "User profile", state: "default" };
+  const detail = {
+    ...main,
+    screenTitle: "Another title",
+    state: "error",
+    kind: "state",
+    viewports: ["mobile"],
+  };
+  const shots = [main, detail, { ...detail, state: "validation", verdict: "not-applicable" }];
+  const manifest = { commit: "a123456789012345", shots: [] };
+  const render = () => states({ shots }, manifest, (rows) => rows);
+  for (const [side, state, viewport] of [
+    ["before", "default", "desktop"],
+    ["after", "default", "desktop"],
+    ["after", "error", "mobile"],
+  ]) {
+    const file = join(dir, side + state + ".png");
+    const header = Buffer.alloc(24);
+    header.writeUInt32BE(viewport === "mobile" ? 780 : 2880, 16);
+    writeFileSync(file, header);
+    manifest.shots.push({ screen: "profile", side, state, viewport, ok: true, file });
+  }
+  const { rows, headline } = render();
+  assert.match(headline, /a12345678901/);
+  assert.deepEqual(
+    rows.map((r) => [r.screen, r.verdict, r.layout]),
+    [
+      ["User profile", "unchanged", "stack"],
+      ["User profile", "shown", "side"],
+      ["User profile", "not-applicable", "side"],
+    ],
+  );
+  assert.equal(rows[1].before, null);
+  assert.equal(rows[1].after.src, "raw/aftererror.png");
+  manifest.shots.pop();
+  assert.throws(render, /Missing after image/);
+});

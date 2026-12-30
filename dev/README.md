@@ -201,3 +201,40 @@ A small fixture file might look like this.
 
 Run `node --test dev/fixture/fixture.test.mjs` from the dotfiles checkout
 to smoke-test the CLI with a disposable app on macOS.
+
+# dev proof review
+
+Replay a complete reviewer plan from a trusted monorepo frontend package.
+The plan supplies the full Git commits in `meta.pr.headSha` and
+`meta.mergeBase`. The app uses locally installed dependencies. Use the live
+workflow if the PR changes dependencies, requires other workspace sources,
+or depends on backend behavior that the fixtures cannot represent.
+
+```sh
+# Optional while planning the shots
+dev proof review --prepare "$HEAD_SHA" "$MERGE_BASE"
+
+dev proof review "$PLAN" --fixtures "$PACK" \
+  --scripts "$SKILL_DIR/scripts" --output "$STAGE/pr-$NUMBER-visual"
+```
+
+The runner exports each needed revision with Git, builds both sides in
+parallel, and starts captures as each side becomes ready. It reuses builds
+under `~/.cache/sift/proof-builds`. Use a fresh `--cache` directory after
+changing build environment variables or linked dependencies. The cache
+contains source code and built assets. Build and server code run locally
+with the user's privileges.
+
+Use a new output directory. The runner creates raw images, a combined
+manifest, `states.json`, timings and the adjacent review-page data file.
+It uses the skill's numbering and note merger. Sift reads the raw images
+directly. The runner skips composite PNG boards and only infers unchanged
+when both PNGs are byte-identical. Inspect every image before publishing
+the review. A failed side prevents checklist generation.
+
+In addition to the fixture settings above, `screens.<screen>.stubs` overrides
+the base responses for that screen, for example to switch between signed-in
+and signed-out sessions. Plan and shot stubs take precedence. Sift's visual
+agent looks for a local pack at
+`${XDG_CONFIG_HOME:-$HOME/.config}/sift/fixtures/<owner>_<repo>/pr-<number>.json`
+with an `app` field naming the frontend package relative to the repo root.

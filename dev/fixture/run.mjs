@@ -92,7 +92,14 @@ for (const shot of plan.shots) {
       jobs.push({
         index,
         entry,
-        shot: { path: shot.path, stubs: shot.stubs },
+        shot: {
+          path: shot.path,
+          stubs: [
+            ...(base.screens?.[screen]?.stubs ?? []),
+            ...(plan.stubs ?? []),
+            ...(shot.stubs ?? []),
+          ],
+        },
         size: sizes[viewport].join("x"),
         options,
         scale: shot.scale ?? plan.scale ?? 2,
@@ -119,7 +126,7 @@ if (!Number.isInteger(+port) || +port < 1 || +port + concurrency - 1 > 65535)
   throw Error("Invalid port range");
 mkdirSync(dir);
 mkdirSync(join(dir, "raw"));
-base.stubs = [...(base.stubs ?? []), ...(plan.stubs ?? [])];
+base.stubs ??= [];
 const start = performance.now();
 const generated = new Date().toISOString();
 const count = Math.min(concurrency, jobs.length);

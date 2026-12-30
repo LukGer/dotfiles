@@ -92,6 +92,13 @@ export async function prepare({ steps, waitFor, clip, settleMs, waitUntilGone, i
   );
   return async () => {
     if (!locate(waitFor)) throw Error("Expected state disappeared");
+    for (const animation of document.getAnimations()) {
+      const timing = animation.effect?.getComputedTiming();
+      if (timing?.iterations === Infinity && animation.playState === "running") {
+        animation.pause();
+        animation.currentTime = timing.delay + timing.duration * 0.4;
+      }
+    }
     if (!clip) return "ready";
     if (Number.isFinite(clip.x)) return clip;
     const first = await find(clip);
