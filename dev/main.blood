@@ -1,0 +1,80 @@
+namespace dev
+
+@derive(std.Json)
+priv struct Check {
+    name: str
+    status: str
+    observed: str
+    expected: str = ""
+    action: str = ""
+}
+
+priv fn run(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    std.sys.timeout(mut cmd, 10000000000)
+    let result = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .None,
+        std.sys.Nonzero { .. } => return .None,
+    }
+    .Some(result.stdout.trim())
+}
+
+priv fn git(args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd: Vec<str> = ["git", "--no-optional-locks", "--no-lazy-fetch"]
+    for arg in args { cmd.push(arg.clone()) }
+    run(cmd).unwrap_or("")
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+priv const USAGE: str = "Usage: dev doctor [before rebase | after push] [--json]"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.contains("--help") || args.contains("-h") {
+            std.sys.Stdio.write_out("$USAGE\n") ?? ()
+            return 0
+        }
+        let words = args.filter { arg => arg != "--json" }
+        let mode = std.text.join(words, " ")
+        if mode != "doctor" && mode != "doctor before rebase" && mode != "doctor after push" {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+        let checks: Vec<Check> = []
+        let root = git(["rev-parse", "--show-toplevel"])
+        if root == "" {
+            checks.push(Check {
+                name: "repository",
+                status: "unknown",
+                observed: "unavailable",
+                expected: "Git worktree",
+                action: "Run inside a checkout with Git on PATH",
+            })
+        } else {
+            inspect_git(mut checks, mode)
+            if mode == "doctor" { environment(mut checks, root) }
+        }
+        let code: u8 = 0
+        let text = ""
+        for check in checks {
+            if check.status == "unknown" { code = 2 }
+            if check.status == "warn" && code == 0 { code = 1 }
+            text.push("[${check.status}] ${check.name}  ${check.observed}")
+            if check.expected != "" { text.push("  (expected ${check.expected})") }
+            if check.action != "" { text.push("\n  → ${check.action}") }
+            text.push("\n")
+        }
+        if args.contains("--json") { text = "${std.json.encode(checks)}\n" }
+        std.sys.Stdio.write_out(text) ?? ()
+        code
+    }
+}

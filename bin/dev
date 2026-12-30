@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+dir=$(dirname "$0")/../dev
+for source in "$dir"/*.blood; do
+  if [ ! -x "$dir/dev" ] || [ "$source" -nt "$dir/dev" ]; then
+    (
+      cd "$dir"
+      export PATH="$HOME/.blood/bin:$PATH"
+      trap 'rm -f "dev.$$"' EXIT
+      blood build -o "dev.$$" >/dev/null
+      mv -f "dev.$$" dev
+    )
+    break
+  fi
+done
+exec "$dir/dev" "$@"

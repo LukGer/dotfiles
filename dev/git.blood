@@ -1,0 +1,235 @@
+namespace dev
+
+@derive(std.Json)
+priv struct Layer { branch: str, base: str = "" }
+
+@derive(std.Json)
+priv struct Stack { trunk: Layer, branches: Vec<Layer> }
+
+@derive(std.Json)
+priv struct Metadata { schemaVersion: u64, stacks: Vec<Stack> }
+
+priv fn current_stack(mut checks: Vec<Check>, dir: str, branch: str) -> Stack needs { std.sys.Fs } {
+    let single = Stack { trunk: Layer { branch: "" }, branches: [Layer { branch: branch.clone() }] }
+    let file = "$dir/gh-stack"
+    if exists(file) {
+        let data = std.json.decode<Metadata>(read(file)) catch {
+            std.json.Bad { .. } => {
+                checks.push(Check {
+                    name: "stack",
+                    status: "unknown",
+                    observed: "unreadable metadata",
+                    expected: "gh-stack v1",
+                    action: "Inspect gh stack view",
+                })
+                return single
+            },
+        }
+        if data.schemaVersion != 1 {
+            checks.push(Check {
+                name: "stack",
+                status: "unknown",
+                observed: "unsupported schema",
+                expected: "gh-stack v1",
+                action: "Inspect gh stack view",
+            })
+            return single
+        }
+        for stack in data.stacks {
+            for layer in stack.branches {
+                if layer.branch == branch { return stack.clone() }
+            }
+        }
+    }
+    single
+}
+
+priv struct Upstream { remote: str, target: str }
+
+priv fn verify_remote(mut checks: Vec<Check>, branch: str, head: str, upstream: Upstream) needs { std.sys.Process } {
+    let remote = upstream.remote
+    let target = upstream.target
+    let name = "push $branch"
+    if remote == "" || remote == "." || !target.starts_with("refs/heads/") {
+        checks.push(Check {
+            name: name.clone(),
+            status: "unknown",
+            observed: "no remote upstream",
+            expected: "tracked branch",
+            action: "Check git branch -vv",
+        })
+        return
+    }
+    let result = run(["env", "GIT_TERMINAL_PROMPT=0", "git", "ls-remote", "--refs", "--", remote.clone(), target.clone()])
+    let .Some(lines) = result else {
+        checks.push(Check {
+            name: name.clone(),
+            status: "unknown",
+            observed: "remote unavailable",
+            expected: head.clone(),
+            action: "Check connectivity and Git authentication",
+        })
+        return
+    }
+    let actual = if lines == "" { "missing" } else { lines.split("\t")[0].clone() }
+    if head == actual {
+        checks.push(Check { name: name.clone(), status: "ok", observed: "$remote/$target $actual" })
+    } else {
+        checks.push(Check {
+            name: name.clone(),
+            status: "warn",
+            observed: "$remote/$target $actual",
+            expected: head.clone(),
+            action: "Inspect the remote branch before retrying the push",
+        })
+    }
+}
+
+priv fn replay(mut checks: Vec<Check>, layer: Layer, parent: str, head: str) needs { std.sys.Process } {
+    if parent == "" {
+        checks.push(Check {
+            name: "rebase",
+            status: "unknown",
+            observed: "no tracked stack",
+            expected: "recorded stack base",
+            action: "Check gh stack view",
+        })
+        return
+    }
+    let target = git(["rev-parse", "--verify", "--end-of-options", "refs/heads/$parent^{commit}"])
+    let name = "rebase ${layer.branch}"
+    if target == "" || layer.base == "" {
+        checks.push(Check {
+            name: name.clone(),
+            status: "unknown",
+            observed: "missing parent or base",
+            expected: parent.clone(),
+            action: "Inspect gh stack view and local refs",
+        })
+        return
+    }
+    let base = layer.base
+    if !run(["git", "--no-lazy-fetch", "merge-base", "--is-ancestor", "--", base.clone(), head.clone()]).is_some() {
+        checks.push(Check {
+            name: name.clone(),
+            status: "warn",
+            observed: "recorded base $base diverged",
+            expected: parent.clone(),
+            action: "Check stack ancestry before rebasing",
+        })
+        return
+    }
+    let range = "$base..$head"
+    let count = git(["rev-list", "--count", range.clone()])
+    let merges = git(["rev-list", "--count", "--merges", range.clone()])
+    let divergent = git(["merge-base", base.clone(), target.clone()]) != base
+    let detail = "$range (commits $count, merges $merges) onto $parent $target"
+    if divergent || merges != "0" {
+        checks.push(Check {
+            name: name.clone(),
+            status: "warn",
+            observed: detail.clone(),
+            expected: "linear history on the recorded base",
+            action: "Inspect parent divergence and merge commits",
+        })
+    } else {
+        checks.push(Check { name: name.clone(), status: "ok", observed: detail.clone() })
+    }
+}
+
+priv fn inspect_git(mut checks: Vec<Check>, mode: str) needs { std.sys.Process, std.sys.Fs } {
+    let dir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    let branch = git(["branch", "--show-current"])
+    let trees = git(["-c", "core.quotePath=false", "worktree", "list", "--porcelain"]).split("\n\n")
+    for tree in trees {
+        if tree.is_empty() { continue }
+        let owner = std.text.strip_prefix(tree.lines()[0], "worktree ") ?? ""
+        let admin = if exists("$owner/.git/HEAD") { "$owner/.git" } else { std.text.strip_prefix(read("$owner/.git").trim(), "gitdir: ") ?? "" }
+        if admin == "" { continue }
+        for op in ["rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+            if exists("$admin/$op") {
+                checks.push(Check {
+                    name: "operation",
+                    status: "warn",
+                    observed: "$op in $owner",
+                    action: "Check git status in that worktree",
+                })
+            }
+        }
+    }
+    if exists("$dir/gh-stack-rebase-state") {
+        checks.push(Check {
+            name: "stack",
+            status: "warn",
+            observed: "shared rebase state in $dir",
+            action: "Locate the paused rebase before changing stacks",
+        })
+    }
+    if branch == "" {
+        checks.push(Check {
+            name: "branch",
+            status: "unknown",
+            observed: "detached HEAD",
+            expected: "local branch",
+            action: "Check git status",
+        })
+        return
+    }
+    let stack = current_stack(mut checks, dir, branch)
+    let parent = stack.trunk.branch
+    let remotes = git(["remote"]).lines()
+    let names = git(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])
+    for layer in stack.branches {
+        let b = layer.branch
+        let head = git(["rev-parse", "--verify", "--end-of-options", "refs/heads/$b^{commit}"])
+        if head == "" {
+            checks.push(Check {
+                name: "branch",
+                status: "warn",
+                observed: "missing $b",
+                expected: "local ref",
+                action: "Inspect gh stack view",
+            })
+            parent = b.clone()
+            continue
+        }
+        for other in names.lines() {
+            if other != b && std.text.ascii_lower_str(other) == std.text.ascii_lower_str(b) {
+                checks.push(Check {
+                    name: "case",
+                    status: "warn",
+                    observed: "$b / $other",
+                    expected: "unique spelling",
+                    action: "Check local and remote ref spelling",
+                })
+            }
+        }
+        let remote = git(["config", "--get", "branch.$b.remote"])
+        if !remotes.contains(remote) && remote != "." { remote = "" }
+        let target = git(["config", "--get", "branch.$b.merge"])
+        let upstream = std.text.strip_prefix(target, "refs/heads/") ?? ""
+        let tracking = if remote == "" { "no upstream" } else { "$remote/$upstream" }
+        let role = if b == branch { "current" } else { "stack" }
+        let base = if parent == "" { "standalone" } else { "parent $parent" }
+        checks.push(Check { name: role.clone(), status: "ok", observed: "$b → $tracking ($base)" })
+        if upstream != "" && upstream != b {
+            checks.push(Check {
+                name: "upstream",
+                status: "warn",
+                observed: tracking.clone(),
+                expected: b.clone(),
+                action: "Verify the push destination with git branch -vv",
+            })
+        }
+        for tree in trees {
+            if tree.lines().contains("branch refs/heads/$b") {
+                let owner = std.text.strip_prefix(tree.lines()[0], "worktree ") ?? ""
+                if b == branch { checks.push(Check { name: "worktree", status: "ok", observed: owner.clone() }) }
+                else { checks.push(Check { name: "worktree", status: "warn", observed: "$b in $owner", expected: "one checkout per stack", action: "Check git worktree list before navigating" }) }
+            }
+        }
+        if mode == "doctor after push" { verify_remote(mut checks, b, head, Upstream { remote, target }) }
+        if mode == "doctor before rebase" { replay(mut checks, layer, parent, head) }
+        parent = b.clone()
+    }
+}

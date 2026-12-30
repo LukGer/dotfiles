@@ -1,0 +1,207 @@
+namespace dev
+
+@derive(std.Json)
+priv struct Project { packageManager: str = "" }
+
+@derive(std.Json)
+priv struct Service { port: u64, path: str = "/" }
+
+@derive(std.Json)
+priv struct Config {
+    files: Vec<str> = []
+    docker: bool = false
+    services: Vec<Service> = []
+}
+
+priv fn version(mut checks: Vec<Check>, tool: str, pin: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let path = std.sys.which(tool, .BinaryOnly).unwrap_or("")
+    let result = run(["env", "COREPACK_ENABLE_NETWORK=0", "COREPACK_ENABLE_AUTO_PIN=0", "npm_config_manage_package_manager_versions=false", "MISE_AUTO_INSTALL=0", tool.clone(), "--version"])
+    let actual = result.unwrap_or("")
+    let value = std.text.strip_prefix(actual, "v") ?? actual
+    if path == "" || value == "" || value.contains("\n") {
+        checks.push(Check {
+            name: tool.clone(),
+            status: "unknown",
+            observed: "unavailable $path",
+            expected: pin.clone(),
+            action: "Check PATH and the active toolchain",
+        })
+    } else if pin != "" && value != pin && !value.starts_with("$pin.") {
+        checks.push(Check {
+            name: tool.clone(),
+            status: "warn",
+            observed: "$value at $path",
+            expected: pin.clone(),
+            action: "Check mise current and PATH order",
+        })
+    } else {
+        checks.push(Check { name: tool.clone(), status: "ok", observed: "$value at $path", expected: pin.clone() })
+    }
+}
+
+priv fn node_pin(root: str) -> str needs { std.sys.Fs } {
+    for line in read("$root/mise.toml").lines() {
+        let parts = line.split("=")
+        if parts.len() == 2 && parts[0].trim() == "node" {
+            return parts[1].split("#")[0].trim().replace("\"", "").replace("'", "")
+        }
+    }
+    for file in [".node-version", ".nvmrc"] {
+        let pin = read("$root/$file").trim()
+        if pin != "" { return std.text.strip_prefix(pin, "v") ?? pin }
+    }
+    ""
+}
+
+priv fn packages(mut checks: Vec<Check>, root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    version(mut checks, "node", node_pin(root))
+    let project = std.json.decode<Project>(read("$root/package.json")) catch {
+        std.json.Bad { .. } => {
+            checks.push(Check {
+                name: "package.json",
+                status: "unknown",
+                observed: "unreadable manifest",
+                expected: "JSON",
+                action: "Check package.json",
+            })
+            return
+        },
+    }
+    let parts = project.packageManager.split("@")
+    let manager = if project.packageManager == "" { "" } else { parts[0].clone() }
+    let pin = if parts.len() == 2 { parts[1].split("+")[0].clone() } else { "" }
+    let lock = ""
+    for file in ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"] {
+        if !exists("$root/$file") { continue }
+        let tool = match file {
+            "pnpm-lock.yaml" => "pnpm",
+            "package-lock.json" => "npm",
+            "yarn.lock" => "yarn",
+            _ => "bun",
+        }
+        if manager == "" { manager = tool.clone() }
+        if manager != tool || lock != "" {
+            checks.push(Check {
+                name: "lockfile",
+                status: "warn",
+                observed: file.clone(),
+                expected: manager.clone(),
+                action: "Check the intended package manager before installing",
+            })
+        } else { lock = file.clone() }
+    }
+    if manager == "" { return }
+    if manager == "pnpm" || manager == "npm" || manager == "yarn" || manager == "bun" {
+        version(mut checks, manager, pin)
+    }
+    let modules = "$root/node_modules"
+    if !exists(modules) && !exists("$root/.pnp.cjs") {
+        checks.push(Check {
+            name: "dependencies",
+            status: "warn",
+            observed: "no installation found",
+            expected: manager.clone(),
+            action: "Check workspace setup and dependencies",
+        })
+    } else if lock != "" && exists(modules) {
+        let marker = if exists("$modules/.modules.yaml") { "$modules/.modules.yaml" } else { modules.clone() }
+        let .Some(installed) = modified(marker) else { return }
+        let .Some(changed) = modified("$root/$lock") else { return }
+        if changed > installed {
+            checks.push(Check {
+                name: "dependencies",
+                status: "warn",
+                observed: "$lock newer than installation",
+                expected: "current dependencies",
+                action: "Verify workspace links and the frozen install",
+            })
+        }
+    }
+}
+
+priv fn modified(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None, }
+    .Some(stat.modified.ns)
+}
+
+priv fn service_check(mut checks: Vec<Check>, root: str, service: Service) needs { std.sys.Process } {
+    let port = service.port
+    let name = "localhost:$port"
+    if port == 0 || port > 65535 || !service.path.starts_with("/") || service.path.contains("?") {
+        checks.push(Check {
+            name: name.clone(),
+            status: "unknown",
+            observed: "invalid service",
+            expected: "local port and path",
+            action: "Check .dev-doctor.json",
+        })
+        return
+    }
+    let listeners = run(["lsof", "-nP", "-iTCP:$port", "-sTCP:LISTEN", "-t"])
+    let pids = listeners.unwrap_or("")
+    if pids == "" || pids.contains("\n") {
+        checks.push(Check {
+            name: name.clone(),
+            status: "unknown",
+            observed: "no unique listener",
+            expected: "one PID",
+            action: "Check lsof and the service launcher",
+        })
+        return
+    }
+    let files = run(["lsof", "-a", "-p", pids.clone(), "-d", "cwd", "-Fn"]).unwrap_or("")
+    let cwd = ""
+    for line in files.lines() {
+        if line.starts_with("n/") { cwd = std.text.strip_prefix(line, "n") ?? "" }
+    }
+    if cwd == "" || (cwd != root && !cwd.starts_with("$root/")) {
+        checks.push(Check {
+            name: name.clone(),
+            status: "warn",
+            observed: "PID $pids cwd $cwd",
+            expected: root.clone(),
+            action: "Verify which worktree owns this listener",
+        })
+        return
+    }
+    let response = run(["curl", "-q", "--noproxy", "*", "--globoff", "--max-time", "3", "-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:$port${service.path}"]).unwrap_or("unavailable")
+    if response.starts_with("2") {
+        checks.push(Check { name: name.clone(), status: "ok", observed: "PID $pids HTTP $response" })
+    } else {
+        checks.push(Check {
+            name: name.clone(),
+            status: "warn",
+            observed: "PID $pids HTTP $response",
+            expected: "HTTP 2xx",
+            action: "Check the readiness endpoint and server logs",
+        })
+    }
+}
+
+priv fn environment(mut checks: Vec<Check>, root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if exists("$root/package.json") { packages(mut checks, root) }
+    let file = "$root/.dev-doctor.json"
+    if !exists(file) { return }
+    let config = std.json.decode<Config>(read(file)) catch {
+        std.json.Bad { .. } => {
+            checks.push(Check {
+                name: "config",
+                status: "unknown",
+                observed: "invalid .dev-doctor.json",
+                expected: "valid configuration",
+                action: "Check the doctor configuration",
+            })
+            return
+        },
+    }
+    for path in config.files {
+        if !exists("$root/$path") { checks.push(Check { name: "prerequisite", status: "warn", observed: "missing", expected: path.clone(), action: "Check project setup" }) }
+        else { checks.push(Check { name: "prerequisite", status: "ok", observed: path.clone() }) }
+    }
+    if config.docker {
+        if run(["docker", "info", "--format", "{{.ServerVersion}}"]).is_some() {
+            checks.push(Check { name: "docker", status: "ok", observed: "reachable" })
+        } else { checks.push(Check { name: "docker", status: "unknown", observed: "unavailable", expected: "running daemon", action: "Check docker context and daemon" }) }
+    }
+    for service in config.services { service_check(mut checks, root, service) }
+}

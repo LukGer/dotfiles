@@ -1,0 +1,6 @@
+Package {
+    name: "dev"
+    version: "0.1.0"
+    entry: "dev.main"
+    toolchain: "0.0.28"
+}

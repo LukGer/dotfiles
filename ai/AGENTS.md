@@ -120,6 +120,13 @@ failure. the commit is not too big:
 git config http.version HTTP/1.1
 ```
 
+# automatic diagnostics
+
+Use these skills without waiting for me to ask. Run the checks yourself.
+
+- Use `dev-doctor` when setting up a fresh worktree or when a local build, test or service failure suggests an environment problem.
+- Use `stack-doctor` before rebasing or syncing a GitHub stack and after pushing or submitting branches, including ordinary Git pushes.
+
 # gh stack
 
 i prefer `gh stack` for git work. the `gh` cli with the `github/gh-stack` extension should always be present on my machines - assume they are available.

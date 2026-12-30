@@ -1,0 +1,4 @@
+interface:
+  display_name: "Development Doctor"
+  short_description: "Diagnose checkout, runtime and service problems"
+  default_prompt: "Use $dev-doctor to diagnose why this checkout fails to start."

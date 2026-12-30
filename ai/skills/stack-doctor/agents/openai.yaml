@@ -1,0 +1,4 @@
+interface:
+  display_name: "Stack Doctor"
+  short_description: "Inspect rebase ranges and verify pushed branches"
+  default_prompt: "Use $stack-doctor to check the stack before rebasing."
