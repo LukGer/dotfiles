@@ -58,7 +58,7 @@ fn serve() -> Result<(), String> {
             }
         });
     }
-    Ok(())
+    Err("Sift's server could not take another connection, so it stopped.".into())
 }
 
 /// Writes how to reach the server, for its user only.

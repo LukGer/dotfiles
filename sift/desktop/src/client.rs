@@ -150,13 +150,15 @@ fn log_file() -> std::path::PathBuf {
     paths::cache().join("server.log")
 }
 
-/// Starts the server in its own process group, so that it outlives the window.
+/// Starts the server in its own process group, so that it outlives the window. macOS gives apps 256
+/// open files, which a PR with many pictures uses up, and the server stops when it has none left.
 fn start() -> Result<Child, String> {
     let failed = |e: std::io::Error| format!("Sift's server did not start: {e}");
     fs::create_dir_all(paths::cache()).map_err(failed)?;
     let log = File::create(log_file()).map_err(failed)?;
-    std::process::Command::new(std::env::current_exe().map_err(failed)?)
-        .arg("serve")
+    std::process::Command::new("/bin/sh")
+        .args(["-c", "ulimit -Sn 10240; exec \"$0\" serve"])
+        .arg(std::env::current_exe().map_err(failed)?)
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(failed)?)
         .stderr(log)
