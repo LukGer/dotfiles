@@ -651,7 +651,8 @@ fn approving_is_only_suggested_when_the_review_is_finished() {
         (&[Some(Decision::Skip)][..], 1, 1, false, Some(Approve)),
         (&[], 0, 0, false, Some(Approve)),
         (&[None], 0, 0, false, None),
-        (&[Some(Decision::Skip)], 2, 1, false, None),
+        (&[Some(Decision::Skip)], 2, 1, false, Some(Approve)),
+        (&[None], 2, 0, false, None),
         (&[Some(Decision::Keep), None], 0, 0, false, Some(Comment)),
         (&[], 0, 0, true, Some(Comment)),
     ] {
@@ -663,6 +664,22 @@ fn approving_is_only_suggested_when_the_review_is_finished() {
         assert_eq!(app.posting.as_ref().unwrap().submission, suggested, "{decisions:?} {looked} of {screens} {mine}");
         let ways: Vec<Submission> = keys::submissions(&app).into_iter().map(|(_, submission)| submission).collect();
         assert_eq!(ways, if mine { vec![Comment] } else { vec![Comment, Approve, RequestChanges] });
+    }
+}
+
+#[test]
+fn the_summary_posts_only_what_you_kept_whatever_is_left() {
+    for (decisions, picks) in [
+        (&[None, None][..], &[][..]),
+        (&[None, Some(Decision::Keep)], &[1]),
+        (&[Some(Decision::Skip), None], &[]),
+        (&[Some(Decision::Skip), Some(Decision::Keep)], &[1]),
+    ] {
+        let mut app = inbox_of(1);
+        reviewed(&mut app, decisions, 2);
+        app.read(decisions.len() + 1);
+        app.run(Action::Open, &mut Tx::default());
+        assert_eq!((app.posting.is_some(), app.pr.as_ref().unwrap().picks().as_slice()), (true, picks), "{decisions:?}");
     }
 }
 

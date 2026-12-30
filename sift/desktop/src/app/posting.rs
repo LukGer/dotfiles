@@ -50,7 +50,6 @@ impl App {
             Screens::Capturing => Some("The screens are still being captured.".to_owned()),
             Screens::Asking => Some("The visual review waits for your answer.".to_owned()),
             Screens::Captured { outdated: true, .. } => Some("The screens show an earlier commit.".to_owned()),
-            Screens::Captured { left, .. } if left > 0 => Some(format!("{} not looked at yet.", words::counted(left, "screen"))),
             Screens::NotNeeded | Screens::Captured { .. } => None,
         };
         findings.into_iter().chain(screens).collect()

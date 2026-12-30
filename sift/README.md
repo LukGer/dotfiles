@@ -54,7 +54,8 @@ PR changes the UI (`.tsx`, `.css` and the like) and its repository has a `visual
 skill, starting a review also captures its screens, unless the PR has current ones. The
 review menu (`r`) can leave them out. The review is then one walk through the findings,
 the screens and the summary, and every step says what is left. `p` suggests approving
-only once all of it is done.
+only once every finding is decided. Nothing you leave holds up posting: only the findings
+you kept are posted, and a note counts the undecided ones.
 
 - **Inbox**: sections `Reviews ready`, `Reviews running`, `Review requests`,
   `Conversations`, `Reviews on your PRs`, `Approved`, `Your PRs` and `Hidden`, with unread rows

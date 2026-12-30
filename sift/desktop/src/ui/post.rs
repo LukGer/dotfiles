@@ -11,7 +11,7 @@ pub fn view(app: &App, open: &OpenPr, dialog: &PostDialog, k: &Kit, layer: &mut 
     let picks = open.picks().len();
     let comments = counted(picks, "comment");
     let (what, action) = match (dialog.submission, picks) {
-        (None, _) => ("Your review is not finished, so choose what to submit.".to_owned(), "Submit".to_owned()),
+        (None, _) => ("Choose what to submit.".to_owned(), "Submit".to_owned()),
         (Some(Submission::Approve), 0) => ("Approves the pull request without inline comments.".to_owned(), "Approve".to_owned()),
         (Some(Submission::RequestChanges), 0) => ("Asks for changes with your message, which GitHub needs here.".to_owned(), "Request changes".to_owned()),
         (Some(Submission::RequestChanges), _) => (format!("Posts {comments} and asks for changes. GitHub needs a message with it."), format!("Request changes · {picks}")),

@@ -221,19 +221,10 @@ fn pill_toolbar(app: &App, open: &OpenPr, k: &Kit) -> El {
     }
 
     let kept = open.picks().len();
-    let more = open.has_more();
     let docked = |bar: El| row().key("pill-dock").pin(Some(0.0), None, Some(0.0), Some(20.0)).justify_center().child(k.elevate(bar, &k.elevation.floating));
     if !open.can_post() { return docked(bar); }
-    let resume = more && open.is_summary();
-    let action = if resume { Action::Open } else { Action::Post };
-    let post_label = if resume {
-        "Continue review".into()
-    } else if kept == 0 && more {
-        "Submit early…".into()
-    } else {
-        post_label(app, open).into_owned()
-    };
-    let primary = kept > 0 || !more || open.is_summary();
+    let post_label = post_label(app, open).into_owned();
+    let primary = kept > 0 || open.is_summary();
     let post_btn = row()
         .key("pill-post")
         .role("button")
@@ -248,10 +239,10 @@ fn pill_toolbar(app: &App, open: &OpenPr, k: &Kit) -> El {
         .frame_motion(spring)
         .press_scale(0.97)
         .child(text(post_label).font(k.ty.ui_medium).color(if primary { k.c.text_contrast } else { k.c.text_muted }))
-        .children(key_of(app, action).map(|key| key_cap_in(key, primary, PILL, k)))
+        .children(key_of(app, Action::Post).map(|key| key_cap_in(key, primary, PILL, k)))
         .on_press(move |app: &mut App, tx: &mut Tx| {
             tx.instant();
-            app.run(action, tx);
+            app.run(Action::Post, tx);
         });
     let post_btn = if primary { post_btn.fill(k.c.bg_contrast) } else { post_btn.hover_fill(k.c.hover) };
 

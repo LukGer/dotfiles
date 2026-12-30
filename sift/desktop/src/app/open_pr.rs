@@ -361,10 +361,6 @@ impl OpenPr {
         self.shots().iter().filter(|shot| shot.needs_a_look(&self.looked)).count()
     }
 
-    pub fn has_more(&self) -> bool {
-        self.next_undecided().is_some() || self.next_shot().is_some()
-    }
-
     /// Whether the finding can still be kept or skipped. After submitting, only new flags can.
     pub fn can_decide(&self, index: usize) -> bool {
         self.findings().findings.get(index).is_some_and(|finding| finding.decision != Some(Decision::Posted) && (self.submitted().is_none() || finding.flag.is_some()))

@@ -596,9 +596,6 @@ impl App {
             return;
         }
         if self.pr.as_ref().is_some_and(OpenPr::is_summary) {
-            if self.pr.as_ref().is_some_and(OpenPr::has_more) {
-                return self.go_on();
-            }
             return self.ask_to_post();
         }
         let Some(key) = self.chosen() else { return };

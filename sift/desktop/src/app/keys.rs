@@ -437,9 +437,7 @@ fn summary_keys(app: &App, open: &OpenPr) -> Vec<Binding> {
     bindings.push(sheet(FIRST, "First finding", Action::First));
     bindings.extend(reading(open));
     bindings.push(bind(if open.can_undo() { Place::Footer } else { Place::Sheet }, &["u"], "Undo", Action::Undo));
-    if open.has_more() {
-        bindings.push(sheet(&["enter"], "Continue review", Action::Open));
-    } else if open.can_post() {
+    if open.can_post() {
         bindings.push(sheet(&["enter"], post_label(app, open), Action::Open));
     }
     bindings.extend(capturing(app, open));

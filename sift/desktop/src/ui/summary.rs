@@ -4,7 +4,7 @@ use rune_kit::Kit;
 
 use super::finding::severity_badge;
 use super::standing::{context, screens_line};
-use super::{act_here, heading, icons, label, markdown, pressable, rule, title_style};
+use super::{act_here, heading, icons, markdown, pressable, rule, title_style};
 use crate::app::{App, OpenPr};
 use crate::app::choices::Choice;
 use crate::app::keys::Action;
@@ -25,7 +25,7 @@ pub fn view(app: &App, open: &OpenPr, k: &Kit) -> El {
         }
     }
 
-    let state = if let Some(status) = open.submitted() { status } else if open.has_more() { "Review summary" } else if !approved.is_empty() { "Ready to post" } else if open.review.is_some() && open.order.is_empty() { "No findings" } else { "Review summary" };
+    let state = if let Some(status) = open.submitted() { status } else if !approved.is_empty() { "Ready to post" } else if open.review.is_some() && open.order.is_empty() { "No findings" } else { "Review summary" };
     let subtitle = format!("{} kept · {} skipped{}", approved.len(), skipped.len(), if undecided.is_empty() { String::new() } else { format!(" · {} left", undecided.len()) });
     let mut page = col()
         .key("review-summary")
@@ -63,18 +63,9 @@ fn screens_summary(app: &App, open: &OpenPr, k: &Kit) -> Option<El> {
     let line = screens_line(app, open, k)?;
     let capture = act_here(app, Action::VisualReview, &Choice::Capture.label(app), k).filter(|_| app.screens(open).are_needed());
     let answer = act_here(app, Action::Answer, "Answer", k);
-    let left = open.shots().iter().enumerate().filter(|(_, shot)| shot.needs_a_look(&open.looked)).map(|(i, shot)| {
-        pressable(k)
-            .key(format!("summary-shot-{i}"))
-            .role("button")
-            .label(shot.name())
-            .w_full()
-            .child(text(shot.name()).font(k.ty.ui).color(k.c.text_base).truncate().grow(1.0).min_w(0.0))
-            .child(label(shot.verdict.label(), k))
-            .on_press(move |app: &mut App| app.show_shot(i))
-    });
-    let actions = row().ml(-8.0).children(capture).children(answer);
-    Some(col().key("summary-screens").w_full().padding(16.0).gap(8.0).radius(k.radius.md).border(1.0, k.c.border_muted).child(line).child(col().ml(-8.0).mr(-8.0).children(left)).child(actions))
+    let actions: Vec<El> = capture.into_iter().chain(answer).collect();
+    let actions = (!actions.is_empty()).then(|| row().ml(-8.0).children(actions));
+    Some(col().key("summary-screens").w_full().padding(16.0).gap(8.0).radius(k.radius.md).border(1.0, k.c.border_muted).child(line).children(actions))
 }
 
 fn summary_group(title: &'static str, rows: &[(usize, usize)], open: &OpenPr, k: &Kit) -> El {
