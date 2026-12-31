@@ -13,16 +13,4 @@ for source in "$dir"/*.blood "$dir"/*.m "$dir"/package.lock; do
     break
   fi
 done
-if [ "${1:-}" = proof ] && [ "${2:-}" = review ]; then
-  shift 2
-  exec node "$dir/fixture/review.mjs" "$@"
-fi
-if [ "${1:-}" = proof ] && [ "${2:-}" = fixture ]; then
-  shift 2
-  if [ "${1:-}" = build ]; then
-    shift
-    exec node "$dir/fixture/build.mjs" "$@"
-  fi
-  exec node "$dir/fixture/run.mjs" "$@"
-fi
 exec "$dir/dev" "$@"

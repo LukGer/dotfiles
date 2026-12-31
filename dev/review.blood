@@ -1,0 +1,48 @@
+namespace dev
+
+priv fn adapter(file: str, prefix: Vec<str>, args: Vec<str>, offset: u64) -> std.sys.Command needs { std.sys.Process } fails { std.sys.IoError } {
+    let dir = std.path.parent(std.sys.Process.self_path()?) ?? "."
+    let command = std.sys.argv_command(["node", "$dir/fixture/$file.mjs"])
+    for value in prefix { std.sys.arg(mut command, value) }
+    for i in offset..args.len() { std.sys.arg(mut command, args[i]) }
+    command.stdout = .Inherit
+    command.stderr = .Inherit
+    command
+}
+
+priv fn run_adapter(command: std.sys.Command) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    let result = std.sys.Process.run_status(command)?
+    if result.status is .Code(code) { return code }
+    1
+}
+
+priv fn proof_review(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let start = std.sys.Clock.wall().ns / 1000000
+    let plan = adapter("review", ["plan", "$start"], args, 2)?
+    plan.stdout = .Capture
+    let response = std.sys.Process.run_status(plan)?
+    if response.status != (std.sys.Exit.Code { code: 0 }) { return 1 }
+    let stages = std.json.decode<Vec<str>>(response.stdout) catch {
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("proof: invalid review plan from adapter")
+            return 1
+        },
+    }
+    let commands: Vec<std.sys.Command> = []
+    for stage in stages { commands.push(adapter("review", [stage.clone(), "$start"], args, 2)?) }
+    let results = std.tasks.par_map(commands) { cmd => run_adapter(cmd) ?? 1 }
+    for result in results { if result != 0 { return result } }
+    if args.contains("--prepare") {
+        let elapsed = std.sys.Clock.wall().ns / 1000000 - start
+        std.sys.Stdio.write_out("Prepared in ${elapsed}ms\n")?
+        return 0
+    }
+    run_adapter(adapter("review", ["compose", "$start", std.json.encode(stages)], args, 2)?)?
+}
+
+priv fn fixture_cli(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    if args[1] == "pool" { return pool(args) }
+    if args[1] == "review" { return proof_review(args)? }
+    if (args.get(2) ?? "") == "build" { return run_adapter(adapter("build", [], args, 3)?)? }
+    run_adapter(adapter("run", [], args, 2)?)?
+}

@@ -16,12 +16,14 @@ test("fixture captures isolate visits, override responses and reject unhandled r
       const response=await fetch("http://127.0.0.1:"+process.env.PORT+"/api/data");
       const label=await response.text();
       res.setHeader("Content-Type","text/html");
-      res.end('<body><button>Retry</button><main style="width:80px;height:40px"></main><script>'+
+      res.end('<!doctype html><style>button:hover{color:red}</style><body><button>Retry</button><main style="position:absolute;top:50px;width:80px;height:40px"></main><aside style="position:absolute;top:100px;width:80px;height:40px;overflow:auto"><div style="height:2000px"></div></aside><footer style="position:absolute;top:2000px;width:80px;height:40px">End</footer><script>'+
         'const target=document.querySelector("main");'+
         'if(!sessionStorage.used && !localStorage.used && !document.cookie)target.textContent='+JSON.stringify(label)+';'+
         'sessionStorage.used=localStorage.used="1";document.cookie="used=1";'+
         'history.replaceState(null,"","/");'+
-        'document.querySelector("button").onclick=async()=>target.textContent=await (await fetch("/api/data")).text();'+
+        'document.querySelector("button").onclick=async()=>{target.textContent="Loading";target.textContent=await (await fetch("/api/data")).text()};'+
+        'document.querySelector("aside").onscroll=e=>{if(e.target.scrollTop===120)e.target.dataset.scrolled="yes"};'+
+        'window.onscroll=()=>{if(scrollY>500)document.querySelector("footer").textContent="Scrolled"};'+
         '</script>');
     }
   `,
@@ -48,10 +50,108 @@ test("fixture captures isolate visits, override responses and reject unhandled r
       steps: [{ waitFor: { text: "failed" } }, { click: { role: "button", name: "Retry" } }],
     },
     { ...shot, state: "unknown", path: "/api/unknown?private=yes" },
-    { ...shot, state: "script", steps: [{ evaluate: "1" }] },
+    {
+      ...shot,
+      state: "rejection",
+      steps: [{ evaluate: "Promise.reject(new Error('script failed'))" }],
+    },
+    { ...shot, state: "covered", rejectIfVisible: [{ role: "button", name: "Retry" }] },
+    {
+      ...shot,
+      state: "container",
+      steps: [{ scrollTo: { selector: "aside", top: 120 } }],
+      clip: { selector: "aside", pad: 0 },
+      waitFor: { selector: "aside[data-scrolled=yes]" },
+    },
+    {
+      ...shot,
+      state: "hover",
+      steps: [{ hover: { selector: "button:has-text('Retry')" } }],
+      waitFor: { selector: "button:hover + main", timeout: 600 },
+    },
+    {
+      ...shot,
+      state: "scroll",
+      clip: { selector: "footer", pad: 0 },
+      steps: [{ scrollTo: "footer" }],
+      waitFor: { text: "Scrolled" },
+    },
+    {
+      ...shot,
+      state: "loading",
+      steps: [
+        { clickIfVisible: { text: "Absent", timeout: 30 } },
+        { clickIfVisible: { role: "button", name: "Retry" } },
+      ],
+      stubs: [{ ...stub, delayMs: 800 }],
+      waitFor: { text: "Loading", timeout: 500 },
+    },
+    {
+      ...shot,
+      state: "script",
+      steps: [
+        {
+          evaluate:
+            "window.testValue = ':visible >>'; document.querySelector('button').onkeydown = event => {event.preventDefault();document.querySelector('main').textContent = window.testValue + event.key}",
+        },
+        {
+          evaluate:
+            "new Promise(resolve => setTimeout(() => {window.testValue += ' ready ';resolve()}, 60))",
+        },
+        { focus: { role: "button", name: "Retry" } },
+        { press: "Enter" },
+      ],
+      waitFor: { text: ":visible >> ready Enter", timeout: 500 },
+    },
+    {
+      ...shot,
+      state: "reload",
+      path: "/",
+      steps: [
+        { evaluate: "localStorage.currency='EUR'; window.oldPage=true" },
+        { goto: "/" },
+        {
+          evaluate:
+            "if(!window.oldPage) document.querySelector('main').textContent=localStorage.currency",
+        },
+      ],
+      waitFor: { text: "EUR", timeout: 500 },
+    },
+    {
+      ...shot,
+      state: "auto-step",
+      steps: [
+        {
+          evaluate: `const main = document.querySelector('main');
+            setTimeout(() => main.textContent = 'Changing', 60);
+            setTimeout(() => main.textContent = 'Ready', 120)`,
+        },
+        { wait: "auto" },
+        {
+          evaluate:
+            "if(document.querySelector('main').textContent!=='Ready') throw Error('too early')",
+        },
+      ],
+      waitFor: { text: "Ready" },
+    },
+    ...Object.entries({
+      fetch: "void fetch('/api/slow').then(done)",
+      xhr: "const xhr=new XMLHttpRequest();xhr.open('GET','/api/slow');xhr.onload=done;xhr.send()",
+    }).map(([api, request]) => ({
+      ...shot,
+      state: "auto-" + api,
+      steps: [{ evaluate: "const done=()=>document.querySelector('button').remove();" + request }],
+      stubs: [{ url: "**/api/slow", body: "ok", delayMs: 250 }],
+      settleMs: "auto",
+      rejectIfVisible: [{ role: "button", name: "Retry" }],
+    })),
+    { ...shot, state: "unexpected-navigation", steps: [{ goto: "https://example.test/" }] },
   ];
   writeFileSync(join(dir, "plan.json"), JSON.stringify({ shots }));
-  writeFileSync(join(dir, "fixtures.json"), JSON.stringify({ prefixes: ["/api"], stubs: [stub] }));
+  writeFileSync(
+    join(dir, "fixtures.json"),
+    JSON.stringify({ prefixes: ["/api"], localStorage: { currency: "USD" }, stubs: [stub] }),
+  );
   const result = spawnSync(
     fileURLToPath(new URL("../../bin/dev", import.meta.url)),
     [
@@ -73,13 +173,16 @@ test("fixture captures isolate visits, override responses and reject unhandled r
   );
   assert.equal(result.status, 1, result.stderr);
   const { shots: entries } = JSON.parse(readFileSync(join(dir, "result/manifest.json")));
+  assert.equal(entries.length, shots.length);
   assert.deepEqual(
-    entries.map((s) => s.ok),
-    [true, true, true, false, false],
+    entries.filter((s) => !s.ok).map((s) => s.state),
+    ["unknown", "rejection", "covered", "unexpected-navigation"],
     result.stderr,
   );
   assert.deepEqual(entries[3].misses, ["GET /api/unknown"]);
-  assert.match(entries[4].error, /Unsupported step evaluate/);
+  assert.match(entries.at(-1).error, /same-page/);
+  assert.match(result.stderr, /script failed/);
+  assert.match(result.stderr, /Unexpected overlay/);
   for (const entry of entries.filter((s) => s.ok)) {
     const png = readFileSync(entry.file);
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [160, 80]);
@@ -183,4 +286,61 @@ test("documents render both revisions, expand tall emails and rasterize a single
     );
     assert(!existsSync(join(out, "documents.json")));
   }
+});
+
+test("parallel captures share one app and isolate server-side and browser requests", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "proof-pool-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(
+    join(dir, "app.mjs"),
+    `
+    import { appendFileSync } from 'node:fs';
+    appendFileSync('starts', 'x');
+    export async function listener(req, res) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const first = await fetch('http://127.0.0.1:' + process.env.PORT + '/api/value');
+      res.setHeader('content-type', 'text/html');
+      res.end('<main>'+await first.text()+'</main><script>fetch("/api/value").then(r=>r.text()).then(v=>document.querySelector("main").append(v))</script>');
+    }
+  `,
+  );
+  const shots = ["red", "green", "blue", "yellow"].map((state) => ({
+    screen: "colors",
+    state,
+    path: "/",
+    waitFor: { text: state + "!", exact: true, timeout: 800 },
+    stubs: [
+      { url: "**/api/value", body: "!" },
+      { url: "**/api/value", body: state, times: 1, delayMs: 60 },
+    ],
+  }));
+  writeFileSync(join(dir, "plan.json"), JSON.stringify({ shots }));
+  writeFileSync(join(dir, "fixtures.json"), JSON.stringify({ prefixes: ["/api"] }));
+  const result = spawnSync(
+    fileURLToPath(new URL("../../bin/dev", import.meta.url)),
+    [
+      "proof",
+      "fixture",
+      "plan.json",
+      "--fixtures",
+      "fixtures.json",
+      "--output",
+      "out",
+      "--listener",
+      "app.mjs",
+      "--jobs",
+      "2",
+      "--port",
+      String(41000 + (process.pid % 10000)),
+    ],
+    { cwd: dir, encoding: "utf8", timeout: 30000 },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const manifest = JSON.parse(readFileSync(join(dir, "out/manifest.json")));
+  assert.equal(manifest.workers, 2);
+  assert.deepEqual(
+    manifest.shots.map((s) => s.state),
+    shots.map((s) => s.state),
+  );
+  assert.equal(readFileSync(join(dir, "starts"), "utf8"), "x");
 });

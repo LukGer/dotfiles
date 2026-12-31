@@ -189,15 +189,54 @@ A small fixture file might look like this.
   needs a new output directory. It writes raw PNGs and a manifest with
   timings, matched paths, misses and failures. Any failed shot exits nonzero.
 - Built apps use up to five workers automatically. Override with `--jobs 1`
-  through `--jobs 8`. Each uses its own loopback port starting at `--port`
-  (default 18755) and a persistent WebKit view. Between shots it unloads the
-  page and clears website data except resource caches. Vite uses one worker.
+  through `--jobs 8`. For `proof review` this overrides the worker count
+  **per revision**. Both revisions can run at once. Each worker has a
+  persistent WebKit view and its own loopback port. The head starts at
+  `--port` (default 18755) and the base starts eight ports higher. Between
+  shots the worker unloads the page and clears website data except resource
+  caches. Vite uses one worker.
+- Set `"settleMs":"auto"` on the plan or individual shot to wait for a quiet
+  page after the target appears. Use `{"wait":"auto"}` between actions.
+  WebKit waits for fetch response headers and XHR completion, then 90 ms
+  without DOM changes or scrolling. After two seconds it continues to the
+  usual visibility, image, font and animation checks even if activity persists.
+  Always use a specific visible target for delayed tooltips or streamed content.
+  Use `"settleMs":0` for intentionally pending states. Numeric waits keep
+  their original duration.
 - Each shot needs a visible `waitFor`. Supported steps are wait, waitFor,
-  click, fill and scrollTo. Locators cover CSS, text, common roles, labels,
+  click, clickIfVisible, focus, fill, hover and scrollTo. Hover moves a native
+  pointer inside the offscreen view and verifies CSS `:hover`. Wait for the
+  resulting tooltip or menu explicitly. Use `{"scrollTo":{"selector":"footer"}}`
+  to reveal an element or `{"scrollTo":{"selector":"main .scroll-fade","top":0}}`
+  to scroll a container to a pixel offset. For a loading shot, delay its
+  response with `delayMs`, set `waitUntilGone: false` on that shot and wait
+  for the spinner or skeleton. Locators cover CSS, text, common roles, labels,
   placeholders and test IDs. DOM actions and accessible names are approximate.
   Mobile means viewport size. Clips stay inside the viewport. The default
-  snapshot scale is 2. Use the existing runner for arbitrary evaluate steps,
-  keyboard or hover interactions, full-page shots and Playwright selectors.
+  snapshot scale is 2. Use the existing runner for full-page shots,
+  complex Playwright selectors and keyboard input beyond Enter. A trailing
+  `:has-text("label")` on a CSS selector is supported.
+
+- Treat plans as executable code. Only use trusted scripts. An `evaluate` step
+  runs a JavaScript string in the fixture page and awaits its result before
+  continuing. A thrown error or rejected promise fails the shot. Use an
+  async IIFE for multi-statement async scripts. The page's content security
+  policy applies. The 20-second native deadline covers the entire shot.
+  `{"press":"Enter"}` sends DOM key events to the focused control.
+  `goto` accepts the shot's own path to reload after changing browser state.
+
+For example, prepare the currency before checking a localized chart.
+
+```json
+{
+  "path": "/reports",
+  "steps": [
+    {"evaluate": "localStorage.setItem('currency', 'EUR')"},
+    {"goto": "/reports"}
+  ],
+  "waitFor": {"text": "€"}
+}
+```
 
 Run `node --test dev/fixture/fixture.test.mjs` from the dotfiles checkout
 to smoke-test the CLI with a disposable app on macOS.
@@ -218,8 +257,19 @@ dev proof review "$PLAN" --fixtures "$PACK" \
   --scripts "$SKILL_DIR/scripts" --output "$STAGE/pr-$NUMBER-visual"
 ```
 
-The runner exports each needed revision with Git, builds both sides in
-parallel, and starts captures as each side becomes ready. It reuses builds
+Blood starts both revisions and any document renders in parallel. Each
+revision gets one Node runtime for the app, its fixture routes and generated
+TypeScript responses. Blood assigns each new capture to the next available
+WebKit process. The manifest keeps plan order regardless of completion order.
+
+A built app can render HTML on the server before WebKit hydrates it. The
+local listener handles that work without starting a backend or database.
+Each renderer has a separate loopback port. During server rendering,
+`process.env.PORT` follows the current request so calls from the app and
+browser use the same shot's stubs. Keep request data out of module globals
+and read the port at request time. App modules are shared within a revision.
+
+The runner exports each needed revision with Git and reuses builds
 under `~/.cache/sift/proof-builds`. Use a fresh `--cache` directory after
 changing build environment variables or linked dependencies. The cache
 contains source code and built assets. Build and server code run locally
@@ -264,3 +314,45 @@ grows to fit content up to 8192 CSS pixels. PDFs use a single US Letter
 page and fail on vertical overflow. The runner saves each PDF beside its
 2× PNG in `raw/` and includes the PDF path in the manifest. Verify delivery
 and downloads separately when required. Document-only plans skip app builds.
+
+## Synthetic visual scenarios
+
+For a read-only endpoint, map an exact GET pathname to an exported TypeScript
+response type in the plan or fixture file. A plan mapping takes priority.
+Each worker reads the frontend's installed TypeScript compiler and generates
+data on the first unmatched request using that revision's source. For example,
+
+```json
+{"samples":{"/api/orders":"src/types.ts#OrdersResponse"}}
+```
+
+This supports simple records, arrays, primitive fields and literal unions.
+Optional fields are omitted. An array gets one item. Values are deterministic
+examples and may require domain-specific overrides. Use explicit stubs for
+identity, permissions, IDs that must match, failures and query-dependent results.
+Query strings are ignored for sample lookup. Explicit stubs win. Unsupported
+schemas and unknown paths remain misses. Each manifest entry lists the generated
+paths under `generated`.
+
+Add `variants` to a shot to stress a particular layout. For example,
+
+```json
+{
+  "stubs": [{"url":"**/api/orders","json":{"rows":[{"name":"Sam","total":45}]}}],
+  "variants": [
+    {"state":"long-name","changes":{"0.json.rows.*.name":"long"}},
+    {"state":"large-total","changes":{"0.json.rows.0.total":"large"}},
+    {"state":"empty","changes":{"0.json.rows":"empty"},"waitFor":{"text":"No orders"}}
+  ]
+}
+```
+
+Each variant starts with the original shot, inherits its sides and viewports,
+and gets a separate checklist row per viewport. Only the named fields in the
+shot's own JSON stubs change. String modes are `long` and `unbroken`, numeric
+modes are `large` and `zero`, and `empty` clears an array. A stale path fails
+the plan. Override `waitFor` or `clip` when needed. Use `rejectIfVisible` on
+the pack or shot for an array of unexpected overlay locators.
+
+Run `PROOF_TYPESCRIPT_ROOT=/path/to/frontend node --test dev/fixture/*.test.mjs`
+with a frontend containing an installed TypeScript package to include type generation.

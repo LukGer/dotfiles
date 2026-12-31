@@ -1,6 +1,73 @@
+export function installReadiness() {
+  let pending = 0;
+  let wake;
+  const changed = () => wake?.();
+  function completed() {
+    pending--;
+    changed();
+  }
+  const fetch = window.fetch;
+  window.fetch = async function (...args) {
+    pending++;
+    try {
+      return await fetch.apply(this, args);
+    } finally {
+      completed();
+    }
+  };
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...args) {
+    const done = () => {
+      this.removeEventListener("loadend", done);
+      completed();
+    };
+    this.addEventListener("loadend", done);
+    pending++;
+    try {
+      return send.apply(this, args);
+    } catch (error) {
+      done();
+      throw error;
+    }
+  };
+  window.__proofIdle = () =>
+    new Promise((resolve) => {
+      let timer;
+      const observer = new MutationObserver(changed);
+      observer.observe(document, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+      document.addEventListener("scroll", changed, true);
+      function finish() {
+        clearTimeout(timer);
+        clearTimeout(limit);
+        observer.disconnect();
+        document.removeEventListener("scroll", changed, true);
+        wake = undefined;
+        resolve();
+      }
+      const limit = setTimeout(finish, 2000);
+      wake = () => {
+        clearTimeout(timer);
+        if (!pending)
+          timer = setTimeout(() => {
+            if (!pending) finish();
+          }, 90);
+      };
+      changed();
+    });
+}
+
 // Serialized into the WebKit page. Plan values are data, including selectors and text.
-export async function prepare({ steps, waitFor, clip, settleMs, waitUntilGone, images }) {
+export async function prepare(
+  { steps, waitFor, clip, settleMs, waitUntilGone, rejectIfVisible, images },
+  start = 0,
+) {
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const settle = (ms) => (ms === "auto" ? window.__proofIdle() : pause(ms));
   const roles = {
     heading: "h1,h2,h3,h4,h5,h6",
     button: "button,input[type=submit]",
@@ -43,24 +110,73 @@ export async function prepare({ steps, waitFor, clip, settleMs, waitUntilGone, i
       ? candidates.find((el) => !candidates.some((other) => other !== el && el.contains(other)))
       : candidates[0];
   }
-  async function find(spec) {
-    const until = performance.now() + 4000;
+  async function find(spec, optional = false) {
+    const until = performance.now() + (spec.timeout ?? (optional ? 250 : 4000));
     do {
       const el = locate(spec);
       if (el) return el;
       await pause(20);
     } while (performance.now() < until);
+    if (optional) return null;
     throw Error("Missing " + JSON.stringify(spec));
   }
-  for (const step of steps) {
-    const [[action, value]] = Object.entries(step);
-    if (action === "wait") {
-      await pause(value);
+  for (let i = start; i < steps.length; i++) {
+    const [[action, value]] = Object.entries(steps[i]);
+    if (action === "goto") return () => ({ reloadAt: i + 1 });
+    if (action === "evaluate") {
+      await window.eval(value);
       continue;
     }
-    const el = await find(value);
-    if (action === "click") el.click();
-    if (action === "scrollTo") el.scrollIntoView({ block: "center" });
+    if (action === "press") {
+      const target = document.activeElement;
+      const key = { key: value, code: value, bubbles: true, cancelable: true };
+      if (target.dispatchEvent(new KeyboardEvent("keydown", key))) {
+        if (target instanceof HTMLButtonElement) target.click();
+        else if (target instanceof HTMLInputElement) target.form?.requestSubmit();
+      }
+      target.dispatchEvent(new KeyboardEvent("keyup", key));
+      continue;
+    }
+    if (action === "wait") {
+      await settle(value);
+      continue;
+    }
+    const el = await find(value, action === "clickIfVisible");
+    if (!el) continue;
+
+    if (action === "focus" || action === "fill") el.focus();
+    if (action === "hover") {
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      const rect = el.getBoundingClientRect();
+      const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+      const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+      if (!el.contains(document.elementFromPoint(x, y))) throw Error("Hover target obscured");
+      await window.webkit.messageHandlers.proofPointer.postMessage([x, y]);
+      const until = performance.now() + 500;
+      while (!el.matches(":hover")) {
+        if (performance.now() > until) throw Error("Pointer missed " + JSON.stringify(value));
+        await pause(16);
+      }
+    }
+    if (action === "click" || action === "clickIfVisible") el.click();
+    if (action === "scrollTo") {
+      const { top, left } = value;
+      if (top === undefined && left === undefined) {
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+      } else {
+        for (const [offset, range] of [
+          [top, el.scrollHeight - el.clientHeight],
+          [left, el.scrollWidth - el.clientWidth],
+        ]) {
+          if (
+            offset !== undefined &&
+            (!Number.isFinite(offset) || range <= 0 || offset < 0 || offset > range)
+          )
+            throw Error("Invalid scroll offset for " + JSON.stringify(value));
+        }
+        el.scrollTo({ top, left, behavior: "instant" });
+      }
+    }
     if (action === "fill") {
       const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
       setter.call(el, value.value);
@@ -68,7 +184,7 @@ export async function prepare({ steps, waitFor, clip, settleMs, waitUntilGone, i
     }
   }
   await find(waitFor);
-  if (settleMs || steps.length) await pause(settleMs ?? 32);
+  if (settleMs || steps.length) await settle(settleMs ?? 32);
   const deadline = performance.now() + 4000;
   while (waitUntilGone && locate(waitUntilGone)) {
     if (performance.now() > deadline) throw Error("Loading indicator is still visible");
@@ -92,6 +208,9 @@ export async function prepare({ steps, waitFor, clip, settleMs, waitUntilGone, i
   );
   return async () => {
     if (!locate(waitFor)) throw Error("Expected state disappeared");
+    for (const spec of rejectIfVisible ?? []) {
+      if (locate(spec)) throw Error("Unexpected overlay " + JSON.stringify(spec));
+    }
     for (const animation of document.getAnimations()) {
       const timing = animation.effect?.getComputedTiming();
       if (timing?.iterations === Infinity && animation.playState === "running") {
@@ -105,7 +224,7 @@ export async function prepare({ steps, waitFor, clip, settleMs, waitUntilGone, i
     const bounds = first.getBoundingClientRect();
     if (bounds.bottom <= 0 || bounds.top >= innerHeight)
       first.scrollIntoView({ block: "center", behavior: "instant" });
-    const elements = [first, ...(await Promise.all((clip.also ?? []).map(find)))];
+    const elements = [first, ...(await Promise.all((clip.also ?? []).map((spec) => find(spec))))];
     const boxes = elements.map((el) => el.getBoundingClientRect());
     const pad = clip.pad ?? 16;
     const x = Math.max(0, Math.min(...boxes.map((b) => b.left)) - pad);

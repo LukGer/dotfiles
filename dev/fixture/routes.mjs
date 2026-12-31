@@ -3,7 +3,7 @@ function pattern(glob) {
   return new RegExp("^" + escaped.replace(/\*\*|\*/g, (s) => (s === "*" ? "[^/]*" : ".*")) + "$");
 }
 
-export function routes(stubs) {
+export function routes(stubs, sample) {
   const rules = stubs
     .map((stub) => ({
       ...stub,
@@ -13,6 +13,7 @@ export function routes(stubs) {
     .reverse();
   const misses = new Set();
   const hits = new Set();
+  const generated = new Set();
   const pending = new Set();
   function respond(req, res) {
     const key = req.method + " " + req.url.split("?")[0];
@@ -23,6 +24,17 @@ export function routes(stubs) {
         (!r.method || r.method.toUpperCase() === req.method) &&
         r.matches.test(url),
     );
+    if (!rule && sample && req.method === "GET") {
+      const body = sample(req.url.split("?")[0]);
+      if (body !== undefined) {
+        hits.add(key);
+        generated.add(key);
+        res
+          .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+          .end(body);
+        return;
+      }
+    }
     if (!rule) {
       misses.add(key);
       res.writeHead(501, { "content-type": "application/json" }).end("{}");
@@ -47,6 +59,7 @@ export function routes(stubs) {
   }
   return {
     respond,
+    generated,
     misses,
     hits,
     close() {

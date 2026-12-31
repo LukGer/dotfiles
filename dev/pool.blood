@@ -1,0 +1,61 @@
+namespace dev
+
+// One request at a time crosses the adapter pipe. The renderers run outside the lock.
+priv fn exchange(message: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$message\n")?
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Stdio.read_in(mut buffer)? == 0 { return "" }
+        let end = buffer.len() - 1
+        if buffer.view_of()[end] == 10 {
+            return std.text.from_utf8_lossy(buffer.view_of()[0..end])
+        }
+    }
+}
+
+priv fn renderer(slot: u64, total: u64, queue: view std.sync.Mutex<u64>) -> bool needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command([std.sys.Process.self_path()?, "proof", "serve"])
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Inherit
+    let child = std.sys.spawn_io(cmd, options)?
+    defer { child.abort() }
+    loop {
+        let index = queue.with { mut next =>
+            let current = next
+            next += 1
+            current
+        }
+        if index >= total { return true }
+        let reply = "null"
+        loop {
+            let request = queue.with { mut _next =>
+                exchange("[$slot,$index,$reply]") ?? ""
+            }
+            if request == "" { return false }
+            if request == "done" { break }
+            child.write_all("$request\n")?
+            let buffer = std.bytes.Bytes.new()
+            loop {
+                if child.read_stdout_within(mut buffer, 30000000000)? == 0 { return false }
+                let end = buffer.len() - 1
+                if buffer.view_of()[end] == 10 {
+                    reply = std.text.from_utf8_lossy(buffer.view_of()[0..end])
+                    break
+                }
+            }
+        }
+    }
+}
+
+priv fn pool(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let workers = std.num.parse_u64(args.get(2) ?? "") ?? 0
+    let total = std.num.parse_u64(args.get(3) ?? "") ?? 0
+    if workers < 1 || workers > 8 || total < workers { return 2 }
+    let queue = std.sync.Mutex.new<u64>(0)
+    let results = std.tasks.for_n_bounded(workers, workers) { slot =>
+        renderer(slot, total, queue) ?? false
+    }
+    let _ = std.sync.Mutex.into_inner(move queue)
+    if results.contains(false) { return 1 }
+    0
+}

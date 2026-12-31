@@ -43,6 +43,17 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out("$USAGE\n$PROOF_USAGE\n") ?? ()
             return 0
         }
+        let action = args.get(1) ?? ""
+        if (args.get(0) ?? "") == "proof" && (action == "pool" || action == "fixture" || action == "review") {
+            provide { std.tasks.PoolTasks } {
+                return fixture_cli(args) catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("proof: cannot launch fixture adapter, check Node on PATH")
+                        return 1
+                    },
+                }
+            }
+        }
         if (args.get(0) ?? "") == "proof" { return proof(args) }
         let words = args.filter { arg => arg != "--json" }
         let mode = std.text.join(words, " ")

@@ -1,9 +1,44 @@
 #import <WebKit/WebKit.h>
 
+// Allow animation frames and pointer events without ordering a window onto the desktop.
+@interface ProofWindow : NSWindow
+@end
+@implementation ProofWindow
+- (BOOL)isKeyWindow { return YES; }
+- (BOOL)isVisible { return YES; }
+- (NSWindowOcclusionState)occlusionState { return NSWindowOcclusionStateVisible; }
+@end
+
+@interface Pointer : NSObject <WKScriptMessageHandlerWithReply>
+@end
+
+@implementation Pointer
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id, NSString *))reply {
+    WKWebView *view = message.webView;
+    if (!message.frameInfo.mainFrame || ![message.body isKindOfClass:NSArray.class] ||
+        [message.body count] != 2 || ![message.body[0] isKindOfClass:NSNumber.class] ||
+        ![message.body[1] isKindOfClass:NSNumber.class]) { reply(nil, @"Invalid pointer"); return; }
+    NSPoint point = NSMakePoint([message.body[0] doubleValue], [message.body[1] doubleValue]);
+    if (!view.flipped) point.y = NSHeight(view.bounds) - point.y;
+    if (!NSPointInRect(point, view.bounds)) { reply(nil, @"Pointer outside viewport"); return; }
+    NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+        location:[view convertPoint:point toView:nil] modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:view.window.windowNumber
+        context:nil eventNumber:0 clickCount:0 pressure:0];
+
+    // WebKit filters mouseMoved: offscreen. The drag handler forwards the original move event.
+    [view mouseDragged:event];
+    reply(@YES, nil);
+}
+@end
+
 @interface Render : NSObject <WKNavigationDelegate>
 @property WKWebView *view;
 @property NSDictionary *shot;
 @property NSString *script;
+@property NSUInteger nextStep;
 @property BOOL done;
 @property BOOL failed;
 @end
@@ -91,7 +126,7 @@
 }
 
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)nav {
-    [view callAsyncJavaScript:self.script arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld
+    [view callAsyncJavaScript:self.script arguments:@{@"proofStep": @(self.nextStep)} inFrame:nil inContentWorld:WKContentWorld.pageWorld
         completionHandler:^(id state, NSError *error) {
         if (self.done) return;
         NSRect rect = view.bounds;
@@ -103,6 +138,11 @@
             rect.size.height = MAX(height, rect.size.height);
             view.frame = rect;
         } else if ([state isKindOfClass:NSDictionary.class]) {
+            if (state[@"reloadAt"]) {
+                self.nextStep = [state[@"reloadAt"] unsignedIntegerValue];
+                [view reload];
+                return;
+            }
             rect = NSIntersectionRect(rect, NSIntegralRect(NSMakeRect([state[@"x"] doubleValue], [state[@"y"] doubleValue],
                 [state[@"width"] doubleValue], [state[@"height"] doubleValue])));
             if (NSIsEmptyRect(rect)) { [self fail:@"Empty fixture crop"]; return; }
@@ -113,7 +153,7 @@
         CGFloat scale = self.shot[@"html"] ? 2 : [self.shot[@"scale"] doubleValue];
         WKSnapshotConfiguration *snapshot = [WKSnapshotConfiguration new];
         snapshot.rect = rect;
-        snapshot.snapshotWidth = @(rect.size.width * scale);
+        snapshot.snapshotWidth = @(rect.size.width * scale / NSScreen.mainScreen.backingScaleFactor);
         [view takeSnapshotWithConfiguration:snapshot completionHandler:^(NSImage *image, NSError *error) {
             if (self.done) return;
             if (!image) { [self fail:error.localizedDescription]; return; }
@@ -186,6 +226,9 @@ int proof_render(const char *json, bool shared) {
         BOOL documents = shots.firstObject[@"html"] != nil;
         if (documents) config.defaultWebpagePreferences.allowsContentJavaScript = NO;
         config.websiteDataStore = pool.firstObject.configuration.websiteDataStore ?: WKWebsiteDataStore.nonPersistentDataStore;
+        if (fixture && !pool.count)
+            [config.userContentController addScriptMessageHandlerWithReply:[Pointer new]
+                contentWorld:WKContentWorld.pageWorld name:@"proofPointer"];
         if (fixture && pool.count) {
             config.userContentController = pool.firstObject.configuration.userContentController;
             [config.userContentController removeAllUserScripts];
@@ -227,6 +270,20 @@ int proof_render(const char *json, bool shared) {
                 } else {
                     render.view = [[WKWebView alloc] initWithFrame:frame configuration:config];
                     [pool addObject:render.view];
+                }
+                if (fixture) {
+                    WKWebView *view = render.view;
+                    static NSWindow *window;
+                    if (!window) {
+                        window = [[ProofWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
+                            backing:NSBackingStoreBuffered defer:NO];
+                        window.acceptsMouseMovedEvents = YES;
+                    }
+                    [window setContentSize:view.bounds.size];
+                    if (window.contentView != view) window.contentView = view;
+                    window.alphaValue = 0;
+                    window.ignoresMouseEvents = YES;
+                    [window makeFirstResponder:view];
                 }
                 render.view.navigationDelegate = render;
                 [batch addObject:render];
