@@ -180,7 +180,15 @@ A small fixture file might look like this.
   matches win. URLs match the full URL including the query. Use `**` across
   slashes or `*` within one segment. Rules support method, status, json,
   body, contentType, delayMs, times and abort. Counters reset per capture.
-- WebKit blocks off-origin HTTP(S). Map external image URLs to image data
+- WebKit blocks off-origin HTTP(S) by default. A trusted local fixture pack
+  with `"arcgis": true` allows HTTPS to `basemapstyles-api.arcgis.com`,
+  `basemaps-api.arcgis.com` and `cdn.arcgis.com` for the real app's maps.
+  The provider receives map requests including the area on screen. Use
+  synthetic locations and the app's local map configuration. MapLibre
+  captures wait for vector tile workers. Target a visible pin or map control
+  and check the streets and labels in the PNG. Other map providers need the
+  live workflow.
+- Map external image URLs to image data
   URLs in `images`. A visible image that fails to decode fails the shot.
   Server-side code can still contact other hosts. Use trusted code and local
   fixtures. The runner ignores plan origins, token files and output paths.
@@ -240,6 +248,93 @@ For example, prepare the currency before checking a localized chart.
 
 Run `node --test dev/fixture/fixture.test.mjs` from the dotfiles checkout
 to smoke-test the CLI with a disposable app on macOS.
+
+# Planning a visual review
+
+Choose the screens and states based on the change. Pass this plan directly
+to `dev proof review`. The usual `meta` with PR and revision details is
+still required. The example uses an existing orders visit from the fixture
+pack below.
+
+```json
+{
+  "probe": "**/orders**",
+  "screens": {
+    "orders": [
+      "default", "loading", "request-fails", "empty",
+      { "state": "archived", "path": "/app/orders?archived=true", "waitFor": { "text": "Archived orders" } }
+    ]
+  }
+}
+```
+
+Only listed states run. A screen can also be an object with `states`,
+`visit`, `probe`, `targets` and `buttons` to supply or override pack defaults.
+Custom state objects inherit the visit and default to after-only. Set
+`sides` for a comparison. Existing full `shots` can accompany `screens`.
+The saved plan contains the expanded shots.
+
+After capture, inspect `checks` in `states.json`. The engine groups identical
+after PNGs within one screen and viewport. It also flags a paired shot with
+`expectChange: true` if both PNGs are identical. These checks point to rows
+and images for review without changing the verdict. Verify each image against
+the plan, including cases with no flags.
+
+# dev proof scenarios
+
+For optional coverage suggestions, draft a plan from the frontend package while the builds run.
+
+```sh
+dev proof scenarios "$MERGE_BASE" "$HEAD_SHA" --pr "$PR_URL" --fixtures "$PACK" > "$PLAN"
+```
+
+The command reads both commits from Git without running PR code. It follows
+relative and `~/` TypeScript imports to TanStack file routes and widgets.
+`discovery` lists candidate routes, GET clients, added test titles and gaps.
+Without a pack, this is a discovery pass only. Check indirect matches, dynamic
+routes and changes outside `src` against the diff.
+
+Describe a visit once in a trusted pack. Use the frontend-relative source file
+and the actual mounted path. For example, an orders screen might show a
+heading while loading or showing an error.
+
+```json
+{
+  "screens": {
+    "orders": {
+      "source": "src/routes/_signedIn/orders.tsx",
+      "visit": { "path": "/app/orders", "waitFor": { "text": "Orders" } },
+      "buttons": { "Open": { "text": "Open orders" } },
+      "targets": {
+        "loading": "[role=progressbar]",
+        "request-fails": { "text": "Try again" },
+        "empty": { "text": "No orders" }
+      }
+    }
+  },
+  "stubs": [{ "method": "GET", "url": "**/orders**", "json": [{ "id": 1 }] }]
+}
+```
+
+A visit accepts the usual shot fields including steps and side-specific
+locators. Optional `buttons` maps trusted button names to the locators that
+confirm each selection. When a new browser test clicks a named button with
+`userEvent.click` and `getByRole` or `findByRole`, the generator adds a shot
+only for a name in this map. Use read-only controls. If the selected name
+matches a query value in the probe, variants follow that selection.
+
+Affected visits produce before and after comparisons on desktop
+and mobile. The generator looks for a GET stub matching a generated client
+used by the change, preferring a query value added in the diff. Set the
+screen's `probe` to an exact stub pattern to disambiguate. It adds after-only
+loading, failed request (HTTP 400) and, for nonempty arrays, empty cases.
+The runner fails a case if its required stub never matched. Supply state
+targets when the visit's locator alone cannot establish the result.
+
+Resolve `discovery.unresolved` and `discovery.ambiguous` before reviewing.
+Add missing visits to a temporary pack and regenerate. Read the new tests
+and add feature-specific interactions and assertions. A generated plan is
+a draft and the capture command does not decide which states matter.
 
 # dev proof review
 

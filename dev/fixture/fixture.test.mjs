@@ -145,6 +145,7 @@ test("fixture captures isolate visits, override responses and reject unhandled r
       settleMs: "auto",
       rejectIfVisible: [{ role: "button", name: "Retry" }],
     })),
+    { ...shot, state: "unused", stubs: [{ url: "**/api/other", required: true, json: [] }] },
     { ...shot, state: "unexpected-navigation", steps: [{ goto: "https://example.test/" }] },
   ];
   writeFileSync(join(dir, "plan.json"), JSON.stringify({ shots }));
@@ -176,10 +177,11 @@ test("fixture captures isolate visits, override responses and reject unhandled r
   assert.equal(entries.length, shots.length);
   assert.deepEqual(
     entries.filter((s) => !s.ok).map((s) => s.state),
-    ["unknown", "rejection", "covered", "unexpected-navigation"],
+    ["unknown", "rejection", "covered", "unused", "unexpected-navigation"],
     result.stderr,
   );
   assert.deepEqual(entries[3].misses, ["GET /api/unknown"]);
+  assert.match(entries.at(-2).error, /Expected request never reached/);
   assert.match(entries.at(-1).error, /same-page/);
   assert.match(result.stderr, /script failed/);
   assert.match(result.stderr, /Unexpected overlay/);
@@ -343,4 +345,43 @@ test("parallel captures share one app and isolate server-side and browser reques
     shots.map((s) => s.state),
   );
   assert.equal(readFileSync(join(dir, "starts"), "utf8"), "x");
+});
+
+test("visual checks flag only matching states on the same screen and viewport without changing verdicts", async (t) => {
+  const { states } = await import("./states.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "proof-checks-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const main = { screen: "map", state: "default", expectChange: true };
+  const shots = [
+    main,
+    { screen: "map", kind: "state", state: "empty", viewports: ["mobile", "desktop"] },
+    { screen: "list", state: "default" },
+  ];
+  const manifest = { commit: "abcd", shots: [] };
+  for (const [screen, state, viewport, side] of [
+    ["map", "default", "desktop", "before"],
+    ["map", "default", "desktop", "after"],
+    ["map", "empty", "mobile", "after"],
+    ["map", "empty", "desktop", "after"],
+    ["list", "default", "desktop", "before"],
+    ["list", "default", "desktop", "after"],
+  ]) {
+    const file = join(dir, manifest.shots.length + ".png");
+    writeFileSync(file, Buffer.alloc(24));
+    manifest.shots.push({ screen, state, viewport, side, file, ok: true });
+  }
+  const result = states({ shots }, manifest, (rows) =>
+    rows.map((r, i) => ({ ...r, num: "V" + (i + 1) })),
+  );
+  assert.deepEqual(
+    result.checks.map((c) => [c.reason, c.states.map((s) => s.num)]),
+    [
+      ["identical-states", ["V1", "V3"]],
+      ["expected-change", ["V1"]],
+    ],
+  );
+  assert.deepEqual(
+    result.rows.map((r) => r.verdict),
+    ["unchanged", "shown", "shown", "unchanged"],
+  );
 });

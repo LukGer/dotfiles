@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { serve } from "./server.mjs";
-import { installReadiness, prepare } from "./page.mjs";
+import { installMapReadiness, installReadiness, prepare } from "./page.mjs";
 import { synthetic } from "./synthetic.mjs";
 import { routes } from "./routes.mjs";
 
@@ -36,6 +36,7 @@ export async function captureJobs(
       ", proofStep)";
     const auto = options.settleMs === "auto" || options.steps.some((step) => step.wait === "auto");
     const init = `
+    ${base.arcgis === true ? "(" + installMapReadiness.toString() + ")();" : ""}
     ${auto ? "(" + installReadiness.toString() + ")();" : ""}
     if (location.origin === ${JSON.stringify(origin)} && !sessionStorage.getItem("__proofSeeded")) {
       sessionStorage.setItem("__proofSeeded", "1");
@@ -86,6 +87,8 @@ export async function captureJobs(
       }
       if (active.misses.size) throw Error("Missing fixtures");
       if (result.error) throw Error(result.error);
+      const unused = active.unused();
+      if (unused) throw Error("Expected request never reached " + unused);
       renameSync(result[0].file, entry.file);
       entry.ok = true;
     } catch (error) {
@@ -104,7 +107,10 @@ export async function captureJobs(
     const pool = spawn(
       fileURLToPath(new URL("../dev", import.meta.url)),
       ["proof", "pool", String(count), String(jobs.length)],
-      { stdio: ["pipe", "pipe", "inherit"] },
+      {
+        stdio: ["pipe", "pipe", "inherit"],
+        env: { ...process.env, PROOF_ARCGIS: base.arcgis === true ? "1" : "0" },
+      },
     );
     const exited = once(pool, "close");
     try {

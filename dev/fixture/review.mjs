@@ -1,5 +1,5 @@
 import { runFixture } from "./run.mjs";
-import { expandVariants } from "./samples.mjs";
+import { expandPlan } from "./plan.mjs";
 import { sidesFor } from "./shots.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -124,8 +124,8 @@ async function review() {
   const base = plan.meta?.mergeBase;
   const { documents } = values;
   if (stage === "plan") {
-    read(fixtures);
-    plan.shots = expandVariants(plan.shots);
+    plan.shots = expandPlan(plan, read(fixtures));
+    delete plan.screens;
     const sides = [...new Set(plan.shots.flatMap(sidesFor))];
     if (
       plan.meta?.mode !== "reviewer" ||
@@ -212,6 +212,15 @@ async function review() {
   writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2));
 
   const data = states(plan, manifest, numberStates);
+  for (const check of data.checks) {
+    console.log(
+      "Inspect",
+      check.screen,
+      check.viewport,
+      check.reason,
+      check.states.map((s) => s.num + " " + s.state).join(", "),
+    );
+  }
   writeFileSync(join(out, "states.json"), JSON.stringify(data, null, 2));
   await run(process.execPath, [join(scripts, "visual-states.mjs"), out], root);
   times.composeMs = Math.round(performance.now() - captured);

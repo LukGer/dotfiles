@@ -1,4 +1,4 @@
-import { expandVariants } from "./samples.mjs";
+import { expandPlan } from "./plan.mjs";
 import { imageName, sidesFor } from "./shots.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -98,7 +98,7 @@ export async function runFixture(args) {
       settleMs: shot.settleMs ?? plan.settleMs,
     };
   }
-  for (const shot of expandVariants(plan.shots)) {
+  for (const shot of expandPlan(plan, base)) {
     const { screen, state } = shot;
     if (!sidesFor(shot).includes(side)) continue;
     if (only && only !== screen && only !== screen + "/" + state) continue;

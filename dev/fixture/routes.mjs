@@ -8,6 +8,7 @@ export function routes(stubs, sample) {
     .map((stub) => ({
       ...stub,
       matches: pattern(stub.url),
+      used: false,
       remaining: stub.times ?? Infinity,
     }))
     .reverse();
@@ -24,8 +25,10 @@ export function routes(stubs, sample) {
         (!r.method || r.method.toUpperCase() === req.method) &&
         r.matches.test(url),
     );
-    if (rule) rule.remaining--;
-    else if (sample) {
+    if (rule) {
+      rule.used = true;
+      rule.remaining--;
+    } else if (sample) {
       try {
         rule = sample(req.method, req.url.split("?")[0]);
         if (rule) generated.add(key);
@@ -56,6 +59,7 @@ export function routes(stubs, sample) {
   }
   return {
     respond,
+    unused: () => rules.find((r) => r.required && !r.used)?.url,
     generated,
     misses,
     hits,

@@ -61,6 +61,36 @@ export function installReadiness() {
     });
 }
 
+// MapLibre asks workers for vector tiles, outside the page's fetch and XHR hooks.
+export function installMapReadiness() {
+  const post = Worker.prototype.postMessage;
+  const workers = new WeakSet();
+  const pending = new Set();
+  let loaded = 0;
+  let changed = 0;
+  let failed = false;
+  Worker.prototype.postMessage = function (message, ...args) {
+    const url = message?.data?.request?.url;
+    if (typeof url === "string" && url.includes("/VectorTileServer/tile/")) {
+      if (!workers.has(this)) {
+        workers.add(this);
+        this.addEventListener("message", ({ data }) => {
+          if (data?.type !== "<response>" || !pending.delete(data.id)) return;
+          changed = performance.now();
+          if (data.error) failed = true;
+          else loaded++;
+        });
+      }
+      pending.add(message.id);
+    } else if (message?.type === "<cancel>") pending.delete(message.id);
+    return post.call(this, message, ...args);
+  };
+  window.__proofMapReady = () => {
+    if (failed) throw Error("ArcGIS tile failed to load");
+    return loaded && !pending.size && performance.now() - changed > 250;
+  };
+}
+
 // Serialized into the WebKit page. Plan values are data, including selectors and text.
 export async function prepare(
   { steps, waitFor, clip, settleMs, waitUntilGone, rejectIfVisible, images },
@@ -184,6 +214,13 @@ export async function prepare(
     }
   }
   await find(waitFor);
+  if (window.__proofMapReady && locate(".maplibregl-canvas")) {
+    const until = performance.now() + 8000;
+    while (!window.__proofMapReady()) {
+      if (performance.now() > until) throw Error("ArcGIS tiles did not finish loading");
+      await pause(40);
+    }
+  }
   if (settleMs || steps.length) await settle(settleMs ?? 32);
   const deadline = performance.now() + 4000;
   while (waitUntilGone && locate(waitUntilGone)) {

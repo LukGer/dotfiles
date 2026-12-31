@@ -178,13 +178,23 @@ static WKContentRuleList *fixtureRules(NSURL *url) {
     static WKContentRuleList *rules;
     static NSNumber *port;
     if ([port isEqual:url.port]) return rules;
-    NSString *json = [NSString stringWithFormat:
-        @"[{\"trigger\":{\"url-filter\":\"^https?://\"},\"action\":{\"type\":\"block\"}},"
-         "{\"trigger\":{\"url-filter\":\"^http://127[.]0[.]0[.]1:%@/\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]",url.port];
+    BOOL maps = [NSProcessInfo.processInfo.environment[@"PROOF_ARCGIS"] isEqual:@"1"];
+    NSMutableArray *patterns = [NSMutableArray arrayWithObject:
+        [NSString stringWithFormat:@"^http://127[.]0[.]0[.]1:%@/", url.port]];
+    if (maps) {
+        for (NSString *host in @[@"basemapstyles-api", @"basemaps-api", @"cdn"])
+            [patterns addObject:[NSString stringWithFormat:@"^https://%@[.]arcgis[.]com/", host]];
+    }
+    NSMutableArray *filters = [NSMutableArray arrayWithObject:
+        @{@"trigger": @{@"url-filter": @"^https?://"}, @"action": @{@"type": @"block"}}];
+    for (NSString *pattern in patterns)
+        [filters addObject:@{@"trigger": @{@"url-filter": pattern}, @"action": @{@"type": @"ignore-previous-rules"}}];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:filters options:0 error:nil];
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     __block BOOL done = NO;
     __block WKContentRuleList *compiled;
     [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:
-        [@"proof-loopback-" stringByAppendingString:url.port.stringValue] encodedContentRuleList:json
+        [NSString stringWithFormat:@"proof-%d-%@", maps, url.port] encodedContentRuleList:json
         completionHandler:^(WKContentRuleList *list, NSError *error) {
             compiled = list;
             if (error) fprintf(stderr, "%s\n", error.localizedDescription.UTF8String);

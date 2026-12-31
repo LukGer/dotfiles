@@ -41,6 +41,7 @@ priv fn proof_review(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdi
 }
 
 priv fn fixture_cli(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    if args[1] == "scenarios" { return run_adapter(adapter("scenarios", [], args, 2)?)? }
     if args[1] == "pool" { return pool(args) }
     if args[1] == "review" { return proof_review(args)? }
     if (args.get(2) ?? "") == "build" { return run_adapter(adapter("build", [], args, 3)?)? }

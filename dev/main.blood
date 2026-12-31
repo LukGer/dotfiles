@@ -44,7 +44,7 @@ pub fn main() -> u8 {
             return 0
         }
         let action = args.get(1) ?? ""
-        if (args.get(0) ?? "") == "proof" && (action == "pool" || action == "fixture" || action == "review") {
+        if (args.get(0) ?? "") == "proof" && (action == "scenarios" || action == "pool" || action == "fixture" || action == "review") {
             provide { std.tasks.PoolTasks } {
                 return fixture_cli(args) catch {
                     std.sys.IoError { .. } => {
