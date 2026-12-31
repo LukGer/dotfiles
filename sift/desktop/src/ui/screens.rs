@@ -51,6 +51,11 @@ fn going_on(app: &App, open: &OpenPr, k: &Kit) -> Option<El> {
             let title = row().w_full().gap(10.0).center_y().child(Spinner::new().size(14.0).build(k)).child(title.grow(1.0)).child(cancel);
             Some(block.child(title).child(label("It keeps going if you leave or close the window.", k)).child(output(log, k)))
         }
+        Status::Failed(error) => {
+            let title = text("The visual review failed").font(k.ty.body_medium).color(k.c.text_base);
+            let retry = act_here(app, Action::VisualReview, "Retry", k);
+            Some(block.child(title).child(markdown(error.clone()).build(k)).children(retry))
+        }
         Status::Waiting(said) => {
             let title = text(if app.asks(&open.key) { "The visual review needs you" } else { "You stopped the visual review" }).font(k.ty.body_medium).color(k.c.text_base);
             // A long question scrolls, so the reply stays in reach.

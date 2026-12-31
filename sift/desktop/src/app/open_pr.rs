@@ -78,7 +78,8 @@ impl App {
 
     pub fn open_news(&mut self, key: PrKey) {
         self.open(key.clone());
-        if self.asks(&key) && self.open_mut(&key).is_some() && self.posting.is_none() {
+        let failed = matches!(self.captures.get(&key), Some(crate::visual_run::Status::Failed(_)));
+        if (failed || self.asks(&key)) && self.open_mut(&key).is_some() && self.posting.is_none() {
             self.go_to(Tab::Screens);
         }
     }

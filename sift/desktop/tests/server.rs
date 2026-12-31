@@ -248,12 +248,28 @@ fn every_window_hears_of_new_settings() {
 }
 
 #[test]
-fn a_visual_review_asks_and_a_reply_finishes_it() {
+fn an_old_claude_login_error_is_a_failure_instead_of_a_question() {
+    let world = World::new();
+    let error = "Claude Code is not logged in. Run `claude auth login` in a terminal.";
+    fs::create_dir_all(world.0.join("store/visual")).unwrap();
+    let saved = json!({
+        "repo": "o/r", "pr": 7, "model": "claude-agent/opus", "session": "old",
+        "started": {"secs_since_epoch": 1, "nanos_since_epoch": 0},
+        "said": error, "log": {"lines": []}, "done": false
+    });
+    world.set("store/visual/o_r__7.json", &saved.to_string());
+    let server = Server::start(&world);
+    server.window().hears("Captures", |captures| captures[0][1] == json!({"Failed": error}));
+}
+
+#[test]
+fn a_failed_visual_review_can_restart_and_ask_a_question() {
     let world = World::new();
     world.publish_visual_skill("Capture.");
     let server = Server::start(&world);
     let window = server.window();
     for (agent, start, status, news) in [
+        ("expired", json!({"New": {"model": "a/b"}}), json!({"Failed": "Token expired"}), "The visual review failed"),
         ("asks", json!({"New": {"model": "a/b"}}), json!({"Waiting": "Stop the other stack?"}), "The visual review needs you"),
         ("captures", json!({"Reply": "Yes"}), json!("Done"), "Your screens are ready"),
     ] {

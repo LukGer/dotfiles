@@ -123,6 +123,7 @@ fn stopped(before: &BTreeMap<PrKey, Status>, now: &BTreeMap<PrKey, Status>) -> V
     let was_running = |key: &PrKey| matches!(before.get(key), Some(Status::Running(_)));
     now.iter().filter(|(key, _)| was_running(key)).filter_map(|(key, status)| match status {
         Status::Running(_) => None,
+        Status::Failed(_) => Some((key.clone(), Some("The visual review failed"))),
         Status::Waiting(_) => Some((key.clone(), status.needs_answer().then_some("The visual review needs you"))),
         Status::Done => Some((key.clone(), Some("Your screens are ready"))),
     }).collect()

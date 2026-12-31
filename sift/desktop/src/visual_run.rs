@@ -24,6 +24,7 @@ pub enum Status {
     Running(Log),
     /// With what the agent said last.
     Waiting(String),
+    Failed(String),
     Done,
 }
 
@@ -69,6 +70,7 @@ impl Log {
 /// The agent ends its last message with this, so that a question after the captures still waits.
 const FINISHED: &str = "VISUAL REVIEW FINISHED";
 
+const LEGACY_CLAUDE_ERROR: &str = "Claude Code is not logged in. Run `claude auth login` in a terminal.";
 const CANCELLED: &str = "You cancelled it. Reply to go on from here, or start over.";
 
 #[derive(Serialize, Deserialize)]
@@ -85,11 +87,13 @@ struct Saved {
     /// The OpenCode process of the latest turn.
     process: Option<u32>,
     done: bool,
+    #[serde(default)]
+    failed: bool,
 }
 
 impl Saved {
     fn new(key: &PrKey, model: String, session: String, webkit: bool) -> Saved {
-        Saved { key: key.clone(), model, session, webkit, started: SystemTime::now(), said: String::new(), log: Log::default(), process: None, done: false }
+        Saved { key: key.clone(), model, session, webkit, started: SystemTime::now(), said: String::new(), log: Log::default(), process: None, done: false, failed: false }
     }
 }
 
@@ -179,7 +183,7 @@ fn review(key: &PrKey, start: Start) -> Result<(), String> {
             let saved = files.read().ok_or_else(|| format!("No visual review of {} is waiting for a reply.", key.short()))?;
             // The last turn ended before the agent heard of the PR.
             let message = if saved.process.is_none() { format!("{}\n\n{text}", brief(key, saved.webkit)) } else { text };
-            (Saved { said: String::new(), process: None, done: false, ..saved }, message)
+            (Saved { said: String::new(), process: None, done: false, failed: false, ..saved }, message)
         }
     };
     let _ = fs::remove_file(files.cancelled());
@@ -189,8 +193,10 @@ fn review(key: &PrKey, start: Start) -> Result<(), String> {
     if fs::remove_file(files.cancelled()).is_ok() {
         saved.said = CANCELLED.into();
     } else if let Err(error) = ended {
+        saved.failed = true;
         saved.said = error;
     } else if saved.said.is_empty() {
+        saved.failed = true;
         saved.said = "It stopped without saying why.".into();
     }
     files.write(&saved)
@@ -290,10 +296,14 @@ pub fn load(store: &Path) -> BTreeMap<PrKey, Status> {
             // Looked at before the file: a run writes its last word before it lets go.
             let running = is_held(&files.lock());
             let saved = files.read()?;
-            let status = match (running, saved.done) {
-                (true, _) => Status::Running(saved.log),
-                (false, true) => Status::Done,
-                (false, false) => Status::Waiting(saved.said),
+            let status = if running {
+                Status::Running(saved.log)
+            } else if saved.done {
+                Status::Done
+            } else if saved.failed || saved.said == LEGACY_CLAUDE_ERROR {
+                Status::Failed(saved.said)
+            } else {
+                Status::Waiting(saved.said)
             };
             Some((saved.key, status))
         })
