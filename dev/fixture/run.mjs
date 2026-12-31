@@ -122,6 +122,7 @@ export async function runFixture(args) {
           entry,
           shot: {
             path: shot.path,
+            scenarios: { ...base.scenarios, ...plan.scenarios, ...forSide(shot.scenarios) },
             stubs: [
               ...(base.screens?.[screen]?.stubs ?? []),
               ...(plan.stubs ?? []),
@@ -166,6 +167,7 @@ export async function runFixture(args) {
       {
         jobs,
         base,
+        prefix: plan.samplePrefix ?? base.samplePrefix,
         samples: { ...base.samples, ...plan.samples },
         port: +port,
         dir,

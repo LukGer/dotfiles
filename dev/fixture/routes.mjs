@@ -18,21 +18,19 @@ export function routes(stubs, sample) {
   function respond(req, res) {
     const key = req.method + " " + req.url.split("?")[0];
     const url = "http://" + req.headers.host + req.url;
-    const rule = rules.find(
+    let rule = rules.find(
       (r) =>
         r.remaining > 0 &&
         (!r.method || r.method.toUpperCase() === req.method) &&
         r.matches.test(url),
     );
-    if (!rule && sample && req.method === "GET") {
-      const body = sample(req.url.split("?")[0]);
-      if (body !== undefined) {
-        hits.add(key);
-        generated.add(key);
-        res
-          .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
-          .end(body);
-        return;
+    if (rule) rule.remaining--;
+    else if (sample) {
+      try {
+        rule = sample(req.method, req.url.split("?")[0]);
+        if (rule) generated.add(key);
+      } catch (error) {
+        console.error("Could not generate", key, error.message);
       }
     }
     if (!rule) {
@@ -41,7 +39,6 @@ export function routes(stubs, sample) {
       return;
     }
     hits.add(key);
-    rule.remaining--;
     function send() {
       if (rule.abort) return res.destroy();
       const json = rule.json !== undefined;

@@ -317,22 +317,50 @@ and downloads separately when required. Document-only plans skip app builds.
 
 ## Synthetic visual scenarios
 
-For a read-only endpoint, map an exact GET pathname to an exported TypeScript
-response type in the plan or fixture file. A plan mapping takes priority.
-Each worker reads the frontend's installed TypeScript compiler and generates
-data on the first unmatched request using that revision's source. For example,
+Set `samplePrefix` in the plan or fixture file to discover GET responses from
+the revision's Kubb clients under `src/gen/clients`. Use the API mount path
+without a trailing slash. The worker reads generated source as text and uses
+the frontend's TypeScript compiler to resolve the imported response types.
+Each worker caches compiled types and responses for that revision.
+
+For example, this plan generates a dozen recipients for a read-only search.
+POST requires an explicit scenario. Reserve it for queries.
 
 ```json
-{"samples":{"/api/orders":"src/types.ts#OrdersResponse"}}
+{
+  "samplePrefix": "/commutehub/api",
+  "scenarios": {
+    "POST /benefit-types/admin/:benefitTypeId/recipients": {"mode": "dense"},
+    "GET /benefit-types/eligible": {
+      "items": [{"name": "Transit subsidy", "requestLimit": 3, "usedRequestCount": 1}]
+    }
+  }
+}
 ```
 
-This supports simple records, arrays, primitive fields and literal unions.
-Optional fields are omitted. An array gets one item. Values are deterministic
-examples and may require domain-specific overrides. Use explicit stubs for
-identity, permissions, IDs that must match, failures and query-dependent results.
-Query strings are ignored for sample lookup. Explicit stubs win. Unsupported
-schemas and unknown paths remain misses. Each manifest entry lists the generated
-paths under `generated`.
+Use the method and client path with named parameters, or the exact method
+and mounted pathname. Query strings are ignored. Shot scenarios override plan
+and fixture scenarios by key. A shot can split its `scenarios` into `before`
+and `after` maps when the response shape changes.
+
+- The default generates one row. Use `count` for 0–50 rows, `dense` for 12,
+  `empty` for zero or `long` for long names and titles.
+- `items` supplies partial rows for the outer array or a list in a response
+  envelope. Use `fields` for partial root objects. Missing required properties
+  and common optional person fields get deterministic examples. Matching
+  named route parameters populate string fields. Pin IDs and related records
+  explicitly when a flow depends on them.
+- `loading` delays the response by 20 seconds. `error` and `forbidden` return
+  HTTP 500 and 403. Use explicit stubs for identity, role grants, mutations,
+  query-dependent results and domain rules.
+
+Explicit stubs always win. For other clients or ambiguous routes, map an
+exact GET pathname to an exported type with
+`"samples":{"/api/orders":"src/types.ts#OrdersResponse"}`. This mapping takes
+precedence over discovery and works without `samplePrefix`. Unresolved paths
+and unsupported types remain misses. Check `generated` in each manifest entry
+and verify the intended state is visible. Synthetic records exercise the UI
+without validating backend behavior.
 
 Add `variants` to a shot to stress a particular layout. For example,
 

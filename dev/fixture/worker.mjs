@@ -6,26 +6,15 @@ import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { serve } from "./server.mjs";
 import { installReadiness, prepare } from "./page.mjs";
-import { sampleResponse } from "./samples.mjs";
+import { synthetic } from "./synthetic.mjs";
 import { routes } from "./routes.mjs";
 
-export async function captureJobs({ jobs, base, listener, port, dir, count, samples }, report) {
+export async function captureJobs(
+  { jobs, base, listener, port, dir, count, samples, prefix },
+  report,
+) {
   const root = listener ? dirname(dirname(resolve(listener))) : process.cwd();
-  const generated = new Map();
-  function sample(path) {
-    const spec = samples?.[path];
-    if (!spec) return;
-    if (!generated.has(path)) {
-      try {
-        const [file, name] = spec.split("#");
-        generated.set(path, JSON.stringify(sampleResponse(root, file, name)));
-      } catch (error) {
-        console.error("Could not generate", path, error.message);
-        generated.set(path, undefined);
-      }
-    }
-    return generated.get(path);
-  }
+  const sample = synthetic(root, { samples, prefix });
   const slots = Array.from({ length: count }, (_, slot) => {
     const scratch = join(dir, "work-" + (port + slot));
     mkdirSync(scratch);
@@ -90,7 +79,9 @@ export async function captureJobs({ jobs, base, listener, port, dir, count, samp
     }
     try {
       if (!result) {
-        lane.active = routes([...base.stubs, ...shot.stubs], sample);
+        lane.active = routes([...base.stubs, ...shot.stubs], (method, path) =>
+          sample(method, path, shot.scenarios),
+        );
         return request(job, lane);
       }
       if (active.misses.size) throw Error("Missing fixtures");

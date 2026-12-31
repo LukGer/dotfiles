@@ -72,7 +72,7 @@ for (const [method, override, expected] of [
   test("sample fallback " + method + " " + expected, () => {
     const active = routes(
       override ? [{ url: "**/api/user*", status: 404, json: {} }] : [],
-      () => '{"id":1}',
+      (method) => (method === "GET" ? { json: { id: 1 } } : undefined),
     );
     let status;
     active.respond(
