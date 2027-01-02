@@ -1,0 +1,137 @@
+namespace dev
+
+@derive(std.Json)
+priv struct SampleField { name: str, ref: u64, optional: bool }
+
+@derive(std.Json)
+priv struct SampleType {
+    kind: str
+    fields: Vec<SampleField> = []
+    choices: Vec<std.json.Value> = []
+    element: u64 = 0
+    nullable: bool = false
+}
+
+@derive(std.Json)
+priv struct SampleRequest {
+    name: str
+    types: Vec<SampleType>
+    params: std.json.Value
+    scenario: std.json.Value
+}
+
+priv fn example_text(key: str, index: u64, long: bool) -> str {
+    let first = ["Sam", "Jordan", "Alex", "Taylor", "Riley", "Jo"][index % 6]
+    let last = ["Rivera", "Lee", "Patel", "Andersen", "Nguyen", "Ortiz", "Cohen", "Kim", "Singh"][index % 9]
+    let lower = std.text.ascii_lower_str(key)
+    if lower.contains("email") {
+        let suffix = if index == 0 { "" } else { "${index + 1}" }
+        return "${std.text.ascii_lower_str(first)}$suffix@example.test"
+    }
+    if lower.ends_with("name") || lower == "title" {
+        let given = if long { "$first Alexandra Dominique" } else { first.clone() }
+        let family = if long { "Montgomery-Wellington de la Cruz $last" } else { last.clone() }
+        if key == "firstName" { return given.clone() }
+        if key == "lastName" { return family.clone() }
+        return "$given $family"
+    }
+    if key == "id" || key == "_id" || key.ends_with("Id") {
+        let byte: [u8; 1] = [(17 + index).to_u8()]
+        return "507f1f77bcf86cd7994390${std.enc.hex_str(byte)}"
+    }
+    if key == "key" { return "sample-${index + 1}" }
+    if key == "timezone" { return "UTC" }
+    if key == "rruleConfig" { return "FREQ=MONTHLY" }
+    if key.ends_with("At") || key == "dtStart" || key == "start" || key == "end" {
+        if lower.contains("end") || lower.contains("close") { return "2026-01-31T23:59:59Z" }
+        return "2026-01-01T00:00:00Z"
+    }
+    "Example $key"
+}
+
+priv fn member(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    try { .Some(value.get(key)?) } catch { std.NotFound { .. } => .None }
+}
+
+priv fn generate_sample(
+    request: SampleRequest, id: u64, key: str, index: u64, depth: u64,
+    collection: bool, count: u64, supplied: Option<std.json.Value>, mut budget: u64
+) -> std.json.Value fails { CaptureError } {
+    if depth > 12 || budget == 0 || id >= request.types.len() { fail CaptureError { message: "Response too complex at $key" } }
+    budget -= 1
+    let shape = request.types[id]
+    let kind = shape.kind
+    if supplied is .Some(value) {
+        if value == .Null && shape.nullable { return .Null }
+        if kind == "choice" && shape.choices.contains(value) { return value.clone() }
+        if kind == "string" && value.is_str() || kind == "number" && value.is_number() || kind == "boolean" && value.is_bool() { return value.clone() }
+        if !(kind == "array" && value.is_array() && value.len() <= 50 || kind == "object" && value.is_object()) {
+            fail CaptureError { message: "Invalid sample value at $key" }
+        }
+    }
+    if kind == "choice" && shape.choices.len() > 0 { return shape.choices[index % shape.choices.len()].clone() }
+    if kind == "boolean" { return .Bool { value: true } }
+    if kind == "number" {
+        return std.json.Value.from_u64(if collection && std.text.ascii_lower_str(key).ends_with("count") { count } else { 1 })
+    }
+    if kind == "string" {
+        if collection || (key != "id" && key != "_id") {
+            if member(request.params, key) is .Some(param) { return param.clone() }
+        }
+        let long = string_field(request.scenario, "mode") == "long"
+        return .Str { value: example_text(key, index, long) }
+    }
+    if kind == "array" {
+        let rows = supplied.clone() ?? (if collection { request.scenario.get("items") ?? std.json.Value.Null } else { std.json.Value.Null })
+        let size = if rows.is_array() { rows.len() } else if collection { count } else { 1 }
+        let result = std.buf.new<std.json.Value>()
+        for i in 0..size {
+            let item: Option<std.json.Value> = try { .Some(rows.at(i)?) } catch { std.NotFound { .. } => .None }
+            result.push(generate_sample(request, shape.element, key, if collection { i } else { index }, depth + 1, false, count, item, mut budget)?)
+        }
+        return .List { items: result }
+    }
+    if kind == "object" {
+        let result = std.json.object()
+        let values = supplied.clone() ?? std.json.Value.Null
+        let people: Vec<str> = ["firstName", "lastName", "email", "participantName", "participantEmail"]
+        let used: u64 = 0
+        for field in shape.fields {
+            let value = member(values, field.name)
+            if value is .Some(_) { used += 1 }
+            else if field.optional && !people.contains(field.name) { continue }
+            result.push(field.name, generate_sample(request, field.ref, field.name, index, depth + 1, collection, count, value, mut budget)?)
+        }
+        if used != values.len() { fail CaptureError { message: "Unknown sample field at $key" } }
+        return result.finish()
+    }
+    fail CaptureError { message: "Unsupported response type at $key" }
+}
+
+priv fn sample_response(request: SampleRequest) -> std.json.Value fails { CaptureError } {
+    let count = sample_count(request.scenario)?
+    let budget: u64 = 2500
+    generate_sample(request, 0, request.name, 0, 0, true, count, member(request.scenario, "fields"), mut budget)?
+}
+
+priv fn sample_count(scenario: std.json.Value) -> u64 fails { CaptureError } {
+    let mode = (scenario.get("mode") ?? std.json.Value.Str { value: "default" }).as_str() ?? ""
+    let modes: Vec<str> = ["default", "dense", "empty", "long", "loading", "error", "forbidden"]
+    if !scenario.is_object() || !modes.contains(mode) { fail CaptureError { message: "Unknown sample mode $mode" } }
+    if member(scenario, "items") is .Some(rows) {
+        if !rows.is_array() { fail CaptureError { message: "Expected sample items array" } }
+    }
+    let items = scenario.get("items") ?? std.json.Value.Null
+    let count: u64 = if items.is_array() { items.len() } else if mode == "empty" { 0 } else if mode == "dense" { 12 } else { 1 }
+    if member(scenario, "count") is .Some(n) { count = n.as_u64() ?? 51 }
+    if count > 50 || items.is_array() && items.len() != count { fail CaptureError { message: "Invalid sample count" } }
+    count
+}
+
+priv fn fixture_input() -> str needs { std.sys.Stdio } fails { std.sys.IoError, CaptureError } {
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? != 0 {
+        if input.len() > 16777216 { fail CaptureError { message: "Fixture input exceeds 16 MiB" } }
+    }
+    std.text.from_utf8_lossy(input.view_of())
+}

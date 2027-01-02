@@ -280,6 +280,29 @@ after PNGs within one screen and viewport. It also flags a paired shot with
 and images for review without changing the verdict. Verify each image against
 the plan, including cases with no flags.
 
+## Parallel screen preparation
+
+The lead selects coverage and prepares both builds while workers write one visit
+each. Use a fresh directory. For the plan above, write `$VISITS/orders.json` as
+`{"path":"/app/orders","waitFor":{"text":"Order total"}}`. Keep the shared
+fixture pack read-only. Visits can add declarative steps, stubs, scenarios,
+`rejectIfVisible` and `waitUntilGone`. Put scripted steps in the lead plan.
+
+```sh
+dev proof assemble "$COVERAGE" "$VISITS" > "$PLAN" &&
+  dev proof review "$PLAN" --fixtures "$PACK" --output "$OUT"
+```
+
+Assembly reads only screen IDs named in the coverage plan, in plan order.
+Each ID requires a nonempty array of states and a matching visit file.
+Blood checks the local path, locators, steps and sample settings during
+assembly and again after expanding the plan for each revision. Use
+`{"click":{"text":"View all"}}` for a click. An input value needs a selector
+such as `input[value="Jordan"]`. A text locator matches visible text nodes.
+Metadata, full shots and custom state overrides stay with the lead. Workers
+never open ports. One review runs the whole batch, including both revisions.
+Inspect the resulting screenshots and repair any failed visit centrally.
+
 # dev proof scenarios
 
 For optional coverage suggestions, draft a plan from the frontend package while the builds run.
@@ -416,7 +439,12 @@ Set `samplePrefix` in the plan or fixture file to discover GET responses from
 the revision's Kubb clients under `src/gen/clients`. Use the API mount path
 without a trailing slash. The worker reads generated source as text and uses
 the frontend's TypeScript compiler to resolve the imported response types.
-Each worker caches compiled types and responses for that revision.
+The adapter passes a compact description of those types to Blood, which fills
+missing fields and checks supplied values against the response type. Each
+worker caches the descriptions and completed responses for its revision.
+Use `fields` for partial overrides. A matching explicit stub takes precedence
+and its JSON passes through unchanged. If a collection has ambiguous element
+types, use `mode: "empty"` only when an empty collection fits the scenario.
 
 For example, this plan generates a dozen recipients for a read-only search.
 POST requires an explicit scenario. Reserve it for queries.

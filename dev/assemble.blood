@@ -1,0 +1,56 @@
+namespace dev
+
+priv fn review_object(path: str) -> std.json.Value needs { std.sys.Fs } fails { CaptureError } {
+    let value = std.json.decode<std.json.Value>(read(path)) ?? std.json.Value.Null
+    if !value.is_object() || value.len() == 0 {
+        fail CaptureError { message: "Expected a nonempty JSON object in $path" }
+    }
+    value
+}
+
+priv fn prepared_visit(path: str) -> std.json.Value needs { std.sys.Fs } fails { CaptureError } {
+    let visit = review_object(path)?
+    validate_visit(visit, false) catch {
+        CaptureError { message } => fail CaptureError { message: "$path: $message" },
+    }
+    if visit is .Object { keys, .. } {
+        let allowed: Vec<str> = ["path", "waitFor", "steps", "stubs", "scenarios", "rejectIfVisible", "waitUntilGone"]
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if !allowed.contains(key) { fail CaptureError { message: "Unexpected visit field $key in $path" } }
+        }
+    }
+    visit
+}
+
+priv fn assemble(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { CaptureError, std.sys.IoError } {
+    if args.len() != 4 { fail CaptureError { message: "Expected dev proof assemble PLAN VISITS_DIRECTORY" } }
+    let plan = review_object(args[2])?
+    let screens = plan.get("screens") ?? std.json.Value.Null
+    if !screens.is_object() || screens.len() == 0 { fail CaptureError { message: "Expected screens in ${args[2]}" } }
+    let ready = std.json.object()
+    let names: Vec<str> = []
+    if screens is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let name = keys.get(i)
+            let states = values.get(i)
+            if name.is_empty() || name.contains("/") || name.contains("\\") || names.contains(name) {
+                fail CaptureError { message: "Invalid or duplicate screen $name" }
+            }
+            if !states.is_array() || states.len() == 0 { fail CaptureError { message: "Expected a list of states for $name" } }
+            names.push(name.clone())
+            let screen = std.json.object()
+            screen.push("states", states)
+            screen.push("visit", prepared_visit("${args[3]}/$name.json")?)
+            ready.push(name, screen.finish())
+        }
+    }
+    let result = std.json.object()
+    if plan is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "screens" { result.push(keys.get(i), values.get(i)) }
+        }
+    }
+    result.push("screens", ready.finish())
+    std.sys.Stdio.write_out(std.json.encode(result.finish()))?
+}

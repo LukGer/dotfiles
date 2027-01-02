@@ -177,12 +177,13 @@ fn review(key: &PrKey, start: Start) -> Result<(), String> {
     let (mut saved, message) = match start {
         Start::New { model } => {
             let webkit = Settings::load(&paths::settings())?.webkit_visual_reviews;
-            (Saved::new(key, model, format!("ses_visual{}", unique_id()?), webkit), brief(key, webkit))
+            let message = brief(key, webkit, &model);
+            (Saved::new(key, model, format!("ses_visual{}", unique_id()?), webkit), message)
         }
         Start::Reply(text) => {
             let saved = files.read().ok_or_else(|| format!("No visual review of {} is waiting for a reply.", key.short()))?;
             // The last turn ended before the agent heard of the PR.
-            let message = if saved.process.is_none() { format!("{}\n\n{text}", brief(key, saved.webkit)) } else { text };
+            let message = if saved.process.is_none() { format!("{}\n\n{text}", brief(key, saved.webkit, &saved.model)) } else { text };
             (Saved { said: String::new(), process: None, done: false, failed: false, ..saved }, message)
         }
     };
@@ -245,7 +246,7 @@ pub fn cancel(store: &Path, key: &PrKey) -> Result<(), String> {
     files.read().filter(|_| is_held(&files.lock())).and_then(|saved| saved.process).map_or(Ok(()), |process| interrupt(&[process]))
 }
 
-fn brief(key: &PrKey, webkit: bool) -> String {
+fn brief(key: &PrKey, webkit: bool, model: &str) -> String {
     let task = format!("Run the visual-review skill, {}, for {} as reviewer.", visual::SKILL, key.url());
     if !webkit {
         return format!("{task}\n\nUse Playwright only. Skip fixture discovery and run the complete live visual-review workflow.");
@@ -266,7 +267,8 @@ fn brief(key: &PrKey, webkit: bool) -> String {
     if pack.is_file() {
         fixtures.insert(0, pack.display().to_string());
     }
-    format!("{task}\n\n{workflow}\n\nAvailable local fixtures: {}", serde_json::json!(fixtures))
+    let prep = crate::models::Tiers::of(model).verification;
+    format!("{task}\n\nPreparation model: {prep}\n\n{workflow}\n\nAvailable local fixtures: {}", serde_json::json!(fixtures))
 }
 
 /// Waits until no other run is capturing, because each starts the whole product. `None` when it is

@@ -1,3 +1,4 @@
+import { proof } from "./blood.mjs";
 import { expandPlan } from "./plan.mjs";
 import { imageName, sidesFor } from "./shots.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -45,36 +46,9 @@ export async function runFixture(args) {
   function prepare(shot) {
     const steps = [...(plan.onLoad ?? []), ...(forSide(shot.steps) ?? [])];
     const waitFor = forSide(shot.waitFor);
-    const locators = [];
-    for (const step of steps) {
-      const keys = Object.keys(step);
-      if (
-        keys.length !== 1 ||
-        ![
-          "goto",
-          "evaluate",
-          "press",
-          "wait",
-          "waitFor",
-          "scrollTo",
-          "click",
-          "clickIfVisible",
-          "hover",
-          "focus",
-          "fill",
-        ].includes(keys[0])
-      )
-        throw Error("Unsupported step " + keys[0]);
-      if (keys[0] === "goto") {
-        if (step.goto !== shot.path) throw Error("Only same-page reloads are supported");
-      } else if (keys[0] === "evaluate") {
-        if (typeof step.evaluate !== "string") throw Error("Expected JavaScript source");
-      } else if (keys[0] === "press") {
-        if (step.press !== "Enter") throw Error("Unsupported key " + step.press);
-      } else if (keys[0] !== "wait") locators.push(step[keys[0]]);
-    }
-    if (!waitFor) throw Error("Missing waitFor");
-    if (shot.fullPage && !shot.clip) throw Error("Full-page capture");
+    const locators = steps.flatMap((step) =>
+      step?.evaluate === undefined && step?.goto === undefined ? Object.values(step ?? {}) : [],
+    );
     const clip = forSide(shot.clip);
     for (const spec of [waitFor, clip, ...(clip?.also ?? []), ...locators]) {
       const filter = spec?.selector?.match(/^(.+):has-text\((['"])([^'"]+)\2\)$/);
@@ -98,16 +72,32 @@ export async function runFixture(args) {
       settleMs: shot.settleMs ?? plan.settleMs,
     };
   }
-  for (const shot of expandPlan(plan, base)) {
+  const selected = expandPlan(plan, base)
+    .filter((shot) => sidesFor(shot).includes(side))
+    .filter(({ screen, state }) => !only || only === screen || only === screen + "/" + state)
+    .map((shot) => {
+      try {
+        return {
+          shot,
+          options: prepare(shot),
+          scenarios: { ...base.scenarios, ...plan.scenarios, ...forSide(shot.scenarios) },
+        };
+      } catch (e) {
+        return { shot, error: e.message };
+      }
+    });
+  const errors = proof(
+    "validate",
+    selected.map(({ shot, options, scenarios }) => ({
+      path: shot.path,
+      fullPage: shot.fullPage,
+      scenarios,
+      ...options,
+    })),
+  );
+  for (const [i, { shot, options, scenarios, error: invalid }] of selected.entries()) {
     const { screen, state } = shot;
-    if (!sidesFor(shot).includes(side)) continue;
-    if (only && only !== screen && only !== screen + "/" + state) continue;
-    let options, error;
-    try {
-      options = prepare(shot);
-    } catch (e) {
-      error = e.message;
-    }
+    const error = invalid || errors[i] || undefined;
     const reason = error ?? "candidate";
     counts[reason] = (counts[reason] ?? 0) + 1;
     for (const viewport of shot.viewports ?? ["desktop"]) {
@@ -122,7 +112,7 @@ export async function runFixture(args) {
           entry,
           shot: {
             path: shot.path,
-            scenarios: { ...base.scenarios, ...plan.scenarios, ...forSide(shot.scenarios) },
+            scenarios,
             stubs: [
               ...(base.screens?.[screen]?.stubs ?? []),
               ...(plan.stubs ?? []),

@@ -1,0 +1,88 @@
+namespace dev
+
+priv fn string_field(value: std.json.Value, key: str) -> str {
+    (value.get(key) ?? std.json.Value.Null).as_str() ?? ""
+}
+
+priv fn check_locator(spec: std.json.Value, name: str) fails { CaptureError } {
+    if !(spec.as_str() ?? "").trim().is_empty() { return }
+    let keys: Vec<str> = ["selector", "role", "testId", "text", "label", "placeholder"]
+    for key in keys {
+        if !string_field(spec, key).trim().is_empty() { return }
+    }
+    fail CaptureError { message: "Expected a locator for $name" }
+}
+
+priv fn check_step(step: std.json.Value, path: str, trusted: bool) fails { CaptureError } {
+    let .Object { keys, values } = step else { fail CaptureError { message: "Expected a step object" } }
+    if keys.len() != 1 { fail CaptureError { message: "Expected one action per step" } }
+    let action = keys.get(0)
+    let value = values.get(0)
+    match action {
+        "goto" => if value.as_str() != .Some(path.clone()) { fail CaptureError { message: "Only same-page reloads are supported" } },
+        "evaluate" => {
+            if !trusted { fail CaptureError { message: "Expected a declarative step" } }
+            if !value.is_str() { fail CaptureError { message: "Expected JavaScript source" } }
+        },
+        "press" => if value.as_str() != .Some("Enter") { fail CaptureError { message: "Unsupported key" } },
+        "wait" => if value.as_str() != .Some("auto") && value.as_u64() == .None { fail CaptureError { message: "Expected wait in milliseconds or auto" } },
+        "click" | "clickIfVisible" | "fill" | "focus" | "hover" | "scrollTo" | "waitFor" => {
+            check_locator(value, action)?
+            if action == "fill" && !(value.get("value") ?? std.json.Value.Null).is_str() {
+                fail CaptureError { message: "Expected fill value" }
+            }
+        },
+        _ => fail CaptureError { message: "Unsupported step $action" },
+    }
+}
+
+priv fn validate_visit(visit: std.json.Value, trusted: bool) fails { CaptureError } {
+    let path = string_field(visit, "path")
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") {
+        fail CaptureError { message: "Expected local path" }
+    }
+    check_locator(visit.get("waitFor") ?? .Null, "waitFor")?
+    if member(visit, "scenarios") is .Some(scenarios) {
+        let .Object { keys, values } = scenarios else { fail CaptureError { message: "Expected a scenarios object" } }
+        for i in 0..keys.len() {
+            let route = keys.get(i)
+            if !route.starts_with("GET /") && !route.starts_with("POST /") {
+                fail CaptureError { message: "Expected GET or POST and a path for $route" }
+            }
+            let _ = sample_count(values.get(i)) catch {
+                CaptureError { message } => fail CaptureError { message: "$route: $message" },
+            }
+        }
+    }
+    if member(visit, "steps") is .Some(steps) {
+        let .List { items } = steps else { fail CaptureError { message: "Expected a list of steps" } }
+        for i in 0..items.len() { check_step(items.get(i), path, trusted)? }
+    }
+    if member(visit, "rejectIfVisible") is .Some(reject) {
+        let .List { items } = reject else { fail CaptureError { message: "Expected a list of rejectIfVisible locators" } }
+        for i in 0..items.len() { check_locator(items.get(i), "rejectIfVisible")? }
+    }
+    if member(visit, "waitUntilGone") is .Some(spec) { check_locator(spec, "waitUntilGone")? }
+    if member(visit, "clip") is .Some(clip) {
+        check_locator(clip, "clip")?
+        if member(clip, "also") is .Some(extra) {
+            let .List { items } = extra else { fail CaptureError { message: "Expected a list of clip locators" } }
+            for i in 0..items.len() { check_locator(items.get(i), "clip")? }
+        }
+    }
+    else if (visit.get("fullPage") ?? std.json.Value.Null).as_bool() == .Some(true) {
+        fail CaptureError { message: "Full-page capture" }
+    }
+}
+
+priv fn validate_batch(visits: Vec<std.json.Value>) -> Vec<str> {
+    let errors: Vec<str> = []
+    for visit in visits {
+        let reason = try {
+            validate_visit(visit, true)?
+            ""
+        } catch { CaptureError { message } => message }
+        errors.push(reason)
+    }
+    errors
+}

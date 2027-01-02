@@ -385,3 +385,52 @@ test("visual checks flag only matching states on the same screen and viewport wi
     ["unchanged", "shown", "shown", "unchanged"],
   );
 });
+
+test("assemble joins independent visits in coverage order before any capture", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "proof-visits-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const save = (name, value) => writeFileSync(join(dir, name + ".json"), JSON.stringify(value));
+  const assemble = () =>
+    spawnSync(fileURLToPath(new URL("../../bin/dev", import.meta.url)), ["proof", "assemble", "plan.json", "."], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+  const screens = { orders: ["default", { state: "open", viewports: ["mobile"] }], profile: ["default"] };
+  const meta = { mode: "reviewer", pr: { headSha: "abc" } };
+  const orders = { path: "/orders", steps: [{ click: "#open" }], waitFor: { text: "Total" } };
+  const profile = { path: "/profile", waitFor: "#name", stubs: [{ url: "**/user", json: { id: 1 } }] };
+  save("plan", { meta, screens });
+  save("profile", profile);
+  save("unused", { path: "/ignored" });
+  for (const [visit, error] of [
+    [null, /orders.json/],
+    [{ ...orders, sides: ["after"] }, /sides/],
+    [{ ...orders, steps: [{ evaluate: "1" }] }, /declarative/],
+    [{ ...orders, waitFor: "" }, /waitFor/],
+    [{ ...orders, path: "//example.com" }, /local path/],
+    [{ ...orders, steps: [{ action: "click", locator: "#open" }] }, /one action/],
+    [{ ...orders, steps: [{ click: { locator: "#open" } }] }, /locator for click/],
+    [{ ...orders, steps: [{ fill: { selector: "#name" } }] }, /fill value/],
+    [{ ...orders, rejectIfVisible: { text: "Error" } }, /rejectIfVisible/],
+    [{ ...orders, scenarios: { "GET /orders": { count: 51 } } }, /orders.*count/],
+    [{ ...orders, scenarios: { "GET /orders": { mode: "invalid" } } }, /orders.*mode/],
+  ]) {
+    if (visit) save("orders", visit);
+    const result = assemble();
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, error);
+  }
+  save("orders", orders);
+  const result = assemble();
+  assert.equal(result.status, 0, result.stderr);
+  const plan = JSON.parse(result.stdout);
+  assert.deepEqual(Object.keys(plan.screens), Object.keys(screens));
+  assert.deepEqual(plan, {
+    meta,
+    screens: {
+      orders: { states: screens.orders, visit: orders },
+      profile: { states: screens.profile, visit: profile },
+    },
+  });
+});

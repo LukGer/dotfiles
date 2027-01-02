@@ -1,6 +1,6 @@
 namespace dev
 
-priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof scenarios BASE HEAD --pr URL [--fixtures FILE]\ndev proof review --prepare HEAD [MERGE_BASE]\ndev proof review PLAN --fixtures FILE [--documents MODULE] [--jobs N] --output NEW_DIRECTORY\ndev proof fixture build <new directory>\ndev proof fixture <plan.json> --audit\ndev proof fixture <plan.json> --fixtures <file> --output <new directory> [--listener file] [--jobs N] [--only screen/state] [--side after|before]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
+priv const PROOF_USAGE: str = "dev proof capture <http(s) URL> [--viewport 375x800,1024x800] [--wait-for text] [--output directory] [--engine webkit|chrome] [--scenes file]\ndev proof scenarios BASE HEAD --pr URL [--fixtures FILE]\ndev proof assemble PLAN VISITS_DIRECTORY\ndev proof review --prepare HEAD [MERGE_BASE]\ndev proof review PLAN --fixtures FILE [--documents MODULE] [--jobs N] --output NEW_DIRECTORY\ndev proof fixture build <new directory>\ndev proof fixture <plan.json> --audit\ndev proof fixture <plan.json> --fixtures <file> --output <new directory> [--listener file] [--jobs N] [--only screen/state] [--side after|before]\ndev proof serve [--shared-session] (one JSON array of capture arguments per line)\ndev proof compare <before> <after> --output <new directory>"
 
 @derive(std.Json)
 priv struct Shot {
@@ -221,6 +221,9 @@ priv fn launch(job: Plan) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.
 priv fn execute_proof(args: Vec<str>, shared: bool) -> u8 needs { WebKit, std.mem.Arena, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let message = try {
         if (args.get(1) ?? "") == "documents" { documents(args.get(2) ?? "")? }
+        else if (args.get(1) ?? "") == "assemble" { assemble(args)? }
+        else if (args.get(1) ?? "") == "sample" { std.sys.Stdio.write_out(std.json.encode(sample_response(std.json.decode<SampleRequest>(fixture_input()?)?)?))? }
+        else if (args.get(1) ?? "") == "validate" { std.sys.Stdio.write_out(std.json.encode(validate_batch(std.json.decode<Vec<std.json.Value>>(fixture_input()?)?)))? }
         else if (args.get(1) ?? "") == "compare" { compare(args)? }
         else { render(plan(args)?, shared)? }
         return 0

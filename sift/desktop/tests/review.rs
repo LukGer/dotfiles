@@ -228,6 +228,9 @@ fn visual_reviews_prefer_webkit_unless_disabled() {
         assert!(world.visual(&["a/b"]).status().unwrap().success());
         let brief = world.get("brief");
         assert_eq!(brief.contains("dev proof review"), webkit);
+        assert_eq!(brief.contains("dev proof assemble"), webkit);
+        assert_eq!(brief.contains("sift-visual-prep"), webkit);
+        assert_eq!(brief.contains("Preparation model: acme/small"), webkit);
         assert_eq!(brief.contains("o_r/seeds/member.json"), webkit);
         assert!(!brief.contains("pr-8.json"));
         assert!(brief.contains(if webkit { "fall back to Playwright" } else { "Playwright only" }), "{brief}");

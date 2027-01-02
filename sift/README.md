@@ -407,7 +407,10 @@ Sift lists the PR’s [local fixture pack](../dev/README.md#dev-proof-review) an
 shared seeds under `~/.config/sift/fixtures/<owner>_<repo>/seeds/*.json` in the
 agent’s brief. A seed is a normal fixture pack with an optional `description`
 of the scenario, IDs and dates. Use it for stable data such as a guest session
-or a signed-in commuter. The agent chooses the screens and states in a [capture plan](../dev/README.md#planning-a-visual-review). It can use [scenario generation](../dev/README.md#dev-proof-scenarios) to suggest coverage. It inspects identical states and missing expected changes before reviewing every image. It checks the seed against both revisions and
+or a signed-in commuter. The agent chooses the screens and states in a [capture plan](../dev/README.md#planning-a-visual-review). It can use [scenario generation](../dev/README.md#dev-proof-scenarios) to suggest coverage. When multiple screens need setup, the lead can assign independent visits to parallel
+`sift-visual-prep` agents using the selected provider’s verification model.
+[Blood assembles their visits](../dev/README.md#parallel-screen-preparation) into the lead’s plan.
+Only the lead starts captures and repairs failed visits. It inspects identical states and missing expected changes before reviewing every image. It checks the seed against both revisions and
 overrides individual responses in the plan. It can also use project mocks. If it cannot verify every state, it logs why
 and uses the live Playwright workflow for the entire plan. Turn off **Prefer WebKit**
 (`"webkit_visual_reviews": false`) to go directly to Playwright.

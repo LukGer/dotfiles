@@ -4,7 +4,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { routes } from "./routes.mjs";
-import { expandVariants, sampleResponse } from "./samples.mjs";
+import { compileSample, expandVariants, sampleResponse } from "./samples.mjs";
 
 const shot = {
   screen: "report",
@@ -47,8 +47,33 @@ test(
     symlinkSync(join(process.env.PROOF_TYPESCRIPT_ROOT, "node_modules"), join(dir, "node_modules"));
     writeFileSync(
       join(dir, "schema.ts"),
-      'export type Response={status:"normal"|"blocked",members:{name:string,active:boolean}[], count:number, other?:string}; export type Unsupported = { value: unknown }',
+      `export type Response = {
+        status: "normal" | "blocked", members: { name: string, active: boolean }[],
+        count: number, other?: string
+      };
+      export type Unsupported = { value: unknown };
+      export type Booking = {
+        canCancel: boolean;
+        cancellationDeadlineAt: string | null;
+        actions: ({ type: "a" } | { type: "b" })[];
+        period: { start: string; end: string; timezone: string }
+      };
+      export type Recursive = { next: Recursive }`,
     );
+    const booking = compileSample(dir, "schema.ts", "Booking");
+    const fields = { canCancel: false, cancellationDeadlineAt: null };
+    assert.deepEqual(booking({ mode: "empty", fields }), {
+      ...fields,
+      actions: [],
+      period: { start: "2026-01-01T00:00:00Z", end: "2026-01-31T23:59:59Z", timezone: "UTC" },
+    });
+    for (const [scenario, error] of [
+      [{}, /Unsupported response type at actions/],
+      [{ mode: "empty", fields: { canCancel: "no" } }, /Invalid sample value/],
+      [{ mode: "empty", fields: { renamed: true } }, /Unknown sample field/],
+      [{ count: 2, items: [{}] }, /Invalid sample count/],
+    ]) assert.throws(() => booking(scenario), error);
+    assert.throws(() => sampleResponse(dir, "schema.ts", "Recursive"), /too complex/);
     const sample = sampleResponse(dir, "schema.ts", "Response");
     assert.deepEqual(sample, {
       status: "normal",
